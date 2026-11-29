@@ -442,6 +442,40 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 		$this->assertSame( 'authorized', $this->row( $order, $id )['status'] );
 	}
 
+	public static function capture_veto_marks(): array {
+		return array(
+			'valid mark'     => array( array( 'code' => 'wcpos_test_refused', 'message' => 'Refused.', 'at' => '2026-11-29T00:00:00+00:00' ), false ),
+			'malformed mark' => array( array( 'code' => '', 'message' => 'Refused.' ), true ),
+		);
+	}
+
+	/**
+	 * @dataProvider capture_veto_marks
+	 */
+	public function test_sweeper_never_captures_a_row_whose_capture_was_refused( $mark, bool $captured ): void {
+		Sweep_Test_Handler::$patch = array( 'status' => 'authorized' );
+		list( $order, $id ) = $this->leg( 600, array( 'status' => 'authorized', 'expires_at' => gmdate( 'c', time() + 3600 ) ) );
+		$rows = Ledger::instance()->read( $order );
+		$rows[0][ Ledger::CAPTURE_VETO_KEY ] = $mark;
+		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => 1, 'payments' => $rows ) ) );
+		$order->save_meta_data();
+		$order->set_status( 'completed' );
+		$order->save();
+
+		( new Payments_Sweeper() )->run();
+
+		if ( $captured ) {
+			$this->assertSame( array( array( $id, 'authorized', 'sweep' ) ), Sweep_Test_Handler::$captures );
+			$this->assertSame( 'captured', $this->row( $order, $id )['status'] );
+		} else {
+			$this->assertSame( array(), Sweep_Test_Handler::$captures );
+			$this->assertSame( 'authorized', $this->row( $order, $id )['status'] );
+			$this->assertSame( 'wcpos_test_refused', $this->row( $order, $id )[ Ledger::CAPTURE_VETO_KEY ]['code'] );
+		}
+		$this->assertSame( array(), Sweep_Test_Handler::$voids );
+		$this->assertSame( 'completed', wc_get_order( $order->get_id() )->get_status() );
+	}
+
 	public function test_sweeper_never_captures_on_a_cancelled_or_refunded_order(): void {
 		// Cancelled and refunded are outside the in-progress set too, but they are not paid:
 		// charging a customer for an order staff cancelled is the one thing the sweep must
