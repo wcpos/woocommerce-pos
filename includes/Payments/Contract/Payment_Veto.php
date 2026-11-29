@@ -153,7 +153,17 @@ final class Payment_Veto {
 			);
 			$error_data = $veto->get_error_data();
 			if ( is_array( $error_data ) && array_key_exists( 'detail', $error_data ) ) {
-				$stored['detail'] = $error_data['detail'];
+				if ( false !== wp_json_encode( $error_data['detail'] ) ) {
+					$stored['detail'] = $error_data['detail'];
+				} else {
+					Logger::warning(
+						'WCPOS payment veto: a refusal detail that cannot be stored was left off the capture mark.',
+						array(
+							'code' => $code,
+							'order_id' => $order->get_id(),
+						)
+					);
+				}
 			}
 			Ledger::instance()->mark_capture_veto( $order, $payment_id, $stored );
 		}

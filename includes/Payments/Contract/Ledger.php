@@ -2945,18 +2945,20 @@ class Ledger {
 	 *
 	 * @param WC_Order $order      Order object, saved by the caller.
 	 * @param array    $normalized Normalized rows.
+	 * @throws Ledger_Persistence_Exception When the rows cannot be encoded.
 	 */
 	private function stage( WC_Order $order, array $normalized ): void {
 		$wire = array_map( array( __CLASS__, 'to_wire' ), $normalized );
-		$order->update_meta_data(
-			self::META_KEY,
-			wp_json_encode(
-				array(
-					'schema' => self::SCHEMA,
-					'payments' => $wire,
-				)
+		$json = wp_json_encode(
+			array(
+				'schema' => self::SCHEMA,
+				'payments' => $wire,
 			)
 		);
+		if ( false === $json ) {
+			throw Ledger_Persistence_Exception::at( 'rows', 'WCPOS payment ledger could not be encoded.' );
+		}
+		$order->update_meta_data( self::META_KEY, $json );
 		$this->reindex( $order, $normalized );
 		$order->delete_meta_data( self::PAYMENT_ID_META_KEY );
 		$order->delete_meta_data( self::SESSION_META_KEY );

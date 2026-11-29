@@ -12,6 +12,7 @@ use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry;
 use WCPOS\WooCommercePOS\Payments\Contract\Command_Log;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Payments\Contract\Ledger_Persistence_Exception;
 use WCPOS\WooCommercePOS\Payments\Contract\Payment_Veto;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WCPOS\WooCommercePOS\Tests\Helpers\Ledger_Seed;
@@ -178,6 +179,89 @@ class Test_Payment_Pre_Capture extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 'pending', $row['status'] );
 		$this->assertSame( 0, Veto_Route_Handler::$captures );
 		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public function test_pre_capture_unencodable_detail_marks_row_without_detail(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order    = $this->create_pos_order();
+		$captured = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'kind'         => 'cash',
+			'capture_mode' => 'veto_route',
+			'amount'       => '10.00',
+			'status'       => 'captured',
+		);
+		Ledger_Seed::rows( $order, array( $captured ), false );
+		$payment = $this->intended( $order, '82.95' );
+		$before  = $this->stored_row( $order->get_id(), $captured['id'] );
+		$this->refuse( array( 'capture' ), 'wcpos_test_refused', 'Refused for the test.', array( 'detail' => array( 'ratio' => NAN ) ) );
+
+		// Act.
+		$response = $this->command( $this->payment_path( $order, $payment['id'] ) . '/capture', $this->envelope( $order ) );
+
+		// Assert.
+		$this->assert_veto( $response );
+		$this->assertSame( 'wcpos_test_refused', $response->get_data()['code'] );
+		$row  = $this->stored_row( $order->get_id(), $payment['id'] );
+		$mark = $row['capture_veto'];
+		$this->assertSame( 'wcpos_test_refused', $mark['code'] );
+		$this->assertSame( 'Refused for the test.', $mark['message'] );
+		$this->assertNotFalse( strtotime( $mark['at'] ) );
+		$this->assertArrayNotHasKey( 'detail', $mark );
+		$this->assertSame( 'pending', $row['status'] );
+		$other = $this->stored_row( $order->get_id(), $captured['id'] );
+		$this->assertSame( 'captured', $other['status'] );
+		$this->assertSame( $before, $other );
+		$this->assertSame( 0, Veto_Route_Handler::$captures );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public function test_pre_capture_ledger_refuses_rows_it_cannot_encode(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order    = $this->create_pos_order();
+		$captured = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'kind'         => 'cash',
+			'capture_mode' => 'veto_route',
+			'amount'       => '10.00',
+			'status'       => 'captured',
+		);
+		$pending  = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'kind'         => 'cash',
+			'capture_mode' => 'veto_route',
+			'amount'       => '82.95',
+			'status'       => 'pending',
+		);
+		Ledger_Seed::rows( $order, array( $captured, $pending ), false );
+		$before = $this->stored_meta( $order->get_id(), Ledger::META_KEY );
+
+		// Act.
+		$thrown = null;
+		try {
+			Ledger::instance()->mark_capture_veto(
+				wc_get_order( $order->get_id() ),
+				$pending['id'],
+				array(
+					'code'    => 'wcpos_test_refused',
+					'message' => 'Refused.',
+					'at'      => gmdate( 'c' ),
+					'detail'  => array( 'ratio' => NAN ),
+				)
+			);
+		} catch ( Ledger_Persistence_Exception $e ) {
+			$thrown = $e;
+		}
+
+		// Assert.
+		$this->assertInstanceOf( Ledger_Persistence_Exception::class, $thrown );
+		$this->assertSame( $before, $this->stored_meta( $order->get_id(), Ledger::META_KEY ) );
+		$this->assertArrayNotHasKey( 'capture_veto', $this->stored_row( $order->get_id(), $pending['id'] ) );
 	}
 
 	/** @dataProvider later_capture_callbacks */
