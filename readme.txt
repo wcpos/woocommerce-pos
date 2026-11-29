@@ -4,7 +4,7 @@ Tags: ecommerce, point-of-sale, pos, inventory, woocommerce
 Requires at least: 5.6
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.0.6
+Stable tag: 2.0.7
 License: GPL-3.0
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
 
@@ -24,7 +24,7 @@ WCPOS was called WooCommerce POS until November 2025.
 
 Try it first at [demo.wcpos.com/pos](https://demo.wcpos.com/pos), login `demo` / `demo`.
 
-Desktop app (Windows 10 or later, macOS 12 or later, Linux x64): [Windows](https://updates.wcpos.com/electron/download/win32-x64) · [Mac (Apple silicon)](https://updates.wcpos.com/electron/download/darwin-arm64) · [Mac (Intel)](https://updates.wcpos.com/electron/download/darwin-x64) · [Linux (.deb)](https://updates.wcpos.com/electron/download/linux-x64) · [Linux (.rpm)](https://updates.wcpos.com/electron/download/linux-x64-rpm)
+Desktop app (Windows 10 or later, macOS 13 or later, Linux x64): [Windows](https://updates.wcpos.com/electron/download/win32-x64) · [Mac (Apple silicon)](https://updates.wcpos.com/electron/download/darwin-arm64) · [Mac (Intel)](https://updates.wcpos.com/electron/download/darwin-x64) · [Linux (.deb)](https://updates.wcpos.com/electron/download/linux-x64) · [Linux (.rpm)](https://updates.wcpos.com/electron/download/linux-x64-rpm)
 
 Mobile apps, in beta (iOS and iPadOS 16.4 or later, Android 10 or later): [iPhone and iPad (TestFlight beta)](https://testflight.apple.com/join/JGBdVRrW) · [Android (Google Play beta)](https://play.google.com/apps/testing/com.wcpos.main)
 
@@ -185,7 +185,7 @@ No. The POS sells from your WooCommerce products, stock and prices, and every sa
 Any modern web browser, plus desktop and mobile apps. One login works on all of them.
 
 * Windows 10 or later, 64-bit.
-* Mac on macOS 12 or later, Apple silicon or Intel.
+* Mac on macOS 13 or later, Apple silicon or Intel.
 * Linux, 64-bit, as a .deb or .rpm package.
 * iPhone and iPad on iOS 16.4 or later, in beta through TestFlight.
 * Android 10 or later, in beta through Google Play.
@@ -299,6 +299,14 @@ Full details are in the [privacy policy](https://wcpos.com/privacy).
 
 Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/releases).
 
+= 2.0.7 - 2026/11/29 =
+
+Extensions can now stop a card payment before the till takes it, and a stopped payment stays stopped on every till until it is cancelled.
+
+* A charge the card provider reports after a payment failed is now noted on that payment instead of being dropped.
+* New: extensions can stop a payment before the till takes it; a stopped card payment stays stopped on every till until it is cancelled.
+* New: extensions can offer their own coupon types to the POS, for an app that reads them.
+
 = 2.0.6 - 2026/11/27 =
 
 Paying for orders, the POS login and manager approvals are better protected, and WCPOS is now tested with WordPress 7.2.
@@ -338,13 +346,6 @@ Sales no longer fail because of other plugins' hidden order data, and the online
 * A till no longer overwrites another plugin's hidden order data, such as a tracking number, with an older copy.
 * Product lists in the online shop load faster on stores with tens of thousands of POS Only products.
 
-= 2.0.2 - 2026/11/12 =
-
-Online shop pages load faster on stores with many POS Only products, and the daily file check no longer raises a false alarm.
-
-* Online shop pages load faster on stores with many POS Only products, which are now looked up once per page instead of once per product.
-* The daily file check no longer reports a healthy install as modified when an update lands while the old code is still running.
-
 = 2.0.0 - 2026/11/09 =
 
 WCPOS 2.0 gives the POS its own checkout, with cash, split payments and card readers (Pro) at the till, and the till keeps taking cash when the connection drops.
@@ -367,5 +368,5 @@ For testers coming from the 2.0 beta 3: a sale, refund or payment change saved w
 
 == Upgrade Notice ==
 
-= 2.0.6 =
+= 2.0.7 =
 Coming from 1.11? WCPOS 2.0 is a major update with a new interface: update when you have time, not during a busy shift. Sync every till first: unsent 1.11 sales do not carry over. The app must be on 2.0 too, and 2.0 needs WooCommerce 9.0 or later. https://docs.wcpos.com/getting-started/whats-new
