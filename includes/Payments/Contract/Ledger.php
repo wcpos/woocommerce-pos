@@ -268,7 +268,7 @@ class Ledger {
 	}
 
 	/** Server-owned row fields and closure stamps come only from storage, except in the ledger's own write.
-	 * Keep every stored stamped leg, even when the writer omits it or sends an undecodable ledger.
+	 * Keep stored stamped legs and marked open rows, even when the writer omits them or sends an undecodable ledger.
 	 *
 	 * @param mixed $order Order about to be saved.
 	 */
@@ -351,7 +351,9 @@ class Ledger {
 		}
 		$stamps = array();
 		$stored_rows = array();
+		$keep = false;
 		foreach ( $stored['payments'] ?? array() as $row ) {
+			$keep = $keep || self::push_keeps_row( $row );
 			$stored_rows[ strtolower( $row['id'] ) ] = $row;
 			if ( ! empty( $row['closure_id'] ) ) {
 				$stamps[ strtolower( $row['id'] ) ] = $row['closure_id'];
@@ -360,14 +362,14 @@ class Ledger {
 		$raw = $order->get_meta( self::META_KEY, true );
 		$value = $this->decode( $raw );
 		if ( $deleting || null === $value ) {
-			if ( $stamps ) {
+			if ( $keep ) {
 				$value = array(
 					'schema'   => self::SCHEMA,
 					'payments' => array_map( array( __CLASS__, 'to_wire' ), $stored['payments'] ),
 				);
 				$order->update_meta_data( self::META_KEY, wp_json_encode( $value ) );
 			}
-			$this->reindex( $order, $stamps ? $stored['payments'] : array() );
+			$this->reindex( $order, $keep ? $stored['payments'] : array() );
 			return;
 		}
 		$before = $value;
@@ -405,9 +407,7 @@ class Ledger {
 		}
 		unset( $row );
 		foreach ( $stored['payments'] ?? array() as $row ) {
-			// A marked open row is server-owned until voided, so a push cannot drop it (monorepo#3904).
-			if ( ! isset( $present[ strtolower( $row['id'] ) ] ) && ( ! empty( $row['closure_id'] ) ||
-				( in_array( $row['status'] ?? null, array( 'pending', 'authorized' ), true ) && null !== self::capture_veto( $row ) ) ) ) {
+			if ( ! isset( $present[ strtolower( $row['id'] ) ] ) && self::push_keeps_row( $row ) ) {
 				$value['payments'][] = $row;
 			}
 		}
@@ -3151,6 +3151,12 @@ class Ledger {
 	public static function capture_veto( array $row ): ?array {
 		$mark = $row[ self::CAPTURE_VETO_KEY ] ?? null;
 		return is_array( $mark ) && is_string( $mark['code'] ?? null ) && '' !== $mark['code'] && is_string( $mark['message'] ?? null ) ? $mark : null;
+	}
+
+	/** A stored row no order push can remove: a closure-stamped leg, or an open row whose capture the store refused (monorepo#3904). */
+	private static function push_keeps_row( array $row ): bool {
+		return ! empty( $row['closure_id'] ) ||
+			( in_array( $row['status'] ?? null, array( 'pending', 'authorized' ), true ) && null !== self::capture_veto( $row ) );
 	}
 
 	/**

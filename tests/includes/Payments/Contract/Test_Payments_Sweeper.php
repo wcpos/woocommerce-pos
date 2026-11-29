@@ -476,6 +476,43 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 		$this->assertSame( 'completed', wc_get_order( $order->get_id() )->get_status() );
 	}
 
+	public function test_sweeper_voids_an_expired_authorization_whose_capture_was_refused(): void {
+		// Arrange.
+		Sweep_Test_Handler::$patch = array( 'status' => 'authorized' );
+		list( $order, $id ) = $this->leg( 600, array( 'status' => 'authorized', 'expires_at' => gmdate( 'c', time() - 60 ) ) );
+		$rows = Ledger::instance()->read( $order );
+		$rows[0][ Ledger::CAPTURE_VETO_KEY ] = array( 'code' => 'wcpos_test_refused', 'message' => 'Refused.', 'at' => '2026-11-29T00:00:00+00:00' );
+		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => 1, 'payments' => $rows ) ) );
+		$order->save_meta_data();
+		$order->set_status( 'completed' );
+		$order->save();
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$this->assertSame( array(), Sweep_Test_Handler::$captures );
+		$this->assertSame( array( array( $id, 'expired', 'authorized' ) ), Sweep_Test_Handler::$voids );
+		$row = $this->row( $order, $id );
+		$this->assertSame( 'voided', $row['status'] );
+		$this->assertSame( 'wcpos_test_refused', $row[ Ledger::CAPTURE_VETO_KEY ]['code'] );
+		$order = wc_get_order( $order->get_id() );
+		$this->assertSame( 'completed', $order->get_status() );
+
+		// Arrange.
+		$rows = Ledger::instance()->read( $order );
+		$rows[0]['updated_at_gmt'] = gmdate( 'c', time() - 600 );
+		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => 1, 'payments' => $rows ) ) );
+		$order->save_meta_data();
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$this->assertSame( 1, count( Sweep_Test_Handler::$voids ) );
+		$this->assertSame( array(), Sweep_Test_Handler::$captures );
+	}
+
 	public function test_sweeper_never_captures_on_a_cancelled_or_refunded_order(): void {
 		// Cancelled and refunded are outside the in-progress set too, but they are not paid:
 		// charging a customer for an order staff cancelled is the one thing the sweep must

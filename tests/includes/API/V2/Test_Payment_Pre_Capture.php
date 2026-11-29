@@ -676,6 +676,106 @@ class Test_Payment_Pre_Capture extends WCPOS_REST_Unit_Test_Case {
 		remove_all_filters( 'wcpos_payment_pre_capture' );
 	}
 
+	/** @dataProvider marked_open_row_pushes */
+	public function test_pre_capture_order_push_keeps_a_marked_open_row( string $status, string $push ): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order = $this->create_pos_order();
+		$row   = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'kind'         => 'cash',
+			'capture_mode' => 'veto_route',
+			'amount'       => '92.95',
+			'status'       => $status,
+		);
+		Ledger_Seed::rows( $order, array( $row ), false );
+		$path = $this->payment_path( $order, $row['id'] ) . '/capture';
+		$this->refuse( array( 'capture' ) );
+		$this->assert_veto( $this->command( $path, $this->envelope( $order ) ) );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+		$this->assertSame( 'wcpos_test_refused', $this->stored_row( $order->get_id(), $row['id'] )['capture_veto']['code'] );
+
+		// Act.
+		$this->push_ledger( $order, $push );
+
+		// Assert.
+		$stored = $this->stored_row( $order->get_id(), $row['id'] );
+		$this->assertNotNull( $stored );
+		$this->assertSame( $status, $stored['status'] );
+		$this->assertSame( 'wcpos_test_refused', $stored['capture_veto']['code'] );
+		$this->assert_veto( $this->command( $path, $this->envelope( $order ) ) );
+		$this->assertSame( 0, Veto_Route_Handler::$captures );
+		$this->assertSame( $status, $this->stored_row( $order->get_id(), $row['id'] )['status'] );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public static function marked_open_row_pushes(): array {
+		return array(
+			'pending, omit'           => array( 'pending', 'omit' ),
+			'pending, delete'         => array( 'pending', 'delete' ),
+			'pending, undecodable'    => array( 'pending', 'undecodable' ),
+			'authorized, omit'        => array( 'authorized', 'omit' ),
+			'authorized, delete'      => array( 'authorized', 'delete' ),
+			'authorized, undecodable' => array( 'authorized', 'undecodable' ),
+		);
+	}
+
+	/** @dataProvider unkept_open_row_pushes */
+	public function test_pre_capture_order_push_drops_an_open_row_without_a_valid_mark( $mark, string $push ): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order = $this->create_pos_order();
+		$row   = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'kind'         => 'cash',
+			'capture_mode' => 'veto_route',
+			'amount'       => '92.95',
+			'status'       => 'authorized',
+		);
+		if ( null !== $mark ) {
+			$row['capture_veto'] = $mark;
+		}
+		Ledger_Seed::rows( $order, array( $row ), false );
+		if ( null !== $mark ) {
+			$this->assertSame( $mark, $this->stored_row( $order->get_id(), $row['id'] )['capture_veto'] );
+		}
+
+		// Act.
+		$this->push_ledger( $order, $push );
+
+		// Assert.
+		$this->assertNull( $this->stored_row( $order->get_id(), $row['id'] ) );
+	}
+
+	public static function unkept_open_row_pushes(): array {
+		$malformed = array( 'code' => '', 'message' => 'Refused.' );
+		return array(
+			'no mark, omit'          => array( null, 'omit' ),
+			'no mark, delete'        => array( null, 'delete' ),
+			'no mark, undecodable'   => array( null, 'undecodable' ),
+			'malformed mark, omit'   => array( $malformed, 'omit' ),
+			'malformed mark, delete' => array( $malformed, 'delete' ),
+		);
+	}
+
+	private function push_ledger( \WC_Order $order, string $push ): void {
+		$pushed = wc_get_order( $order->get_id() );
+		if ( 'omit' === $push ) {
+			$raw   = $pushed->get_meta( Ledger::META_KEY, true );
+			$value = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+			unset( $value['payments'][0] );
+			$value['payments'] = array_values( $value['payments'] );
+			$pushed->update_meta_data( Ledger::META_KEY, wp_json_encode( $value ) );
+		} elseif ( 'delete' === $push ) {
+			$pushed->delete_meta_data( Ledger::META_KEY );
+		} elseif ( 'undecodable' === $push ) {
+			$pushed->update_meta_data( Ledger::META_KEY, '{"schema":2,"payments":[]}' );
+		}
+		$pushed->save();
+	}
+
 	public function test_pre_capture_mark_stores_the_mapped_code(): void {
 		// Arrange.
 		$this->use_route_handler();
