@@ -24,6 +24,7 @@ Combination table:
 | ten rows that already failed once, and one fresh row whose order is newer | the fresh row is among the ten asked | `test_sweeper_late_checks_fewer_attempts_first` |
 | eleven voided device rows | ten calls in the first run, the eleventh in the next run | `test_sweeper_late_checks_at_most_ten_rows_per_run` |
 | voided row whose capture mode is not `device` | never indexed, never asked | `test_sweeper_never_asks_about_a_voided_non_device_row` |
+| the answer carries an `event_id` the row has already seen | the marker still lands and the order leaves the index | `test_sweeper_late_check_lands_when_the_answer_repeats_a_seen_event` |
 | row with no `payment_intent` (Pro's `status()` answers the row unchanged, with no provider call) | treated as a real answer: spent on the first look | covered by Pro's handler. Free cannot tell the difference, and no Free test is needed |
 | pending, authorized, captured and failed device rows | behaviour unchanged | the existing `Test_Payments_Sweeper.php` and `Test_Ledger*.php` suites |
 
@@ -110,7 +111,9 @@ Combination table:
       - Log the error with `Logger::log()` in the sweep's format: `'WCPOS payment sweep %s: late check: %s'`, with the row id and the error message.
       - The answer becomes an empty array.
       - With no handler, the refs are `late_checked` set to `'unanswered'` only, without `late_attempts`.
-   5. Build the patch from the answer, adding the refs to its `provider_refs` and keeping any other `provider_refs` the answer carries. Write it with `$ledger->apply_result( $order, $row['id'], $patch, false )`.
+   5. Build the patch from the answer, adding the refs to its `provider_refs` and keeping any other `provider_refs` the answer carries.
+      - Remove `event_id` from the patch (`unset( $patch['event_id'] )`). Add a one-line comment saying why: `apply_result()` returns early, with no write and no error, on an `event_id` the row has already seen, so the marker would never land and the row would stay indexed. A voided row takes no money from the answer, so that dedupe protects nothing here.
+      - Write the patch with `$ledger->apply_result( $order, $row['id'], $patch, false )`.
    6. **If that write returns a `WP_Error`** (a refused transition, such as a `captured` or `authorized` answer):
       - Log it in the same format.
       - Write `array( 'provider_refs' => $patch['provider_refs'] )` with `apply_result()`, so the row keeps the charge reference and the marker, and its status does not change.
@@ -140,13 +143,16 @@ Combination table:
 
      It returns `leg()`'s `[ $order, $id ]` for a row with `status` `voided`, `capture_mode` `device`, `provider` `sweep_test`, and `provider_refs` `array( 'payment_intent' => 'pi_1' ) + $refs`.
 
-   **The ten tests from the combination table:**
+   **The eleven tests (the ten from the combination table, plus the seen-event case):**
 
    - `test_sweeper_looks_once_at_a_stale_voided_device_row`
      - Arrange: `$patch` = `array( 'status' => 'voided' )`; age 600.
      - Before the run, the order id is in `Payment_Index::order_ids_with_live_legs( 50 )`.
      - After one run: `$calls` is `[ $id ]`, status is `voided`, `strtotime( late_checked )` is not false, and the order id is no longer in the index.
      - A second run leaves `$calls` at one entry.
+   - `test_sweeper_late_check_lands_when_the_answer_repeats_a_seen_event`
+     - Arrange: `voided_device_leg( 600 )`, then set the stored row's `seen_events` to `array( 'evt_seen' )` (seed directly through the order meta, the same way `leg()` backdates its stamps); `$patch` = `array( 'status' => 'voided', 'event_id' => 'evt_seen' )`.
+     - After one run: one call, `late_checked` is set, and the order id has left the index.
    - `test_sweeper_stores_a_late_charge_on_a_voided_device_row`
      - Arrange: `$patch` = `array( 'status' => 'voided', 'provider_refs' => array( 'late_completion' => 'txn_1' ), 'events' => array( array( 'type' => 'late_charge' ) ) )`; age 600.
      - After the run:
@@ -208,7 +214,7 @@ Combination table:
 ## Budget
 
 - Max non-test lines changed: 75
-- Max total lines changed: 340
+- Max total lines changed: 370
 
 If you are about to exceed either, STOP and report why instead of continuing.
 Splitting the work across more files does not raise the budget.
@@ -225,7 +231,7 @@ php -l includes/Payments/Contract/Payments_Sweeper.php
 php -l tests/includes/Payments/Contract/Test_Payments_Sweeper.php
 grep -c "public static function awaits_late_check( array \$row ): bool" includes/Payments/Contract/Ledger.php   # prints 1
 grep -c -e "const LATE_CHECKS_PER_RUN = 10;" -e "const LATE_CHECK_ATTEMPTS = 3;" includes/Payments/Contract/Payments_Sweeper.php   # prints 2
-grep -c -e "function test_sweeper_looks_once_at_a_stale_voided_device_row" -e "function test_sweeper_stores_a_late_charge_on_a_voided_device_row" -e "function test_sweeper_notes_a_captured_answer_on_a_voided_device_row" -e "function test_sweeper_waits_for_a_fresh_voided_device_row" -e "function test_sweeper_late_check_retries_after_an_error" -e "function test_sweeper_late_check_ends_unanswered_after_three_errors" -e "function test_sweeper_spends_the_look_when_no_handler_resolves" -e "function test_sweeper_late_checks_fewer_attempts_first" -e "function test_sweeper_late_checks_at_most_ten_rows_per_run" -e "function test_sweeper_never_asks_about_a_voided_non_device_row" tests/includes/Payments/Contract/Test_Payments_Sweeper.php   # prints 10
+grep -c -e "function test_sweeper_looks_once_at_a_stale_voided_device_row" -e "function test_sweeper_stores_a_late_charge_on_a_voided_device_row" -e "function test_sweeper_notes_a_captured_answer_on_a_voided_device_row" -e "function test_sweeper_waits_for_a_fresh_voided_device_row" -e "function test_sweeper_late_check_retries_after_an_error" -e "function test_sweeper_late_check_ends_unanswered_after_three_errors" -e "function test_sweeper_spends_the_look_when_no_handler_resolves" -e "function test_sweeper_late_checks_fewer_attempts_first" -e "function test_sweeper_late_checks_at_most_ten_rows_per_run" -e "function test_sweeper_never_asks_about_a_voided_non_device_row" -e "function test_sweeper_late_check_lands_when_the_answer_repeats_a_seen_event" tests/includes/Payments/Contract/Test_Payments_Sweeper.php   # prints 11
 git diff --stat   # only the three in-scope files
 ```
 
@@ -247,7 +253,8 @@ Mutations to run:
 - no per-run cap;
 - no note on a captured answer;
 - no marker-only write after a refused answer;
-- the non-device guard removed.
+- the non-device guard removed;
+- `event_id` kept in the patch.
 
 ## Environment
 
