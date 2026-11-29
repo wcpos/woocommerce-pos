@@ -344,33 +344,26 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 		$this->backdate_modified( $voided, time() - 7200 );
 		list( $later, $later_id ) = $this->leg( 600 );
 		$this->backdate_modified( $later, time() - 3600 );
-		$lose = static function ( $saving ) use ( $voided ): void {
-			global $wpdb;
-			if ( $saving->get_id() !== $voided->get_id() ) {
-				return;
-			}
-			$hpos = \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
-			$wpdb->delete(
-				$hpos ? $wpdb->prefix . 'wc_orders_meta' : $wpdb->postmeta,
-				array(
-					( $hpos ? 'order_id' : 'post_id' ) => $voided->get_id(),
-					'meta_key'                         => Ledger::META_KEY, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_key -- Test fixture.
-				)
-			);
+		$losing = false;
+		Sweep_Test_Handler::$on_status = static function ( $row ) use ( &$losing, $voided_id ): void {
+			$losing = $row['id'] === $voided_id;
+		};
+		$lose = static function ( $sql ) use ( &$losing ) {
+			return $losing && is_string( $sql ) && false !== strpos( $sql, Ledger::META_KEY ) && preg_match( '/^\s*(INSERT|UPDATE)/i', $sql ) ? 'SELECT 0' : $sql;
 		};
 		$logs = array();
 		$capture_log = static function ( $enabled, $message ) use ( &$logs ) {
 			$logs[] = $message;
 			return false;
 		};
-		add_action( 'woocommerce_after_order_object_save', $lose, 1 );
+		add_filter( 'query', $lose );
 		add_filter( 'wcpos_logging', $capture_log, 10, 2 );
 
 		// Act.
 		try {
 			( new Payments_Sweeper() )->run();
 		} finally {
-			remove_action( 'woocommerce_after_order_object_save', $lose, 1 );
+			remove_filter( 'query', $lose );
 			remove_filter( 'wcpos_logging', $capture_log, 10 );
 		}
 
