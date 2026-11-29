@@ -979,16 +979,20 @@ class Test_Ledger extends WCPOS_REST_Unit_Test_Case {
 		// Arrange.
 		$order = $this->create_pos_order();
 		$row   = $this->failed_row( $order );
-		update_option( 'wcpos_pending_settlements', array( $row['id'] => array(
-			'patch'     => array(
-				'status'        => 'captured',
-				'amount'        => $row['amount'],
-				'currency'      => $row['currency'],
-				'provider_refs' => array( 'charge' => 'txn_x' ),
-				'event_id'      => 'evt_parked',
+
+		$parked = array(
+			$row['id'] => array(
+				'patch'     => array(
+					'status'        => 'captured',
+					'amount'        => $row['amount'],
+					'currency'      => $row['currency'],
+					'provider_refs' => array( 'charge' => 'txn_x' ),
+					'event_id'      => 'evt_parked',
+				),
+				'parked_at' => time(),
 			),
-			'parked_at' => time(),
-		) ), false );
+		);
+		update_option( 'wcpos_pending_settlements', $parked, false );
 
 		// Act.
 		Ledger::instance()->drain_parked( wc_get_order( $order->get_id() ), $row['id'] );
