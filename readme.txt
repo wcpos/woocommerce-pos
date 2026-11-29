@@ -301,11 +301,10 @@ Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/r
 
 = 2.0.7 - 2026/11/29 =
 
-Extensions can now stop a card payment before the till takes it, and a stopped payment stays stopped on every till until it is cancelled.
+Extensions can now stop a payment before the till takes it, and a stopped card payment stays stopped on every till until it is cancelled.
 
-* A charge the card provider reports after a payment failed is now noted on that payment instead of being dropped.
+* Later updates from the card provider about a failed payment are now kept with that payment instead of being dropped.
 * New: extensions can stop a payment before the till takes it; a stopped card payment stays stopped on every till until it is cancelled.
-* New: extensions can offer their own coupon types to the POS, for an app that reads them.
 
 = 2.0.6 - 2026/11/27 =
 
