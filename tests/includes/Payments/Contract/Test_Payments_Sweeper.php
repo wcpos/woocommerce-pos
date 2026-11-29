@@ -251,6 +251,28 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 		$this->assertSame( array(), Sweep_Test_Handler::$calls );
 	}
 
+	public function test_sweeper_never_late_checks_a_failed_device_row(): void {
+		// Arrange.
+		list( $order, $id ) = $this->leg(
+			600,
+			array(
+				'status'         => 'failed',
+				'failure_reason' => 'declined',
+				'capture_mode'   => 'device',
+				'provider'       => 'sweep_test',
+				'provider_refs'  => array( 'payment_intent' => 'pi_1' ),
+			)
+		);
+		$this->assertNotContains( $order->get_id(), Payment_Index::order_ids_with_live_legs( 50 ) );
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$this->assertSame( array(), Sweep_Test_Handler::$calls );
+		$this->assertArrayNotHasKey( 'late_checked', $this->row( $order, $id )['provider_refs'] );
+	}
+
 	public function test_sweeper_actionless_pending_is_dispatched_then_polled(): void {
 		list( $order, $id ) = $this->leg( 600, array( 'provider_refs' => array( 'reader' => 'sn-1' ) ) );
 		( new Payments_Sweeper() )->run();
