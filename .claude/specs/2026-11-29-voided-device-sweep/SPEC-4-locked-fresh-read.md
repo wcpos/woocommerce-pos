@@ -148,7 +148,7 @@ Add the three tests after `test_sweeper_never_late_checks_a_failed_device_row()`
 
 ## Budget
 
-- Max non-test lines changed: 30
+- Max non-test lines changed: 45 (re-indenting the writes inside the try counts)
 - Max total lines changed: 170
 
 If you are about to exceed either, STOP and report why instead of continuing.
