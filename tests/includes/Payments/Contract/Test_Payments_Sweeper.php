@@ -11,6 +11,7 @@ use WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Manual_Handler;
 use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
+use WCPOS\WooCommercePOS\Payments\Contract\Payment_Index;
 use WCPOS\WooCommercePOS\Payments\Contract\Payments_Sweeper;
 use WCPOS\WooCommercePOS\Tests\Helpers\Ledger_Seed;
 
@@ -18,6 +19,7 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 	public function setUp(): void {
 		parent::setUp();
 		Capture_Mode_Registry::instance()->register( 'sweep_test', Sweep_Test_Handler::class );
+		Capture_Mode_Registry::instance()->register( 'device:sweep_test', Sweep_Test_Handler::class );
 		Sweep_Test_Handler::$calls = array();
 		Sweep_Test_Handler::$intents = array();
 		Sweep_Test_Handler::$intent_patch = array( 'provider_refs' => array( 'reader' => 'sn-1', 'action' => 'action-1' ) );
@@ -26,6 +28,227 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 		Sweep_Test_Handler::$patch = array( 'status' => 'captured' );
 		Sweep_Test_Handler::$captures = array();
 		Sweep_Test_Handler::$capture_patch = array( 'status' => 'captured' );
+	}
+
+	public function test_sweeper_looks_once_at_a_stale_voided_device_row(): void {
+		// Arrange.
+		Sweep_Test_Handler::$patch = array( 'status' => 'voided' );
+		list( $order, $id ) = $this->voided_device_leg( 600 );
+		$this->assertContains( $order->get_id(), Payment_Index::order_ids_with_live_legs( 50 ) );
+
+		// Act.
+		$sweeper = new Payments_Sweeper();
+		$sweeper->run();
+
+		// Assert.
+		$row = $this->row( $order, $id );
+		$this->assertSame( array( $id ), Sweep_Test_Handler::$calls );
+		$this->assertSame( 'voided', $row['status'] );
+		$this->assertNotFalse( strtotime( $row['provider_refs']['late_checked'] ) );
+		$this->assertNotContains( $order->get_id(), Payment_Index::order_ids_with_live_legs( 50 ) );
+		$sweeper->run();
+		$this->assertSame( array( $id ), Sweep_Test_Handler::$calls );
+	}
+
+	public function test_sweeper_late_check_lands_when_the_answer_repeats_a_seen_event(): void {
+		// Arrange.
+		list( $order, $id ) = $this->voided_device_leg( 600 );
+		$row = $this->row( $order, $id );
+		$row['seen_events'] = array( 'evt_seen' );
+		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => 1, 'payments' => array( $row ) ) ) );
+		$order->save_meta_data();
+		Sweep_Test_Handler::$patch = array( 'status' => 'voided', 'event_id' => 'evt_seen' );
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$this->assertSame( array( $id ), Sweep_Test_Handler::$calls );
+		$this->assertNotEmpty( $this->row( $order, $id )['provider_refs']['late_checked'] );
+		$this->assertNotContains( $order->get_id(), Payment_Index::order_ids_with_live_legs( 50 ) );
+	}
+
+	public function test_sweeper_stores_a_late_charge_on_a_voided_device_row(): void {
+		// Arrange.
+		list( $order, $id ) = $this->voided_device_leg( 600 );
+		$before = $this->row( $order, $id );
+		Sweep_Test_Handler::$patch = array(
+			'status' => 'voided',
+			'provider_refs' => array( 'late_completion' => 'txn_1' ),
+			'events' => array( array( 'type' => 'late_charge' ) ),
+		);
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$row = $this->row( $order, $id );
+		$this->assertSame( 'txn_1', $row['provider_refs']['late_completion'] );
+		$this->assertNotEmpty( $row['provider_refs']['late_checked'] );
+		$this->assertSame( Sweep_Test_Handler::$patch['events'], $row['events'] );
+		$this->assertSame( 'pi_1', $row['provider_refs']['payment_intent'] );
+		foreach ( array( 'status', 'amount', 'currency' ) as $field ) {
+			$this->assertSame( $before[ $field ], $row[ $field ] );
+		}
+	}
+
+	public function test_sweeper_notes_a_captured_answer_on_a_voided_device_row(): void {
+		// Arrange.
+		list( $order, $id ) = $this->voided_device_leg( 600 );
+		$row = $this->row( $order, $id );
+		Sweep_Test_Handler::$patch = array( 'status' => 'captured', 'amount' => $row['amount'], 'currency' => $row['currency'], 'provider_refs' => array( 'charge' => 'ch_1' ) );
+		$notes = static function () use ( $order ) {
+			$content = wp_list_pluck( wc_get_order_notes( array( 'order_id' => $order->get_id() ) ), 'content' );
+			return array_filter( $content, static fn( $note ) => false !== strpos( $note, 'was captured after this payment was voided' ) );
+		};
+
+		// Act.
+		$sweeper = new Payments_Sweeper();
+		$sweeper->run();
+
+		// Assert.
+		$row = $this->row( $order, $id );
+		$this->assertSame( 'voided', $row['status'] );
+		$this->assertSame( 'ch_1', $row['provider_refs']['charge'] );
+		$this->assertNotEmpty( $row['provider_refs']['late_checked'] );
+		$this->assertCount( 1, $notes() );
+		$sweeper->run();
+		$this->assertSame( array( $id ), Sweep_Test_Handler::$calls );
+		$this->assertCount( 1, $notes() );
+	}
+
+	public function test_sweeper_waits_for_a_fresh_voided_device_row(): void {
+		// Arrange.
+		list( $order, $id ) = $this->voided_device_leg( 60 );
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$this->assertSame( array(), Sweep_Test_Handler::$calls );
+		$this->assertArrayNotHasKey( 'late_checked', $this->row( $order, $id )['provider_refs'] );
+		$this->assertContains( $order->get_id(), Payment_Index::order_ids_with_live_legs( 50 ) );
+	}
+
+	public function test_sweeper_late_check_retries_after_an_error(): void {
+		// Arrange.
+		list( $order, $id ) = $this->voided_device_leg( 600 );
+		Sweep_Test_Handler::$patch = new \WP_Error( 'test_down', 'Down' );
+
+		// Act.
+		$sweeper = new Payments_Sweeper();
+		$sweeper->run();
+
+		// Assert.
+		$row = $this->row( $order, $id );
+		$this->assertSame( array( $id ), Sweep_Test_Handler::$calls );
+		$this->assertSame( 1, $row['provider_refs']['late_attempts'] );
+		$this->assertArrayNotHasKey( 'late_checked', $row['provider_refs'] );
+		$this->assertContains( $order->get_id(), Payment_Index::order_ids_with_live_legs( 50 ) );
+
+		// Act: the next scheduled sweep is ten minutes after the failed call's write.
+		$row['updated_at_gmt'] = gmdate( 'c', time() - 600 );
+		$order = wc_get_order( $order->get_id() );
+		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => 1, 'payments' => array( $row ) ) ) );
+		$order->save_meta_data();
+		Sweep_Test_Handler::$patch = array( 'status' => 'voided' );
+		$sweeper->run();
+
+		// Assert.
+		$checked = $this->row( $order, $id )['provider_refs']['late_checked'];
+		$this->assertSame( array( $id, $id ), Sweep_Test_Handler::$calls );
+		$this->assertNotEmpty( $checked );
+		$this->assertNotSame( 'unanswered', $checked );
+		$this->assertNotContains( $order->get_id(), Payment_Index::order_ids_with_live_legs( 50 ) );
+	}
+
+	public function test_sweeper_late_check_ends_unanswered_after_three_errors(): void {
+		// Arrange.
+		list( $order, $id ) = $this->voided_device_leg( 600 );
+		Sweep_Test_Handler::$patch = new \WP_Error( 'test_down', 'Down' );
+		$sweeper = new Payments_Sweeper();
+
+		// Act: each failed write is ten minutes old by the next scheduled run.
+		$sweeper->run();
+		for ( $run = 2; $run <= 3; ++$run ) {
+			$row = $this->row( $order, $id );
+			$row['updated_at_gmt'] = gmdate( 'c', time() - 600 );
+			$order = wc_get_order( $order->get_id() );
+			$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => 1, 'payments' => array( $row ) ) ) );
+			$order->save_meta_data();
+			$sweeper->run();
+		}
+
+		// Assert.
+		$row = $this->row( $order, $id );
+		$this->assertSame( array( $id, $id, $id ), Sweep_Test_Handler::$calls );
+		$this->assertSame( 3, $row['provider_refs']['late_attempts'] );
+		$this->assertSame( 'unanswered', $row['provider_refs']['late_checked'] );
+		$this->assertSame( 'voided', $row['status'] );
+		$this->assertNotContains( $order->get_id(), Payment_Index::order_ids_with_live_legs( 50 ) );
+		$sweeper->run();
+		$this->assertSame( array( $id, $id, $id ), Sweep_Test_Handler::$calls );
+	}
+
+	public function test_sweeper_spends_the_look_when_no_handler_resolves(): void {
+		// Arrange.
+		list( $order, $id ) = $this->leg( 600, array( 'status' => 'voided', 'capture_mode' => 'device', 'provider' => 'no_such_provider', 'provider_refs' => array( 'payment_intent' => 'pi_1' ) ) );
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$refs = $this->row( $order, $id )['provider_refs'];
+		$this->assertSame( array(), Sweep_Test_Handler::$calls );
+		$this->assertSame( 'unanswered', $refs['late_checked'] );
+		$this->assertArrayNotHasKey( 'late_attempts', $refs );
+	}
+
+	public function test_sweeper_late_checks_fewer_attempts_first(): void {
+		// Arrange.
+		for ( $count = 0; $count < 10; ++$count ) {
+			list( $order ) = $this->voided_device_leg( 600, array( 'late_attempts' => 1 ) );
+			$this->backdate_modified( $order, time() - 7200 );
+		}
+		list( $order, $fresh ) = $this->voided_device_leg( 600 );
+		$this->backdate_modified( $order, time() - 60 );
+		Sweep_Test_Handler::$patch = new \WP_Error( 'test_down', 'Down' );
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$this->assertCount( 10, Sweep_Test_Handler::$calls );
+		$this->assertContains( $fresh, Sweep_Test_Handler::$calls );
+	}
+
+	public function test_sweeper_late_checks_at_most_ten_rows_per_run(): void {
+		// Arrange.
+		for ( $count = 0; $count < 11; ++$count ) {
+			$this->voided_device_leg( 600 );
+		}
+		Sweep_Test_Handler::$patch = array( 'status' => 'voided' );
+
+		// Act.
+		$sweeper = new Payments_Sweeper();
+		$sweeper->run();
+
+		// Assert.
+		$this->assertCount( 10, Sweep_Test_Handler::$calls );
+		$sweeper->run();
+		$this->assertCount( 11, Sweep_Test_Handler::$calls );
+	}
+
+	public function test_sweeper_never_asks_about_a_voided_non_device_row(): void {
+		// Arrange.
+		list( $order ) = $this->leg( 600, array( 'status' => 'voided' ) );
+		$this->assertNotContains( $order->get_id(), Payment_Index::order_ids_with_live_legs( 50 ) );
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$this->assertSame( array(), Sweep_Test_Handler::$calls );
 	}
 
 	public function test_sweeper_actionless_pending_is_dispatched_then_polled(): void {
@@ -580,6 +803,10 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 
 	private function row( \WC_Order $order, string $id ): array {
 		return Ledger::instance()->find( wc_get_order( $order->get_id() ), $id );
+	}
+
+	private function voided_device_leg( int $age, array $refs = array() ): array {
+		return $this->leg( $age, array( 'status' => 'voided', 'capture_mode' => 'device', 'provider' => 'sweep_test', 'provider_refs' => array( 'payment_intent' => 'pi_1' ) + $refs ) );
 	}
 
 	private function leg( int $age, array $extra = array() ): array {

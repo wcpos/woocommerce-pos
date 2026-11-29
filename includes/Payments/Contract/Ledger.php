@@ -2946,7 +2946,7 @@ class Ledger {
 	/**
 	 * The sweep's index, `_wcpos_payment_live`, written last, from storage (the index never claims more than storage
 	 * holds): the rows still live or owed, the uncounted captured rows of a completion that is due but not stored
-	 * (`completion_due()`: the sweep's trailing write completes it), and the attempts the resolver still has to ask about.
+	 * (`completion_due()`: the sweep's trailing write completes it), voided device rows awaiting a late check, and the attempts the resolver still has to ask about.
 	 * Saved meta-only, and only when it differs, after a read-back confirmed what it is computed from; a write whose rows
 	 * did not land never reaches here, so the index keeps listing what it listed before. The index is the sweep's only way
 	 * back to this order, so a write that leaves something live must prove the index lists it: a read-back that does not
@@ -2963,7 +2963,7 @@ class Ledger {
 		$due  = $rows && $this->completion_due( $order, $rows );
 		foreach ( $rows as $row ) {
 			$debt = $due && 'captured' === ( $row['status'] ?? '' ) && ! Completion_History::of( $order )->counted( (string) $row['id'] );
-			if ( $debt || in_array( $row['status'] ?? '', array( 'pending', 'authorized' ), true ) || in_array( Command_Log::OWED, array_column( $row['commands'] ?? array(), 'phase' ), true ) ) {
+			if ( $debt || self::awaits_late_check( $row ) || in_array( $row['status'] ?? '', array( 'pending', 'authorized' ), true ) || in_array( Command_Log::OWED, array_column( $row['commands'] ?? array(), 'phase' ), true ) ) {
 				$want[] = strtolower( (string) $row['id'] );
 			}
 		}
@@ -3109,6 +3109,16 @@ class Ledger {
 	 */
 	public static function is_unanswered( array $row ): bool {
 		return 'pending' === ( $row['status'] ?? '' ) && empty( array_diff_key( (array) ( $row['provider_refs'] ?? array() ), array( 'reader' => true ) ) );
+	}
+
+	/**
+	 * A voided device payment still awaiting the provider's answer to the sweep: the reader can take
+	 * a late tap, and the provider may send no webhook.
+	 *
+	 * @param array $row Payment row.
+	 */
+	public static function awaits_late_check( array $row ): bool {
+		return 'voided' === ( $row['status'] ?? '' ) && 'device' === ( $row['capture_mode'] ?? '' ) && empty( $row['provider_refs']['late_checked'] );
 	}
 
 	/**

@@ -19,6 +19,10 @@ use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
  */
 final class Payments_Sweeper {
 	const HOOK = 'wcpos_payments_sweep';
+	/** Each look is one fetch with a 30 s timeout: ten fit inside the ten-minute interval even during an outage. */
+	const LATE_CHECKS_PER_RUN = 10;
+	/** Failed calls before marking a row unanswered: one error must not hide a late charge during a provider outage. */
+	const LATE_CHECK_ATTEMPTS = 3;
 
 	/**
 	 * Order ids whose live legs this request already asked to cancel on delete.
@@ -110,6 +114,30 @@ final class Payments_Sweeper {
 		return $schedules;
 	}
 
+	/**
+	 * Choose stale voided rows outside the lock, fewest attempts first; ties keep oldest-modified order.
+	 *
+	 * @param array $order_ids Indexed orders in this batch.
+	 * @param int   $threshold Minimum row age in seconds.
+	 */
+	private function late_checks( array $order_ids, int $threshold ): array {
+		$checks = array();
+		foreach ( $order_ids as $order_id ) {
+			$order = wc_get_order( $order_id );
+			if ( ! $order instanceof WC_Order ) {
+				continue;
+			}
+			foreach ( Ledger::instance()->read( $order ) as $row ) {
+				$updated = strtotime( $row['updated_at_gmt'] ?? $row['created_at_gmt'] ?? '' );
+				if ( Ledger::awaits_late_check( $row ) && false !== $updated && $updated < time() - $threshold ) {
+					$checks[ $row['id'] ] = (int) ( $row['provider_refs']['late_attempts'] ?? 0 );
+				}
+			}
+		}
+		asort( $checks );
+		return array_slice( $checks, 0, self::LATE_CHECKS_PER_RUN, true );
+	}
+
 	/** Poll oldest-modified in-progress orders within this run's batch budget. */
 	public function run(): void {
 		$threshold = max( 0, (int) apply_filters( 'wcpos_payments_sweep_threshold', 5 * MINUTE_IN_SECONDS ) );
@@ -118,11 +146,12 @@ final class Payments_Sweeper {
 		// an authorization counted), and it still has to be captured or voided.
 		$batch     = max( 1, (int) apply_filters( 'wcpos_payments_sweep_batch_size', 50 ) );
 		$order_ids = Payment_Index::order_ids_with_live_legs( $batch );
+		$late_checks = $this->late_checks( $order_ids, $threshold );
 		foreach ( $order_ids as $order_id ) {
 			// A busy order is left for the next run; the existing lock owns contention policy.
 			Order_Lock::instance()->with_lock(
 				$order_id,
-				function () use ( $order_id, $threshold ) {
+				function () use ( $order_id, $threshold, $late_checks ) {
 					$order = wc_get_order( $order_id );
 					if ( ! $order instanceof WC_Order ) {
 						return;
@@ -130,6 +159,34 @@ final class Payments_Sweeper {
 					$ledger = Ledger::instance();
 					foreach ( $ledger->read( $order ) as $row ) {
 						$updated = strtotime( $row['updated_at_gmt'] ?? $row['created_at_gmt'] ?? '' );
+						if ( Ledger::awaits_late_check( $row ) ) {
+							if ( ! isset( $late_checks[ $row['id'] ] ) || false === $updated || $updated >= time() - $threshold ) {
+								continue;
+							}
+							$handler = Capture_Mode_Registry::instance()->resolve( $row['capture_mode'], $row['provider'] ?? null );
+							$patch   = $handler ? $handler->status( $row ) : array();
+							if ( is_wp_error( $patch ) ) {
+								Logger::log( sprintf( 'WCPOS payment sweep %s: late check: %s', $row['id'], $patch->get_error_message() ) );
+								$tries = (int) ( $row['provider_refs']['late_attempts'] ?? 0 ) + 1;
+								$refs  = array( 'late_attempts' => $tries, 'late_checked' => $tries >= self::LATE_CHECK_ATTEMPTS ? 'unanswered' : null );
+								$patch = array();
+							} else {
+								$refs = array( 'late_checked' => $handler ? gmdate( 'c' ) : 'unanswered' );
+							}
+							$patch['provider_refs'] = $refs + ( $patch['provider_refs'] ?? array() );
+							// apply_result() silently skips seen events: the marker must land to leave the index, and no money is taken here.
+							unset( $patch['event_id'] );
+							$result = $ledger->apply_result( $order, $row['id'], $patch, false );
+							if ( is_wp_error( $result ) ) {
+								Logger::log( sprintf( 'WCPOS payment sweep %s: late check: %s', $row['id'], $result->get_error_message() ) );
+								$result = $ledger->apply_result( $order, $row['id'], array( 'provider_refs' => $patch['provider_refs'] ), false );
+								if ( ! is_wp_error( $result ) && 'captured' === ( $patch['status'] ?? '' ) ) {
+									/* translators: 1: payment row uuid, 2: charged amount with currency. */
+									$order->add_order_note( sprintf( __( 'WCPOS payment %1$s: the payment provider reports %2$s was captured after this payment was voided. It is not counted on this order: refund it at the provider, or record it on the order — needs attention.', 'woocommerce-pos' ), $row['id'], ( $patch['amount'] ?? $row['amount'] ) . ' ' . ( $patch['currency'] ?? $row['currency'] ) ) );
+								}
+							}
+							continue;
+						}
 						if ( ! in_array( $row['status'], array( 'pending', 'authorized' ), true ) || false === $updated || $updated >= time() - $threshold ) {
 							continue;
 						}
