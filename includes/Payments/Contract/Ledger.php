@@ -405,7 +405,9 @@ class Ledger {
 		}
 		unset( $row );
 		foreach ( $stored['payments'] ?? array() as $row ) {
-			if ( ! empty( $row['closure_id'] ) && ! isset( $present[ strtolower( $row['id'] ) ] ) ) {
+			// A marked open row is server-owned until voided, so a push cannot drop it (monorepo#3904).
+			if ( ! isset( $present[ strtolower( $row['id'] ) ] ) && ( ! empty( $row['closure_id'] ) ||
+				( in_array( $row['status'] ?? null, array( 'pending', 'authorized' ), true ) && null !== self::capture_veto( $row ) ) ) ) {
 				$value['payments'][] = $row;
 			}
 		}
@@ -2955,8 +2957,8 @@ class Ledger {
 				'payments' => $wire,
 			)
 		);
-		if ( false === $json ) {
-			throw Ledger_Persistence_Exception::at( 'rows', 'WCPOS payment ledger could not be encoded.' );
+		if ( false === $json || null === json_decode( $json, true ) ) {
+			throw Ledger_Persistence_Exception::at( 'rows', 'WCPOS payment ledger could not be encoded or read back.' );
 		}
 		$order->update_meta_data( self::META_KEY, $json );
 		$this->reindex( $order, $normalized );

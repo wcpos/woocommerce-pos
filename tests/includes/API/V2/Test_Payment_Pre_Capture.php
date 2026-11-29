@@ -549,6 +549,124 @@ class Test_Payment_Pre_Capture extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 200, $this->command( $this->payment_path( $order, $payment['id'] ) . '/capture', $this->envelope( $order ) )->get_status() );
 	}
 
+	public function test_pre_capture_detail_too_deep_to_read_back_leaves_ledger_readable(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order    = $this->create_pos_order();
+		$captured = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'kind'         => 'cash',
+			'capture_mode' => 'veto_route',
+			'amount'       => '10.00',
+			'status'       => 'captured',
+		);
+		Ledger_Seed::rows( $order, array( $captured ), false );
+		$payment = $this->intended( $order, '82.95' );
+		$before  = $this->stored_meta( $order->get_id(), Ledger::META_KEY );
+		$detail  = 'x';
+		for ( $i = 0; $i < 508; $i++ ) {
+			$detail = array( $detail );
+		}
+		$this->refuse( array( 'capture' ), 'wcpos_test_refused', 'Refused for the test.', array( 'detail' => $detail ) );
+
+		// Act.
+		$response = $this->command( $this->payment_path( $order, $payment['id'] ) . '/capture', $this->envelope( $order ) );
+
+		// Assert.
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
+		$this->assertSame( $before, $this->stored_meta( $order->get_id(), Ledger::META_KEY ) );
+		$this->assertSame( 'captured', $this->stored_row( $order->get_id(), $captured['id'] )['status'] );
+		$this->assertArrayNotHasKey( 'capture_veto', $this->stored_row( $order->get_id(), $payment['id'] ) );
+		$this->assertSame( 0, Veto_Route_Handler::$captures );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public function test_pre_capture_order_push_cannot_drop_a_marked_row(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->intended( $order, '92.95' );
+		$path    = $this->payment_path( $order, $payment['id'] ) . '/capture';
+		$this->refuse( array( 'capture' ) );
+		$first = $this->command( $path, $this->envelope( $order ) );
+		$this->assert_veto( $first );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+
+		// Act: omit the marked row.
+		$pushed = wc_get_order( $order->get_id() );
+		$raw    = $pushed->get_meta( Ledger::META_KEY, true );
+		$value  = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+		$marked = $value['payments'][0];
+		unset( $value['payments'][0] );
+		$value['payments'] = array_values( $value['payments'] );
+		$pushed->update_meta_data( Ledger::META_KEY, wp_json_encode( $value ) );
+		$pushed->save();
+
+		// Assert.
+		$this->assertSame( 'wcpos_test_refused', $this->stored_row( $order->get_id(), $payment['id'] )['capture_veto']['code'] );
+
+		// Act: re-add the row without its mark.
+		$pushed = wc_get_order( $order->get_id() );
+		$raw    = $pushed->get_meta( Ledger::META_KEY, true );
+		$value  = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+		unset( $value['payments'][0], $marked['capture_veto'] );
+		$value['payments'][] = $marked;
+		$value['payments']   = array_values( $value['payments'] );
+		$pushed->update_meta_data( Ledger::META_KEY, wp_json_encode( $value ) );
+		$pushed->save();
+
+		// Assert.
+		$this->assertSame( 'wcpos_test_refused', $this->stored_row( $order->get_id(), $payment['id'] )['capture_veto']['code'] );
+		$fresh = $this->command( $path, $this->envelope( $order ) );
+		$this->assert_veto( $fresh );
+		$response = $this->command( $path, $this->envelope( $order, array( 'revision' => $fresh->get_data()['data']['currentRevision'] ) ) );
+		$this->assert_veto( $response );
+		$this->assertSame( 0, Veto_Route_Handler::$captures );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public function test_pre_capture_order_push_drops_an_unmarked_open_row(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->intended( $order, '92.95' );
+
+		// Act.
+		$pushed = wc_get_order( $order->get_id() );
+		$raw    = $pushed->get_meta( Ledger::META_KEY, true );
+		$value  = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+		unset( $value['payments'][0] );
+		$value['payments'] = array_values( $value['payments'] );
+		$pushed->update_meta_data( Ledger::META_KEY, wp_json_encode( $value ) );
+		$pushed->save();
+
+		// Assert.
+		$this->assertNull( $this->stored_row( $order->get_id(), $payment['id'] ) );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public function test_pre_capture_mark_stores_the_mapped_code(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->intended( $order, '92.95' );
+		$path    = $this->payment_path( $order, $payment['id'] ) . '/capture';
+		$this->refuse( array( 'capture' ), 'wcpos_revision_stale', 'Refused for the test.' );
+
+		// Act.
+		$first = $this->command( $path, $this->envelope( $order ) );
+
+		// Assert.
+		$this->assert_veto( $first, 'wcpos_payment_vetoed' );
+		$this->assertSame( 'wcpos_payment_vetoed', $this->stored_row( $order->get_id(), $payment['id'] )['capture_veto']['code'] );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+		$second = $this->command( $path, $this->envelope( $order, array( 'revision' => $first->get_data()['data']['currentRevision'] ) ) );
+		$this->assert_veto( $second, 'wcpos_payment_vetoed' );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
 	/** R12: a reader charge is recorded despite the refusal, with a warning for the store. */
 	public function test_pre_capture_settled_capture_ignores_refusal(): void {
 		$this->use_route_handler();
