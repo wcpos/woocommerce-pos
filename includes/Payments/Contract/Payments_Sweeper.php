@@ -168,7 +168,10 @@ final class Payments_Sweeper {
 							if ( is_wp_error( $patch ) ) {
 								Logger::log( sprintf( 'WCPOS payment sweep %s: late check: %s', $row['id'], $patch->get_error_message() ) );
 								$tries = (int) ( $row['provider_refs']['late_attempts'] ?? 0 ) + 1;
-								$refs  = array( 'late_attempts' => $tries, 'late_checked' => $tries >= self::LATE_CHECK_ATTEMPTS ? 'unanswered' : null );
+								$refs  = array(
+									'late_attempts' => $tries,
+									'late_checked'  => $tries >= self::LATE_CHECK_ATTEMPTS ? 'unanswered' : null,
+								);
 								$patch = array();
 							} else {
 								$refs = array( 'late_checked' => $handler ? gmdate( 'c' ) : 'unanswered' );
