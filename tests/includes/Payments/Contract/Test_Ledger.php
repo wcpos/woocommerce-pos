@@ -974,6 +974,33 @@ class Test_Ledger extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	/** A parked captured confirmation drained onto a failed payment changes nothing. */
+	public function test_failed_row_refuses_a_parked_captured_patch(): void {
+		// Arrange.
+		$order = $this->create_pos_order();
+		$row   = $this->failed_row( $order );
+		update_option( 'wcpos_pending_settlements', array( $row['id'] => array(
+			'patch'     => array(
+				'status'        => 'captured',
+				'amount'        => $row['amount'],
+				'currency'      => $row['currency'],
+				'provider_refs' => array( 'charge' => 'txn_x' ),
+				'event_id'      => 'evt_parked',
+			),
+			'parked_at' => time(),
+		) ), false );
+
+		// Act.
+		Ledger::instance()->drain_parked( wc_get_order( $order->get_id() ), $row['id'] );
+
+		// Assert.
+		$stored = Ledger::instance()->find( wc_get_order( $order->get_id() ), $row['id'] );
+		foreach ( array( 'status', 'failure_reason', 'amount', 'events', 'provider_refs' ) as $field ) {
+			$this->assertSame( $row[ $field ], $stored[ $field ], $field );
+		}
+		$this->assertNull( \WCPOS\WooCommercePOS\Payments\Contract\Settlement::instance()->parked( $row['id'] ) );
+	}
+
 	/**
 	 * A failed row ignores an annotation whose amount or currency differs from its own.
 	 *
