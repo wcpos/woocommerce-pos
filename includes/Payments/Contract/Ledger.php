@@ -20,6 +20,8 @@ use WP_Error;
 /** Persists payment legs and derives WooCommerce order payment state. */
 class Ledger {
 	public const META_KEY = '_wcpos_payments';
+	/** Row field: the store's stored refusal of a capture (code, message, at, optional detail). Server-owned. */
+	public const CAPTURE_VETO_KEY = 'capture_veto';
 	public const INDEX_META_KEY = '_wcpos_payment_method';
 	public const PAYMENT_ID_META_KEY = '_wcpos_payment_id';
 	/**
@@ -289,7 +291,7 @@ class Ledger {
 			$value['payments'] = $this->unique_rows( $value['payments'], 0, $warned );
 			foreach ( $value['payments'] as &$row ) {
 				// Server-owned history, command entries and refund allocations cannot arrive with a new order.
-				unset( $row['closure_id'], $row['updated_at_gmt'] );
+				unset( $row['closure_id'], $row['updated_at_gmt'], $row[ self::CAPTURE_VETO_KEY ] );
 				foreach ( array( 'seen_events', 'events', 'commands' ) as $field ) {
 					if ( array_key_exists( $field, $row ) ) {
 						$row[ $field ] = array();
@@ -385,6 +387,10 @@ class Ledger {
 				unset( $row['updated_at_gmt'] );
 				if ( isset( $previous['updated_at_gmt'] ) ) {
 					$row['updated_at_gmt'] = $previous['updated_at_gmt'];
+				}
+				unset( $row[ self::CAPTURE_VETO_KEY ] );
+				if ( isset( $previous[ self::CAPTURE_VETO_KEY ] ) ) {
+					$row[ self::CAPTURE_VETO_KEY ] = $previous[ self::CAPTURE_VETO_KEY ];
 				}
 				$row['refunded_amount'] = $previous['refunded_amount'] ?? '0';
 				if ( array_key_exists( 'refunds', $row ) || isset( $previous['refunds'] ) ) {
@@ -1646,6 +1652,28 @@ class Ledger {
 				$row = $draft->row( $id );
 				if ( $row ) {
 					$row['events'] = array_merge( $row['events'] ?? array(), $events );
+					$draft->put( $row );
+				}
+			},
+			self::MODE_HOLD
+		);
+		$this->refresh( $order );
+	}
+
+	/**
+	 * Store a capture refusal on a pending or authorized row that has none yet.
+	 *
+	 * @param WC_Order $order Order, read under the lock.
+	 * @param string   $id    Payment id, lower case.
+	 * @param array    $mark ['code' => string, 'message' => string, 'at' => ISO 8601 GMT, 'detail' => mixed, optional].
+	 */
+	public function mark_capture_veto( WC_Order $order, string $id, array $mark ): void {
+		$this->write(
+			$order,
+			static function ( Ledger_Draft $draft ) use ( $id, $mark ): void {
+				$row = $draft->row( $id );
+				if ( $row && in_array( $row['status'], array( 'pending', 'authorized' ), true ) && null === self::capture_veto( $row ) ) {
+					$row[ self::CAPTURE_VETO_KEY ] = $mark;
 					$draft->put( $row );
 				}
 			},
@@ -3109,6 +3137,16 @@ class Ledger {
 	 */
 	public static function is_unanswered( array $row ): bool {
 		return 'pending' === ( $row['status'] ?? '' ) && empty( array_diff_key( (array) ( $row['provider_refs'] ?? array() ), array( 'reader' => true ) ) );
+	}
+
+	/**
+	 * The stored capture refusal on a row, or null when absent or malformed.
+	 *
+	 * @param array $row Payment row.
+	 */
+	public static function capture_veto( array $row ): ?array {
+		$mark = $row[ self::CAPTURE_VETO_KEY ] ?? null;
+		return is_array( $mark ) && is_string( $mark['code'] ?? null ) && '' !== $mark['code'] && is_string( $mark['message'] ?? null ) ? $mark : null;
 	}
 
 	/**

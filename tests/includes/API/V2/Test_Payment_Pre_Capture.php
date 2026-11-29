@@ -115,13 +115,13 @@ class Test_Payment_Pre_Capture extends WCPOS_REST_Unit_Test_Case {
 		$this->use_route_handler();
 		$order   = $this->create_pos_order();
 		$payment = $this->intended( $order, '92.95' );
-		$before  = $this->snapshot( $order );
+		$before  = $this->snapshot_without_mark( $order );
 		$this->refuse( array( 'capture' ) );
 
 		$response = $this->command( $this->payment_path( $order, strtoupper( $payment['id'] ) ) . '/capture', $this->envelope( $order ) );
 
 		$this->assert_veto( $response );
-		$this->assertSame( $before, $this->snapshot( $order ) );
+		$this->assertSame( $before, $this->snapshot_without_mark( $order ) );
 		$this->assertSame( 'pending', $this->stored_row( $order->get_id(), $payment['id'] )['status'] );
 		$this->assertSame( 0, Veto_Route_Handler::$captures );
 		$this->assert_call( $order, 'capture', 9295, 'pos_cash' );
@@ -143,18 +143,326 @@ class Test_Payment_Pre_Capture extends WCPOS_REST_Unit_Test_Case {
 			'status'       => 'authorized',
 		);
 		Ledger_Seed::rows( $order, array( $row ), false );
-		$before = $this->snapshot( $order );
+		$before = $this->snapshot_without_mark( $order );
 		$this->refuse( array( 'capture' ) );
 
 		$response = $this->command( $this->payment_path( $order, $row['id'] ) . '/capture', $this->envelope( $order ) );
 
 		$this->assert_veto( $response );
-		$this->assertSame( $before, $this->snapshot( $order ) );
+		$this->assertSame( $before, $this->snapshot_without_mark( $order ) );
 		$this->assertSame( 'authorized', $this->stored_row( $order->get_id(), $row['id'] )['status'] );
 		$this->assertSame( 0, Veto_Route_Handler::$captures );
 		remove_all_filters( 'wcpos_payment_pre_capture' );
 		$this->assertSame( 200, $this->void( $order, $row['id'] )->get_status() );
 		$this->assertSame( 'voided', $this->stored_row( $order->get_id(), $row['id'] )['status'] );
+	}
+
+	public function test_pre_capture_refused_capture_marks_row(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->intended( $order, '92.95' );
+		$this->refuse( array( 'capture' ), 'wcpos_test_refused', 'Refused for the test.', array( 'detail' => array( 'coupon' => 'SAVE10' ) ) );
+
+		// Act.
+		$response = $this->command( $this->payment_path( $order, $payment['id'] ) . '/capture', $this->envelope( $order ) );
+
+		// Assert.
+		$this->assert_veto( $response );
+		$row  = $this->stored_row( $order->get_id(), $payment['id'] );
+		$mark = $row['capture_veto'];
+		$this->assertSame( 'wcpos_test_refused', $mark['code'] );
+		$this->assertSame( 'Refused for the test.', $mark['message'] );
+		$this->assertSame( array( 'coupon' => 'SAVE10' ), $mark['detail'] );
+		$this->assertNotFalse( strtotime( $mark['at'] ) );
+		$this->assertSame( 'pending', $row['status'] );
+		$this->assertSame( 0, Veto_Route_Handler::$captures );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	/** @dataProvider later_capture_callbacks */
+	public function test_pre_capture_marked_row_refuses_a_later_capture( bool $allowing_callback ): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->intended( $order, '92.95' );
+		$path    = $this->payment_path( $order, $payment['id'] ) . '/capture';
+		$this->refuse( array( 'capture' ), 'wcpos_test_refused', 'Refused for the test.', array( 'detail' => array( 'coupon' => 'SAVE10' ) ) );
+		$first = $this->command( $path, $this->envelope( $order ) );
+		$this->assert_veto( $first );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+		$calls = array();
+		if ( $allowing_callback ) {
+			add_filter( 'wcpos_payment_pre_capture', static function ( $veto ) use ( &$calls ) {
+				$calls[] = $veto;
+				return $veto;
+			} );
+		}
+
+		// Act.
+		$second = $this->command( $path, $this->envelope( $order, array( 'revision' => $first->get_data()['data']['currentRevision'] ) ) );
+
+		// Assert.
+		$this->assert_veto( $second );
+		$this->assertSame( $first->get_data()['message'], $second->get_data()['message'] );
+		$this->assertSame( array( 'coupon' => 'SAVE10' ), $second->get_data()['data']['detail'] );
+		$this->assertSame( array(), $calls );
+		$this->assertSame( 0, Veto_Route_Handler::$captures );
+		$this->assertSame( 'pending', $this->stored_row( $order->get_id(), $payment['id'] )['status'] );
+		$this->assertSame( 2, Veto_Route_Handler::$status_calls );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public static function later_capture_callbacks(): array {
+		return array( 'no callback' => array( false ), 'allowing callback' => array( true ) );
+	}
+
+	public function test_pre_capture_marked_authorized_row_refuses_capture(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order = $this->create_pos_order();
+		$row   = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'kind'         => 'cash',
+			'capture_mode' => 'veto_route',
+			'amount'       => '92.95',
+			'status'       => 'authorized',
+		);
+		Ledger_Seed::rows( $order, array( $row ), false );
+		$path = $this->payment_path( $order, $row['id'] ) . '/capture';
+		$this->refuse( array( 'capture' ) );
+		$this->assert_veto( $this->command( $path, $this->envelope( $order ) ) );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+
+		// Act.
+		$response = $this->command( $path, $this->envelope( $order ) );
+
+		// Assert.
+		$this->assert_veto( $response );
+		$this->assertSame( 0, Veto_Route_Handler::$captures );
+		$this->assertSame( 'authorized', $this->stored_row( $order->get_id(), $row['id'] )['status'] );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public function test_pre_capture_mark_writer_skips_closed_and_marked_rows(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order  = $this->create_pos_order();
+		$voided = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'kind'         => 'cash',
+			'capture_mode' => 'veto_route',
+			'amount'       => '50.00',
+			'status'       => 'voided',
+		);
+		$marked = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'kind'         => 'cash',
+			'capture_mode' => 'veto_route',
+			'amount'       => '42.95',
+			'status'       => 'authorized',
+			'capture_veto' => array(
+				'code'    => 'wcpos_first',
+				'message' => 'First.',
+				'at'      => '2026-11-29T00:00:00+00:00',
+			),
+		);
+		Ledger_Seed::rows( $order, array( $voided, $marked ), false );
+
+		// Act.
+		$fresh  = wc_get_order( $order->get_id() );
+		$second = array(
+			'code'    => 'wcpos_second',
+			'message' => 'Second.',
+			'at'      => gmdate( 'c' ),
+		);
+		Ledger::instance()->mark_capture_veto( $fresh, $voided['id'], $second );
+		Ledger::instance()->mark_capture_veto( $fresh, $marked['id'], $second );
+
+		// Assert.
+		$this->assertArrayNotHasKey( 'capture_veto', $this->stored_row( $order->get_id(), $voided['id'] ) );
+		$stored = $this->stored_row( $order->get_id(), $marked['id'] );
+		$this->assertSame( 'wcpos_first', $stored['capture_veto']['code'] );
+		$this->assertSame( 'First.', $stored['capture_veto']['message'] );
+	}
+
+	public function test_pre_capture_marked_row_capture_runs_when_provider_holds_money(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->intended( $order, '92.95' );
+		$path    = $this->payment_path( $order, $payment['id'] ) . '/capture';
+		$this->refuse( array( 'capture' ) );
+		$this->assert_veto( $this->command( $path, $this->envelope( $order ) ) );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+		Veto_Route_Handler::$status = 'captured';
+
+		// Act.
+		$response = $this->command( $path, $this->envelope( $order ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 1, Veto_Route_Handler::$captures );
+		$this->assertSame( 'captured', $this->stored_row( $order->get_id(), $payment['id'] )['status'] );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public function test_pre_capture_marked_row_voids_then_capture_is_not_vetoed(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->intended( $order, '92.95' );
+		$path    = $this->payment_path( $order, $payment['id'] ) . '/capture';
+		$this->refuse( array( 'capture' ) );
+		$this->assert_veto( $this->command( $path, $this->envelope( $order ) ) );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+
+		// Act.
+		$void = $this->void( $order, $payment['id'] );
+		$response = $this->command( $path, $this->envelope( $order ) );
+
+		// Assert.
+		$this->assertSame( 200, $void->get_status() );
+		$this->assertSame( 'voided', $this->stored_row( $order->get_id(), $payment['id'] )['status'] );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'wcpos_invalid_transition', $response->get_data()['code'] );
+		$this->assertSame( 0, Veto_Route_Handler::$captures );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public function test_pre_capture_capture_without_refusal_leaves_no_mark(): void {
+		$this->use_route_handler();
+		foreach ( array( false, true ) as $with_callback ) {
+			// Arrange.
+			$order   = $this->create_pos_order();
+			$payment = $this->intended( $order, '92.95' );
+			if ( $with_callback ) {
+				add_filter( 'wcpos_payment_pre_capture', static fn( $veto ) => $veto );
+			}
+
+			// Act.
+			$response = $this->command( $this->payment_path( $order, $payment['id'] ) . '/capture', $this->envelope( $order ) );
+
+			// Assert.
+			$this->assertSame( 200, $response->get_status() );
+			$this->assertArrayNotHasKey( 'capture_veto', $this->stored_row( $order->get_id(), $payment['id'] ) );
+		}
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	/** @dataProvider malformed_marks */
+	public function test_pre_capture_malformed_mark_is_ignored( $mark ): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order = $this->create_pos_order();
+		$row   = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'kind'         => 'cash',
+			'capture_mode' => 'veto_route',
+			'amount'       => '92.95',
+			'status'       => 'authorized',
+			'capture_veto' => $mark,
+		);
+		Ledger_Seed::rows( $order, array( $row ), false );
+
+		// Act.
+		$response = $this->command( $this->payment_path( $order, $row['id'] ) . '/capture', $this->envelope( $order ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 1, Veto_Route_Handler::$captures );
+		$this->assertSame( 'captured', $this->stored_row( $order->get_id(), $row['id'] )['status'] );
+	}
+
+	public static function malformed_marks(): array {
+		return array(
+			'string'       => array( 'yes' ),
+			'empty array'  => array( array() ),
+			'empty code'   => array( array( 'code' => '', 'message' => 'x' ) ),
+			'numeric code' => array( array( 'code' => 5, 'message' => 'x' ) ),
+			'no message'   => array( array( 'code' => 'wcpos_test_refused' ) ),
+		);
+	}
+
+	public function test_pre_capture_other_kinds_never_mark(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->payment( 'pos_cash', '92.95' );
+		$this->refuse( array( 'intent' ) );
+
+		// Act.
+		$intent = $this->command( $this->payment_path( $order, $payment['id'] ) . '/intent', $this->envelope( $order, array( 'payment' => $payment, 'context' => array( 'reader' => 'reader-1' ) ) ) );
+
+		// Assert.
+		$this->assert_veto( $intent );
+		$this->assertArrayNotHasKey( 'capture_veto', $this->stored_row( $order->get_id(), $payment['id'] ) ?? array() );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+
+		// Arrange.
+		$pending = $this->intended( $order, '92.95' );
+		$this->refuse( array( 'record', 'submit', 'close' ) );
+
+		// Act.
+		$record = $this->record( $order, $payment );
+		$submit = $this->submit( $order, wp_generate_uuid4(), array(), 'pos_cash' );
+		$close  = $this->close( $order );
+
+		// Assert.
+		$this->assert_veto( $record );
+		$this->assert_veto( $submit );
+		$this->assert_veto( $close );
+		$this->assertArrayNotHasKey( 'capture_veto', $this->stored_row( $order->get_id(), $pending['id'] ) );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public function test_pre_capture_order_push_keeps_capture_veto(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->intended( $order, '92.95' );
+		$this->refuse( array( 'capture' ) );
+		$this->assert_veto( $this->command( $this->payment_path( $order, $payment['id'] ) . '/capture', $this->envelope( $order ) ) );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+
+		// Act.
+		$pushed = wc_get_order( $order->get_id() );
+		$raw    = $pushed->get_meta( Ledger::META_KEY, true );
+		$value  = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+		unset( $value['payments'][0]['capture_veto'] );
+		$pushed->update_meta_data( Ledger::META_KEY, wp_json_encode( $value ) );
+		$pushed->save();
+
+		// Assert.
+		$this->assertSame( 'wcpos_test_refused', $this->stored_row( $order->get_id(), $payment['id'] )['capture_veto']['code'] );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
+	public function test_pre_capture_order_push_cannot_add_capture_veto(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->intended( $order, '92.95' );
+		$pushed  = wc_get_order( $order->get_id() );
+		$raw     = $pushed->get_meta( Ledger::META_KEY, true );
+		$value   = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+		$value['payments'][0]['capture_veto'] = array( 'code' => 'wcpos_test_refused', 'message' => 'x', 'at' => gmdate( 'c' ) );
+
+		// Act.
+		$new = new \WC_Order();
+		foreach ( array( $pushed, $new ) as $target ) {
+			$target->update_meta_data( Ledger::META_KEY, wp_json_encode( $value ) );
+			$target->save();
+		}
+
+		// Assert.
+		$this->assertArrayNotHasKey( 'capture_veto', $this->stored_row( $new->get_id(), $payment['id'] ) );
+		$this->assertArrayNotHasKey( 'capture_veto', $this->stored_row( $order->get_id(), $payment['id'] ) );
+		$this->assertSame( 200, $this->command( $this->payment_path( $order, $payment['id'] ) . '/capture', $this->envelope( $order ) )->get_status() );
 	}
 
 	/** R12: a reader charge is recorded despite the refusal, with a warning for the store. */
@@ -181,6 +489,7 @@ class Test_Payment_Pre_Capture extends WCPOS_REST_Unit_Test_Case {
 		}
 		$this->assertSame( array( 'warning' ), $levels );
 		$this->assertSame( $level, Logger::$log_level );
+		$this->assertArrayNotHasKey( 'capture_veto', $this->stored_row( $order->get_id(), $payment['id'] ) );
 	}
 
 	/** The settled-capture warning logs the callback's original refusal code. */
@@ -733,6 +1042,15 @@ class Test_Payment_Pre_Capture extends WCPOS_REST_Unit_Test_Case {
 			'paid'     => $stored->is_paid(),
 			'complete' => did_action( 'woocommerce_payment_complete' ),
 		);
+	}
+
+	private function snapshot_without_mark( \WC_Order $order ): array {
+		$snapshot = $this->snapshot( $order );
+		foreach ( $snapshot['ledger']['payments'] as &$row ) {
+			unset( $row['capture_veto'], $row['updated_at_gmt'] );
+		}
+		unset( $row );
+		return $snapshot;
 	}
 
 	/**
