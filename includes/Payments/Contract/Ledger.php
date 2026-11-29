@@ -3153,7 +3153,11 @@ class Ledger {
 		return is_array( $mark ) && is_string( $mark['code'] ?? null ) && '' !== $mark['code'] && is_string( $mark['message'] ?? null ) ? $mark : null;
 	}
 
-	/** A stored row no order push can remove: a closure-stamped leg, or an open row whose capture the store refused (monorepo#3904). */
+	/**
+	 * A stored row no order push can remove: a closure-stamped leg, or an open row whose capture the store refused (monorepo#3904).
+	 *
+	 * @param array $row Stored row.
+	 */
 	private static function push_keeps_row( array $row ): bool {
 		return ! empty( $row['closure_id'] ) ||
 			( in_array( $row['status'] ?? null, array( 'pending', 'authorized' ), true ) && null !== self::capture_veto( $row ) );

@@ -704,6 +704,7 @@ class Test_Payment_Pre_Capture extends WCPOS_REST_Unit_Test_Case {
 		$this->assertNotNull( $stored );
 		$this->assertSame( $status, $stored['status'] );
 		$this->assertSame( 'wcpos_test_refused', $stored['capture_veto']['code'] );
+		$this->assertSame( array( 'pos_cash' ), array_values( wp_list_pluck( wc_get_order( $order->get_id() )->get_meta( Ledger::INDEX_META_KEY, false ), 'value' ) ) );
 		$this->assert_veto( $this->command( $path, $this->envelope( $order ) ) );
 		$this->assertSame( 0, Veto_Route_Handler::$captures );
 		$this->assertSame( $status, $this->stored_row( $order->get_id(), $row['id'] )['status'] );
