@@ -647,6 +647,35 @@ class Test_Payment_Pre_Capture extends WCPOS_REST_Unit_Test_Case {
 		remove_all_filters( 'wcpos_payment_pre_capture' );
 	}
 
+	public function test_pre_capture_order_push_drops_a_voided_marked_row(): void {
+		// Arrange.
+		$this->use_route_handler();
+		$order   = $this->create_pos_order();
+		$payment = $this->intended( $order, '92.95' );
+		$path    = $this->payment_path( $order, $payment['id'] ) . '/capture';
+		$this->refuse( array( 'capture' ) );
+		$this->assert_veto( $this->command( $path, $this->envelope( $order ) ) );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+		$void = $this->void( $order, $payment['id'] );
+		$this->assertSame( 200, $void->get_status() );
+		$row = $this->stored_row( $order->get_id(), $payment['id'] );
+		$this->assertSame( 'voided', $row['status'] );
+		$this->assertSame( 'wcpos_test_refused', $row['capture_veto']['code'] );
+
+		// Act.
+		$pushed = wc_get_order( $order->get_id() );
+		$raw    = $pushed->get_meta( Ledger::META_KEY, true );
+		$value  = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+		unset( $value['payments'][0] );
+		$value['payments'] = array_values( $value['payments'] );
+		$pushed->update_meta_data( Ledger::META_KEY, wp_json_encode( $value ) );
+		$pushed->save();
+
+		// Assert.
+		$this->assertNull( $this->stored_row( $order->get_id(), $payment['id'] ) );
+		remove_all_filters( 'wcpos_payment_pre_capture' );
+	}
+
 	public function test_pre_capture_mark_stores_the_mapped_code(): void {
 		// Arrange.
 		$this->use_route_handler();
