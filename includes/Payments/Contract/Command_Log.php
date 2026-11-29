@@ -87,7 +87,7 @@ final class Command_Log {
 	 * @param WC_Order      $order   Order, read under the lock.
 	 * @param Money_Command $command The command.
 	 * @param callable      $work    fn( Money_Command ): the handler's answer.
-	 * @param callable|null $gate    fn( Money_Command ): ?WP_Error, run after the replay and stale checks and before the work; a WP_Error it returns is the answer and nothing is stored.
+	 * @param callable|null $gate    fn( Money_Command ): ?WP_Error, run after the replay and stale checks and before the work; a WP_Error it returns is the answer, and the command log stores nothing (Payment_Veto marks a refused capture's row).
 	 * @return mixed A refusal, a replay, or the work's answer.
 	 * @throws Ledger_Persistence_Exception When an entry does not reach storage: the retry replays.
 	 */
