@@ -171,6 +171,12 @@ final class Payments_Sweeper {
 							} catch ( \Throwable $error ) {
 								$patch = new \WP_Error( 'wcpos_late_check_threw', $error->getMessage() );
 							}
+							if ( ! is_array( $patch ) && ! is_wp_error( $patch ) ) {
+								$patch = new \WP_Error( 'wcpos_late_check_bad_answer', 'the handler answered neither a row patch nor an error' );
+							} elseif ( is_array( $patch ) && 'pending' === ( $patch['status'] ?? '' ) ) {
+								// No final answer yet: a charge may still land, so the look is retried like an error, up to the same cap.
+								$patch = new \WP_Error( 'wcpos_late_check_pending', 'the provider has no final answer yet' );
+							}
 							if ( is_wp_error( $patch ) ) {
 								Logger::log( sprintf( 'WCPOS payment sweep %s: late check: %s', $row['id'], $patch->get_error_message() ) );
 								$tries = (int) ( $row['provider_refs']['late_attempts'] ?? 0 ) + 1;
@@ -194,6 +200,10 @@ final class Payments_Sweeper {
 										/* translators: 1: payment row uuid, 2: charged amount with currency. */
 										$order->add_order_note( sprintf( __( 'WCPOS payment %1$s: the payment provider reports %2$s was captured after this payment was voided. It is not counted on this order: refund it at the provider, or record it on the order — needs attention.', 'woocommerce-pos' ), $row['id'], ( $patch['amount'] ?? $row['amount'] ) . ' ' . ( $patch['currency'] ?? $row['currency'] ) ) );
 									}
+								}
+								if ( ! is_wp_error( $result ) && 'unanswered' === ( $patch['provider_refs']['late_checked'] ?? null ) ) {
+									/* translators: 1: payment row uuid, 2: payment amount with currency. */
+									$order->add_order_note( sprintf( __( 'WCPOS payment %1$s: the late check on this voided card payment for %2$s could not be completed. Check the payment provider dashboard for a charge after the void — needs attention.', 'woocommerce-pos' ), $row['id'], $row['amount'] . ' ' . $row['currency'] ) );
 								}
 							} catch ( Ledger_Persistence_Exception $error ) {
 								Logger::log( sprintf( 'WCPOS payment sweep %s: late check: %s', $row['id'], $error->getMessage() ) );
@@ -236,6 +246,10 @@ final class Payments_Sweeper {
 								)
 							)
 							: $handler->status( $row );
+						if ( ! is_array( $result ) && ! is_wp_error( $result ) ) {
+							// Indeterminate: a malformed answer to a dispatch says nothing about the create, so the row is not failed.
+							$result = new \WP_Error( 'wcpos_sweep_bad_answer', 'the handler answered neither a row patch nor an error', array( 'indeterminate' => true ) );
+						}
 						if ( is_wp_error( $result ) ) {
 							if ( $dispatch && true !== ( $result->get_error_data()['indeterminate'] ?? false ) ) {
 								$ledger->apply_result(
