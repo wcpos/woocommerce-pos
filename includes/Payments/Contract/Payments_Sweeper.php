@@ -152,11 +152,13 @@ final class Payments_Sweeper {
 			Order_Lock::instance()->with_lock(
 				$order_id,
 				function () use ( $order_id, $threshold, $late_checks ) {
-					$order = wc_get_order( $order_id );
-					if ( ! $order instanceof WC_Order ) {
+					$ledger = Ledger::instance();
+					// Read storage under the lock: late_checks() loaded this order before any lock was taken, and that copy can be minutes old.
+					try {
+						$order = $ledger->fresh( $order_id );
+					} catch ( Ledger_Persistence_Exception $error ) {
 						return;
 					}
-					$ledger = Ledger::instance();
 					foreach ( $ledger->read( $order ) as $row ) {
 						$updated = strtotime( $row['updated_at_gmt'] ?? $row['created_at_gmt'] ?? '' );
 						if ( Ledger::awaits_late_check( $row ) ) {
@@ -164,7 +166,11 @@ final class Payments_Sweeper {
 								continue;
 							}
 							$handler = Capture_Mode_Registry::instance()->resolve( $row['capture_mode'], $row['provider'] ?? null );
-							$patch   = $handler ? $handler->status( $row ) : array();
+							try {
+								$patch = $handler ? $handler->status( $row ) : array();
+							} catch ( \Throwable $error ) {
+								$patch = new \WP_Error( 'wcpos_late_check_threw', $error->getMessage() );
+							}
 							if ( is_wp_error( $patch ) ) {
 								Logger::log( sprintf( 'WCPOS payment sweep %s: late check: %s', $row['id'], $patch->get_error_message() ) );
 								$tries = (int) ( $row['provider_refs']['late_attempts'] ?? 0 ) + 1;
@@ -176,17 +182,21 @@ final class Payments_Sweeper {
 							} else {
 								$refs = array( 'late_checked' => $handler ? gmdate( 'c' ) : 'unanswered' );
 							}
-							$patch['provider_refs'] = $refs + ( $patch['provider_refs'] ?? array() );
+							$patch['provider_refs'] = $refs + ( is_array( $patch['provider_refs'] ?? null ) ? $patch['provider_refs'] : array() );
 							// apply_result() silently skips seen events: the marker must land to leave the index, and no money is taken here.
 							unset( $patch['event_id'] );
-							$result = $ledger->apply_result( $order, $row['id'], $patch, false );
-							if ( is_wp_error( $result ) ) {
-								Logger::log( sprintf( 'WCPOS payment sweep %s: late check: %s', $row['id'], $result->get_error_message() ) );
-								$result = $ledger->apply_result( $order, $row['id'], array( 'provider_refs' => $patch['provider_refs'] ), false );
-								if ( ! is_wp_error( $result ) && 'captured' === ( $patch['status'] ?? '' ) ) {
-									/* translators: 1: payment row uuid, 2: charged amount with currency. */
-									$order->add_order_note( sprintf( __( 'WCPOS payment %1$s: the payment provider reports %2$s was captured after this payment was voided. It is not counted on this order: refund it at the provider, or record it on the order — needs attention.', 'woocommerce-pos' ), $row['id'], ( $patch['amount'] ?? $row['amount'] ) . ' ' . ( $patch['currency'] ?? $row['currency'] ) ) );
+							try {
+								$result = $ledger->apply_result( $order, $row['id'], $patch, false );
+								if ( is_wp_error( $result ) ) {
+									Logger::log( sprintf( 'WCPOS payment sweep %s: late check: %s', $row['id'], $result->get_error_message() ) );
+									$result = $ledger->apply_result( $order, $row['id'], array( 'provider_refs' => $patch['provider_refs'] ), false );
+									if ( ! is_wp_error( $result ) && 'captured' === ( $patch['status'] ?? '' ) ) {
+										/* translators: 1: payment row uuid, 2: charged amount with currency. */
+										$order->add_order_note( sprintf( __( 'WCPOS payment %1$s: the payment provider reports %2$s was captured after this payment was voided. It is not counted on this order: refund it at the provider, or record it on the order — needs attention.', 'woocommerce-pos' ), $row['id'], ( $patch['amount'] ?? $row['amount'] ) . ' ' . ( $patch['currency'] ?? $row['currency'] ) ) );
+									}
 								}
+							} catch ( Ledger_Persistence_Exception $error ) {
+								Logger::log( sprintf( 'WCPOS payment sweep %s: late check: %s', $row['id'], $error->getMessage() ) );
 							}
 							continue;
 						}

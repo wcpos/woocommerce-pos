@@ -21,6 +21,7 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 		Capture_Mode_Registry::instance()->register( 'sweep_test', Sweep_Test_Handler::class );
 		Capture_Mode_Registry::instance()->register( 'device:sweep_test', Sweep_Test_Handler::class );
 		Sweep_Test_Handler::$calls = array();
+		Sweep_Test_Handler::$on_status = null;
 		Sweep_Test_Handler::$intents = array();
 		Sweep_Test_Handler::$intent_patch = array( 'provider_refs' => array( 'reader' => 'sn-1', 'action' => 'action-1' ) );
 		Sweep_Test_Handler::$voids = array();
@@ -271,6 +272,111 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 		// Assert.
 		$this->assertSame( array(), Sweep_Test_Handler::$calls );
 		$this->assertArrayNotHasKey( 'late_checked', $this->row( $order, $id )['provider_refs'] );
+	}
+
+	public function test_sweeper_locked_loop_reads_a_row_another_process_answered_after_the_run_began(): void {
+		// Arrange.
+		Sweep_Test_Handler::$patch = array();
+		list( $a, $a_id ) = $this->leg( 600 );
+		$this->backdate_modified( $a, time() - 7200 );
+		list( $b, $b_id ) = $this->leg( 600, array( 'provider_refs' => array( 'reader' => 'sn-1' ) ) );
+		$this->backdate_modified( $b, time() - 3600 );
+		Sweep_Test_Handler::$on_status = static function ( $row ) use ( $a_id, $b ): void {
+			global $wpdb;
+			if ( $row['id'] !== $a_id ) {
+				return;
+			}
+			$hpos  = \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+			$table = $hpos ? $wpdb->prefix . 'wc_orders_meta' : $wpdb->postmeta;
+			$owner = $hpos ? 'order_id' : 'post_id';
+			$value = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$table} WHERE {$owner} = %d AND meta_key = %s", $b->get_id(), Ledger::META_KEY ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Fixture selects the active order table and owner column.
+			$data  = json_decode( $value, true );
+			$data['payments'][0]['provider_refs']['action'] = 'till-action';
+			$update = array( 'meta_value' => wp_json_encode( $data ) ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_value -- Simulate a till writing directly to storage.
+			$where  = array(
+				$owner     => $b->get_id(),
+				'meta_key' => Ledger::META_KEY, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_key -- Test fixture.
+			);
+			$wpdb->update( $table, $update, $where );
+			if ( $hpos && \Automattic\WooCommerce\Utilities\OrderUtil::is_custom_order_tables_in_sync() ) {
+				unset( $where['order_id'] );
+				$where['post_id'] = $b->get_id();
+				$wpdb->update( $wpdb->postmeta, $update, $where );
+			}
+		};
+		wp_cache_flush();
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$this->assertContains( $a_id, Sweep_Test_Handler::$calls );
+		$this->assertContains( $b_id, Sweep_Test_Handler::$calls );
+		$this->assertNotContains( $b_id, array_column( Sweep_Test_Handler::$intents, 0 ), 'B was re-dispatched from a stale read' );
+	}
+
+	public function test_sweeper_late_check_counts_a_throwing_status_as_an_attempt(): void {
+		// Arrange.
+		list( $voided, $voided_id ) = $this->voided_device_leg( 600 );
+		$this->backdate_modified( $voided, time() - 7200 );
+		list( $later, $later_id ) = $this->leg( 600 );
+		$this->backdate_modified( $later, time() - 3600 );
+		Sweep_Test_Handler::$on_status = static function ( $row ) use ( $voided_id ): void {
+			if ( $row['id'] === $voided_id ) {
+				throw new \RuntimeException( 'reader offline' );
+			}
+		};
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+
+		// Assert.
+		$refs = $this->row( $voided, $voided_id )['provider_refs'];
+		$this->assertSame( 1, $refs['late_attempts'] );
+		$this->assertEmpty( $refs['late_checked'] ?? null );
+		$this->assertContains( $later_id, Sweep_Test_Handler::$calls );
+	}
+
+	public function test_sweeper_late_check_write_failure_does_not_end_the_run(): void {
+		// Arrange.
+		Sweep_Test_Handler::$patch = array( 'status' => 'voided' );
+		list( $voided, $voided_id ) = $this->voided_device_leg( 600 );
+		$this->backdate_modified( $voided, time() - 7200 );
+		list( $later, $later_id ) = $this->leg( 600 );
+		$this->backdate_modified( $later, time() - 3600 );
+		$lose = static function ( $saving ) use ( $voided ): void {
+			global $wpdb;
+			if ( $saving->get_id() !== $voided->get_id() ) {
+				return;
+			}
+			$hpos = \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+			$wpdb->delete(
+				$hpos ? $wpdb->prefix . 'wc_orders_meta' : $wpdb->postmeta,
+				array(
+					( $hpos ? 'order_id' : 'post_id' ) => $voided->get_id(),
+					'meta_key'                         => Ledger::META_KEY, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_query_meta_key -- Test fixture.
+				)
+			);
+		};
+		$logs = array();
+		$capture_log = static function ( $enabled, $message ) use ( &$logs ) {
+			$logs[] = $message;
+			return false;
+		};
+		add_action( 'woocommerce_after_order_object_save', $lose, 1 );
+		add_filter( 'wcpos_logging', $capture_log, 10, 2 );
+
+		// Act.
+		try {
+			( new Payments_Sweeper() )->run();
+		} finally {
+			remove_action( 'woocommerce_after_order_object_save', $lose, 1 );
+			remove_filter( 'wcpos_logging', $capture_log, 10 );
+		}
+
+		// Assert.
+		$this->assertContains( $later_id, Sweep_Test_Handler::$calls );
+		$this->assertNotEmpty( array_filter( $logs, static fn( $line ) => false !== strpos( (string) $line, $voided_id ) && false !== strpos( (string) $line, 'late check' ) ) );
 	}
 
 	public function test_sweeper_actionless_pending_is_dispatched_then_polled(): void {
@@ -858,6 +964,7 @@ class Sweep_Test_Handler extends Manual_Handler {
 		return self::$intent_patch;
 	}
 	public static $calls = array();
+	public static $on_status = null;
 	public static $voids = array();
 	public static $patch = array();
 	public static $preserve_authorized = false;
@@ -865,6 +972,9 @@ class Sweep_Test_Handler extends Manual_Handler {
 	public static $capture_patch = array();
 	public function status( array $row ) {
 		self::$calls[] = $row['id'];
+		if ( self::$on_status ) {
+			( self::$on_status )( $row );
+		}
 		return self::$preserve_authorized && 'authorized' === $row['status'] ? $row : self::$patch;
 	}
 	public function void( array $row, string $reason ) {

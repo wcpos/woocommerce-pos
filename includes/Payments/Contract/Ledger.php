@@ -2842,7 +2842,7 @@ class Ledger {
 	 * @param int $id Order id.
 	 * @throws Ledger_Persistence_Exception When the order cannot be read.
 	 */
-	private function fresh( int $id ): WC_Order {
+	public function fresh( int $id ): WC_Order {
 		clean_post_cache( $id );
 		if ( class_exists( \Automattic\WooCommerce\Caches\OrderCache::class ) ) {
 			wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
