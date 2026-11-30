@@ -270,7 +270,7 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		$this->assertCount( 1, Completion_History::of( wc_get_order( $live_id ) )->entries() );
 	}
 
-	public function test_a_sale_completing_onto_a_merchant_on_hold_status_still_heals(): void {
+	public function test_a_sale_completing_onto_a_merchant_on_hold_status_heals_after_a_failed_sweep(): void {
 		// Arrange.
 		update_option(
 			'woocommerce_pos_settings_payment_gateways',
@@ -293,6 +293,8 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		// Act.
 		try {
 			$this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
+			( new Payments_Sweeper() )->run();
+			Ledger::flush_all();
 		} finally {
 			remove_filter( 'query', $lose );
 		}
@@ -333,6 +335,53 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		// Assert.
 		$this->assertNotNull( $caught );
 		$this->assertSame( 'paid', $caught->stage );
+	}
+
+	public function test_a_released_held_sale_that_is_reopened_completes_again(): void {
+		// Arrange.
+		$id = $this->hold();
+		wc_get_order( $id )->update_status( 'processing' );
+		Ledger::flush_all();
+		$order = wc_get_order( $id );
+		$order->set_status( 'pos-open' );
+		$order->set_total( '112.95' );
+		$order->save();
+		Ledger::flush_all();
+
+		// Act.
+		$response = $this->post( wc_get_order( $id ), $this->envelope( wc_get_order( $id ), array( 'payment' => $this->payment( '20.00' ) ) ) );
+		Ledger::flush_all();
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'processing', wc_get_order( $id )->get_status() );
+	}
+
+	public function test_a_write_on_a_held_order_the_merchant_moved_to_pending_skips_the_paid_transition(): void {
+		// Arrange.
+		$id = $this->hold();
+		wc_get_order( $id )->update_status( 'pending' );
+		Ledger::flush_all();
+		$before = did_action( 'woocommerce_payment_complete' );
+
+		// Act.
+		Ledger::instance()->write( $id );
+		Ledger::flush_all();
+
+		// Assert.
+		$this->assertSame( 0, did_action( 'woocommerce_payment_complete' ) - $before );
+		$this->assertSame( 'pending', wc_get_order( $id )->get_status() );
+		$this->assertTrue( Completion_History::of( wc_get_order( $id ) )->is_empty() );
+	}
+
+	private function hold(): int {
+		$order               = $this->create_pos_order();
+		$this->held_order_id = $order->get_id();
+		$this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
+		remove_action( 'woocommerce_order_status_completed', array( $this, 'hold_for_review' ) );
+		remove_action( 'woocommerce_order_status_processing', array( $this, 'hold_for_review' ) );
+
+		return $this->held_order_id;
 	}
 
 	private function close( \WC_Order $order ): \WP_REST_Response {
