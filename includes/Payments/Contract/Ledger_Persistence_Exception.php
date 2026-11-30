@@ -17,6 +17,13 @@ final class Ledger_Persistence_Exception extends \RuntimeException {
 	public $stage = 'rows';
 
 	/**
+	 * Whether the failed `paid` step saw WooCommerce save a paid status first (a listener then moved the order off it).
+	 *
+	 * @var bool
+	 */
+	public $transitioned = false;
+
+	/**
 	 * A failure at one step of `Ledger::write()`.
 	 *
 	 * @param string $stage   Failed step.
