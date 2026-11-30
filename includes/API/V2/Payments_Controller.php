@@ -126,7 +126,7 @@ class Payments_Controller extends WC_REST_Controller {
 										return $this->answer( $result, $kind, (int) $request['id'] );
 									} catch ( Ledger_Persistence_Exception $error ) {
 										// The payment and paid transition were stored before a listener moved the order, so the till gets the stored payment.
-										$order = isset( $kind ) && 'record' === $kind && $command instanceof Money_Command && 'paid' === $error->stage && $error->transitioned ? wc_get_order( (int) $request['id'] ) : null;
+										$order = 'record' === $kind && $command instanceof Money_Command && 'paid' === $error->stage && $error->transitioned ? wc_get_order( (int) $request['id'] ) : null;
 										$row   = $order instanceof WC_Order ? Ledger::instance()->find( $order, $command->id() ) : null;
 										if ( is_array( $row ) && 'captured' === $row['status'] ) {
 											return $this->answer( $this->payment_response( $row, $order ), $kind, (int) $request['id'] );

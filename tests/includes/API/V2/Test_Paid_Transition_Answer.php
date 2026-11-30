@@ -58,6 +58,7 @@ class Test_Paid_Transition_Answer extends WCPOS_REST_Unit_Test_Case {
 		$this->assertArrayHasKey( 'revision', $response->get_data() );
 	}
 
+	/** A paid status that was never saved keeps the retryable 409, with the payment stored once. */
 	public function test_record_whose_paid_status_was_never_saved_keeps_the_retryable_conflict(): void {
 		// Arrange.
 		$order   = $this->create_pos_order();
