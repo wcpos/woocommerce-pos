@@ -62,10 +62,20 @@ final class Payment_Veto {
 	 * @param string        $kind    Command kind.
 	 * @param array         $context Amount, method and cashier.
 	 * @param callable|null $settled For a capture only: answers why the provider already holds the money ('captured' or 'status_failed'), or null. Asked only after the callback refused.
+	 * @param string|null   $payment_id For a capture only: the payment id, lower case, whose stored refusal is read and written.
 	 */
-	public static function check( WC_Order $order, string $kind, array $context, ?callable $settled = null ): ?WP_Error {
-		if ( ! in_array( $kind, self::KINDS, true ) || ! has_filter( 'wcpos_payment_pre_capture' ) ) {
+	public static function check( WC_Order $order, string $kind, array $context, ?callable $settled = null, ?string $payment_id = null ): ?WP_Error {
+		if ( ! in_array( $kind, self::KINDS, true ) ) {
 			return null;
+		}
+		$row  = 'capture' === $kind && null !== $payment_id ? Ledger::instance()->find( $order, $payment_id ) : null;
+		$open = is_array( $row ) && in_array( $row['status'] ?? '', array( 'pending', 'authorized' ), true );
+		$mark = $open ? Ledger::capture_veto( $row ) : null;
+		if ( null === $mark && ! has_filter( 'wcpos_payment_pre_capture' ) ) {
+			return null;
+		}
+		if ( null !== $mark ) {
+			$veto = new WP_Error( $mark['code'], $mark['message'], array_key_exists( 'detail', $mark ) ? array( 'detail' => $mark['detail'] ) : array() );
 		}
 		try {
 			/**
@@ -78,8 +88,10 @@ final class Payment_Veto {
 			 * Core answers a refusal with 409 in the shape of `wcpos_revision_stale` plus `vetoed: true`: the code is the
 			 * callback's when it starts with `wcpos_` and is not one of RESERVED_CODES, else
 			 * `wcpos_payment_vetoed`; the message is the callback's, translated and readable by a cashier;
-			 * `data.detail` is passed through from the error's data. Nothing is stored. A throw or any
-			 * other return value allows the command, and a throw is logged.
+			 * `data.detail` is passed through from the error's data. Nothing is stored, except for a capture: a refusal of a
+			 * capture that core applies is stored on the payment row as `capture_veto` (code, message, `at`, `detail`), and
+			 * while the row is pending or authorized every later capture of it gets that refusal without this filter being
+			 * applied. Voiding the row ends it. A throw or any other return value allows the command, and a throw is logged.
 			 *
 			 * For `capture`, a refusal is not applied when the provider already holds the money (a card reader that charged
 			 * before the till posted the capture): after the callback refuses, core asks the payment's handler for its status,
@@ -100,7 +112,7 @@ final class Payment_Veto {
 			 * @param string        $kind    record|intent|submit|capture|close.
 			 * @param array         $context ['amount' => minor units or null, 'method' => id or null, 'cashier_id' => int, 'recorded_offline' => bool, record only].
 			 */
-			$veto = apply_filters( 'wcpos_payment_pre_capture', null, $order, $kind, $context );
+			$veto = $veto ?? apply_filters( 'wcpos_payment_pre_capture', null, $order, $kind, $context );
 		} catch ( \Throwable $error ) {
 			Logger::log(
 				'WCPOS payment veto: a wcpos_payment_pre_capture callback threw, so the command is allowed.',
@@ -132,6 +144,28 @@ final class Payment_Veto {
 		$message = $veto->get_error_message();
 		if ( '' === $message ) {
 			$message = __( 'The store refused this payment. Check the order and try again.', 'woocommerce-pos' );
+		}
+		if ( null === $mark && $open ) {
+			$stored     = array(
+				'code'    => $code,
+				'message' => $message,
+				'at'      => gmdate( 'c' ),
+			);
+			$error_data = $veto->get_error_data();
+			if ( is_array( $error_data ) && array_key_exists( 'detail', $error_data ) ) {
+				if ( false !== wp_json_encode( $error_data['detail'] ) ) {
+					$stored['detail'] = $error_data['detail'];
+				} else {
+					Logger::warning(
+						'WCPOS payment veto: a refusal detail that cannot be stored was left off the capture mark.',
+						array(
+							'code' => $code,
+							'order_id' => $order->get_id(),
+						)
+					);
+				}
+			}
+			Ledger::instance()->mark_capture_veto( $order, $payment_id, $stored );
 		}
 		$state = Order_Serializer::current_state( $order->get_id() );
 		if ( is_wp_error( $state ) ) {

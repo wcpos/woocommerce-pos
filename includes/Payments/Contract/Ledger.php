@@ -20,6 +20,8 @@ use WP_Error;
 /** Persists payment legs and derives WooCommerce order payment state. */
 class Ledger {
 	public const META_KEY = '_wcpos_payments';
+	/** Row field: the store's stored refusal of a capture (code, message, at, optional detail). Server-owned. */
+	public const CAPTURE_VETO_KEY = 'capture_veto';
 	public const INDEX_META_KEY = '_wcpos_payment_method';
 	public const PAYMENT_ID_META_KEY = '_wcpos_payment_id';
 	/**
@@ -266,7 +268,7 @@ class Ledger {
 	}
 
 	/** Server-owned row fields and closure stamps come only from storage, except in the ledger's own write.
-	 * Keep every stored stamped leg, even when the writer omits it or sends an undecodable ledger.
+	 * Keep stored stamped legs and marked open rows, even when the writer omits them or sends an undecodable ledger.
 	 *
 	 * @param mixed $order Order about to be saved.
 	 */
@@ -289,7 +291,7 @@ class Ledger {
 			$value['payments'] = $this->unique_rows( $value['payments'], 0, $warned );
 			foreach ( $value['payments'] as &$row ) {
 				// Server-owned history, command entries and refund allocations cannot arrive with a new order.
-				unset( $row['closure_id'], $row['updated_at_gmt'] );
+				unset( $row['closure_id'], $row['updated_at_gmt'], $row[ self::CAPTURE_VETO_KEY ] );
 				foreach ( array( 'seen_events', 'events', 'commands' ) as $field ) {
 					if ( array_key_exists( $field, $row ) ) {
 						$row[ $field ] = array();
@@ -349,7 +351,9 @@ class Ledger {
 		}
 		$stamps = array();
 		$stored_rows = array();
+		$keep = false;
 		foreach ( $stored['payments'] ?? array() as $row ) {
+			$keep = $keep || self::push_keeps_row( $row );
 			$stored_rows[ strtolower( $row['id'] ) ] = $row;
 			if ( ! empty( $row['closure_id'] ) ) {
 				$stamps[ strtolower( $row['id'] ) ] = $row['closure_id'];
@@ -358,14 +362,14 @@ class Ledger {
 		$raw = $order->get_meta( self::META_KEY, true );
 		$value = $this->decode( $raw );
 		if ( $deleting || null === $value ) {
-			if ( $stamps ) {
+			if ( $keep ) {
 				$value = array(
 					'schema'   => self::SCHEMA,
 					'payments' => array_map( array( __CLASS__, 'to_wire' ), $stored['payments'] ),
 				);
 				$order->update_meta_data( self::META_KEY, wp_json_encode( $value ) );
 			}
-			$this->reindex( $order, $stamps ? $stored['payments'] : array() );
+			$this->reindex( $order, $keep ? $stored['payments'] : array() );
 			return;
 		}
 		$before = $value;
@@ -386,6 +390,10 @@ class Ledger {
 				if ( isset( $previous['updated_at_gmt'] ) ) {
 					$row['updated_at_gmt'] = $previous['updated_at_gmt'];
 				}
+				unset( $row[ self::CAPTURE_VETO_KEY ] );
+				if ( isset( $previous[ self::CAPTURE_VETO_KEY ] ) ) {
+					$row[ self::CAPTURE_VETO_KEY ] = $previous[ self::CAPTURE_VETO_KEY ];
+				}
 				$row['refunded_amount'] = $previous['refunded_amount'] ?? '0';
 				if ( array_key_exists( 'refunds', $row ) || isset( $previous['refunds'] ) ) {
 					$row['refunds'] = $previous['refunds'] ?? array();
@@ -399,7 +407,7 @@ class Ledger {
 		}
 		unset( $row );
 		foreach ( $stored['payments'] ?? array() as $row ) {
-			if ( ! empty( $row['closure_id'] ) && ! isset( $present[ strtolower( $row['id'] ) ] ) ) {
+			if ( ! isset( $present[ strtolower( $row['id'] ) ] ) && self::push_keeps_row( $row ) ) {
 				$value['payments'][] = $row;
 			}
 		}
@@ -1646,6 +1654,28 @@ class Ledger {
 				$row = $draft->row( $id );
 				if ( $row ) {
 					$row['events'] = array_merge( $row['events'] ?? array(), $events );
+					$draft->put( $row );
+				}
+			},
+			self::MODE_HOLD
+		);
+		$this->refresh( $order );
+	}
+
+	/**
+	 * Store a capture refusal on a pending or authorized row that has none yet.
+	 *
+	 * @param WC_Order $order Order, read under the lock.
+	 * @param string   $id    Payment id, lower case.
+	 * @param array    $mark ['code' => string, 'message' => string, 'at' => ISO 8601 GMT, 'detail' => mixed, optional].
+	 */
+	public function mark_capture_veto( WC_Order $order, string $id, array $mark ): void {
+		$this->write(
+			$order,
+			static function ( Ledger_Draft $draft ) use ( $id, $mark ): void {
+				$row = $draft->row( $id );
+				if ( $row && in_array( $row['status'], array( 'pending', 'authorized' ), true ) && null === self::capture_veto( $row ) ) {
+					$row[ self::CAPTURE_VETO_KEY ] = $mark;
 					$draft->put( $row );
 				}
 			},
@@ -2917,18 +2947,20 @@ class Ledger {
 	 *
 	 * @param WC_Order $order      Order object, saved by the caller.
 	 * @param array    $normalized Normalized rows.
+	 * @throws Ledger_Persistence_Exception When the rows cannot be encoded.
 	 */
 	private function stage( WC_Order $order, array $normalized ): void {
 		$wire = array_map( array( __CLASS__, 'to_wire' ), $normalized );
-		$order->update_meta_data(
-			self::META_KEY,
-			wp_json_encode(
-				array(
-					'schema' => self::SCHEMA,
-					'payments' => $wire,
-				)
+		$json = wp_json_encode(
+			array(
+				'schema' => self::SCHEMA,
+				'payments' => $wire,
 			)
 		);
+		if ( false === $json || null === json_decode( $json, true ) ) {
+			throw Ledger_Persistence_Exception::at( 'rows', 'WCPOS payment ledger could not be encoded or read back.' );
+		}
+		$order->update_meta_data( self::META_KEY, $json );
 		$this->reindex( $order, $normalized );
 		$order->delete_meta_data( self::PAYMENT_ID_META_KEY );
 		$order->delete_meta_data( self::SESSION_META_KEY );
@@ -3119,6 +3151,26 @@ class Ledger {
 	 */
 	public static function awaits_late_check( array $row ): bool {
 		return 'voided' === ( $row['status'] ?? '' ) && 'device' === ( $row['capture_mode'] ?? '' ) && empty( $row['provider_refs']['late_checked'] );
+	}
+
+	/**
+	 * The stored capture refusal on a row, or null when absent or malformed.
+	 *
+	 * @param array $row Payment row.
+	 */
+	public static function capture_veto( array $row ): ?array {
+		$mark = $row[ self::CAPTURE_VETO_KEY ] ?? null;
+		return is_array( $mark ) && is_string( $mark['code'] ?? null ) && '' !== $mark['code'] && is_string( $mark['message'] ?? null ) ? $mark : null;
+	}
+
+	/**
+	 * A stored row no order push can remove: a closure-stamped leg, or an open row whose capture the store refused (monorepo#3904).
+	 *
+	 * @param array $row Stored row.
+	 */
+	private static function push_keeps_row( array $row ): bool {
+		return ! empty( $row['closure_id'] ) ||
+			( in_array( $row['status'] ?? null, array( 'pending', 'authorized' ), true ) && null !== self::capture_veto( $row ) );
 	}
 
 	/**

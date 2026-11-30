@@ -282,10 +282,12 @@ final class Payments_Sweeper {
 								/* translators: 1: payment row uuid, 2: leg amount with currency. */
 								$order->add_order_note( sprintf( __( 'WCPOS payment %1$s: the authorization for %2$s expired after the order was marked paid and was never captured — needs attention.', 'woocommerce-pos' ), $row['id'], $row['amount'] . ' ' . $row['currency'] ) );
 							}
-						} elseif ( ! is_wp_error( $result ) && 'authorized' === $result['status'] && empty( $result['void_requested_at'] ) && $order->is_paid() && $ledger->signed_balance( $order, $ledger->read( $order ) ) >= Money::minor( $result['amount'] ) ) {
+						} elseif ( ! is_wp_error( $result ) && 'authorized' === $result['status'] && empty( $result['void_requested_at'] ) && $order->is_paid() && $ledger->signed_balance( $order, $ledger->read( $order ) ) >= Money::minor( $result['amount'] ) && null === Ledger::capture_veto( $result ) ) {
 							// Only captured money pays a sale (ADR 0040 rule 1), so an authorization on a
 							// paid order is captured only while the order still owes at least its amount:
 							// captured tenders that already cover the total leave it to lapse at expires_at.
+							// A row whose capture the store refused is never captured here either: its
+							// authorization is left for a void or expiry (monorepo#3904).
 							// The app resumes live legs only on orders still open, so no till is coming
 							// back to capture this one. Capture it here, through the same amount and
 							// currency verification the capture route uses. Only a PAID order qualifies
