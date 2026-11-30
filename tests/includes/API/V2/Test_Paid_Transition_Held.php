@@ -410,6 +410,34 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 1, did_action( 'woocommerce_payment_complete' ) - $before );
 	}
 
+	public function test_a_held_order_moved_to_pending_unseen_by_the_observer_completes_once_on_close(): void {
+		// Arrange.
+		$id     = $this->hold();
+		$before = did_action( 'woocommerce_payment_complete' );
+		remove_action( 'woocommerce_order_status_changed', array( Completion_Stamp::class, 'on_status_changed' ), 5 );
+		try {
+			wc_get_order( $id )->update_status( 'pending' );
+			Ledger::flush_all();
+		} finally {
+			add_action( 'woocommerce_order_status_changed', array( Completion_Stamp::class, 'on_status_changed' ), 5, 4 );
+		}
+		$this->assertNotSame( '', wc_get_order( $id )->get_meta( Ledger::PAID_HELD_META_KEY ) );
+
+		// Act.
+		$response = $this->close( wc_get_order( $id ) );
+		Ledger::flush_all();
+
+		// Assert.
+		$order   = wc_get_order( $id );
+		$history = Completion_History::of( $order );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertContains( $order->get_status(), wc_get_is_paid_statuses() );
+		$this->assertCount( 1, $history->entries() );
+		$this->assertSame( 1, $history->standing()['n'] );
+		$this->assertSame( array( 1 ), $this->announced );
+		$this->assertSame( 1, did_action( 'woocommerce_payment_complete' ) - $before );
+	}
+
 	public function test_a_held_order_the_merchant_moved_to_pending_starts_clean(): void {
 		// Arrange.
 		$id = $this->hold();
