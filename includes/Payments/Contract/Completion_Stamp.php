@@ -49,6 +49,9 @@ final class Completion_Stamp {
 			$completed = self::completed_statuses( $order );
 			$reopened  = self::reopened_statuses();
 			$into      = in_array( (string) $to, $completed, true );
+			if ( $into ) {
+				Ledger::saw_paid( $id );
+			}
 			if ( $into && ! in_array( (string) $from, $completed, true ) ) {
 				// The ledger's own write, and a submit's dispatch (its final write), complete in their own S3. Elsewhere only
 				// a sale with a register origin completes: a sent submit's stamp, a captured row, a POS order's order-pay window.
@@ -213,13 +216,13 @@ final class Completion_Stamp {
 	}
 
 	/**
-	 * A paid order that predates completion history; during the ledger's paid transition only a fiscal sale proves this.
+	 * During the ledger's paid transition, only a fiscal sale proves a reopen into a held (not in-progress) status is legacy.
 	 *
 	 * @param WC_Order $order Order object.
 	 */
 	private static function legacy_candidate( WC_Order $order ): bool {
 		return null !== $order->get_date_paid( 'edit' )
-			&& ( ( ! Ledger::in_paid_transition( $order->get_id() ) && ( wcpos_is_pos_order( $order ) || self::captured_ids( $order ) ) )
+			&& ( ( ( ! Ledger::in_paid_transition( $order->get_id() ) || in_array( $order->get_status(), Ledger::IN_PROGRESS_STATUSES, true ) ) && ( wcpos_is_pos_order( $order ) || self::captured_ids( $order ) ) )
 				|| ( new Fiscal_Record_Store() )->find_sale( $order->get_id() ) );
 	}
 

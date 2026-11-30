@@ -24,6 +24,8 @@ class Ledger {
 	public const CAPTURE_VETO_KEY = 'capture_veto';
 	public const INDEX_META_KEY = '_wcpos_payment_method';
 	public const PAYMENT_ID_META_KEY = '_wcpos_payment_id';
+	/** An order whose paid transition a listener held: completion waits for the merchant's release (S3 deletes it). */
+	private const PAID_HELD_META_KEY = '_wcpos_paid_held';
 	/**
 	 * One meta row per live leg, a row the ledger still has work to do on: pending, authorized, or one whose
 	 * command owes the sale's paid transition. What the sweep selects orders by: a status
@@ -104,7 +106,7 @@ class Ledger {
 	private static $writing = array();
 
 	/**
-	 * Orders inside the ledger's payment_complete() call, by id.
+	 * Orders inside the ledger's payment_complete() call, by id; true once a paid status was witnessed.
 	 *
 	 * @var array<int, bool>
 	 */
@@ -2697,11 +2699,24 @@ class Ledger {
 	/**
 	 * Whether the ledger is running this order's paid transition.
 	 *
+	 * @internal
 	 * @param int $id Order id.
 	 * @return bool Whether the transition is in progress.
 	 */
 	public static function in_paid_transition( int $id ): bool {
 		return isset( self::$paid_transitions[ $id ] );
+	}
+
+	/**
+	 * Record a paid status witnessed during the ledger's paid transition.
+	 *
+	 * @internal
+	 * @param int $id Order id.
+	 */
+	public static function saw_paid( int $id ): void {
+		if ( isset( self::$paid_transitions[ $id ] ) ) {
+			self::$paid_transitions[ $id ] = true;
+		}
 	}
 
 	/**
@@ -2718,20 +2733,30 @@ class Ledger {
 		$id   = $order->get_id();
 		$held = false;
 		// A stamped sale a callback or wp-admin already moved to a paid status had its paid transition outside the ledger.
-		if ( ! Completion_Stamp::is_paid( $order ) ) {
-			self::$paid_transitions[ $id ] = true;
+		$paid = Completion_Stamp::is_paid( $order );
+		if ( ! $paid && '' !== (string) $order->get_meta( self::PAID_HELD_META_KEY ) ) {
+			if ( self::MODE_CLOSE === $mode ) {
+				throw Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid transition was not persisted.' );
+			}
+			$held = true;
+		} elseif ( ! $paid ) {
+			self::$paid_transitions[ $id ] = false;
 			try {
 				$order->payment_complete();
 			} finally {
+				$witnessed = self::$paid_transitions[ $id ] ?? false;
 				unset( self::$paid_transitions[ $id ] );
 			}
 			$order = $this->fresh( $id );
 			if ( ! self::paid_now( $order ) ) {
-				if ( null === $order->get_date_paid( 'edit' ) || self::MODE_CLOSE === $mode ) {
+				if ( ! $witnessed || null === $order->get_date_paid( 'edit' ) || in_array( $order->get_status(), self::IN_PROGRESS_STATUSES, true ) || self::MODE_CLOSE === $mode ) {
 					throw Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid transition was not persisted.' );
 				}
-				// A listener moved the paid order during its transition. The payment is stored; completion waits for the merchant's release.
+				// The payment is stored; the listener held completion for the merchant's release.
 				$held = true;
+				$order->update_meta_data( self::PAID_HELD_META_KEY, gmdate( 'c' ) );
+				self::save_meta( $order );
+				$order = $this->fresh( $id );
 				Logger::warning( sprintf( 'WCPOS paid order #%d moved to %s during its paid transition; completion is deferred.', $id, $order->get_status() ), array( 'order_id' => $id ) );
 			}
 		}
@@ -2744,7 +2769,7 @@ class Ledger {
 				throw Ledger_Persistence_Exception::at( 'rows', 'WCPOS payment ledger was not persisted.' );
 			}
 		}
-		return $held ? $order : $this->finish( $order, $origin );
+		return $held ? $this->index_live( $order ) : $this->finish( $order, $origin );
 	}
 
 	/**
@@ -2844,8 +2869,12 @@ class Ledger {
 	 * @return bool Whether anything was staged.
 	 */
 	private function cleanup( WC_Order $order, array $standing, bool $unstamp ): bool {
-		$staged = $this->advance( $order, $this->stored( $order->get_id(), true )['payments'] ?? array(), $standing );
-		return ( $unstamp && Attempts::unstamp( $order ) ) || $staged;
+		$staged   = $this->advance( $order, $this->stored( $order->get_id(), true )['payments'] ?? array(), $standing );
+		$released = '' !== (string) $order->get_meta( self::PAID_HELD_META_KEY );
+		if ( $released ) {
+			$order->delete_meta_data( self::PAID_HELD_META_KEY );
+		}
+		return ( $unstamp && Attempts::unstamp( $order ) ) || $staged || $released;
 	}
 
 	/**
@@ -3008,6 +3037,7 @@ class Ledger {
 	 * The sweep's index, `_wcpos_payment_live`, written last, from storage (the index never claims more than storage
 	 * holds): the rows still live or owed, the uncounted captured rows of a completion that is due but not stored
 	 * (`completion_due()`: the sweep's trailing write completes it), and the attempts the resolver still has to ask about.
+	 * A held paid transition keeps no completion-only reason in the index.
 	 * Saved meta-only, and only when it differs, after a read-back confirmed what it is computed from; a write whose rows
 	 * did not land never reaches here, so the index keeps listing what it listed before. The index is the sweep's only way
 	 * back to this order, so a write that leaves something live must prove the index lists it: a read-back that does not
@@ -3021,10 +3051,11 @@ class Ledger {
 	private function index_live( WC_Order $order ): WC_Order {
 		$want = Attempts::of( $order )->to_index();
 		$rows = $this->read( $order );
-		$due  = $rows && $this->completion_due( $order, $rows );
+		$held = '' !== (string) $order->get_meta( self::PAID_HELD_META_KEY );
+		$due  = ! $held && $rows && $this->completion_due( $order, $rows );
 		foreach ( $rows as $row ) {
 			$debt = $due && 'captured' === ( $row['status'] ?? '' ) && ! Completion_History::of( $order )->counted( (string) $row['id'] );
-			if ( $debt || in_array( $row['status'] ?? '', array( 'pending', 'authorized' ), true ) || in_array( Command_Log::OWED, array_column( $row['commands'] ?? array(), 'phase' ), true ) ) {
+			if ( $debt || in_array( $row['status'] ?? '', array( 'pending', 'authorized' ), true ) || ( ! $held && in_array( Command_Log::OWED, array_column( $row['commands'] ?? array(), 'phase' ), true ) ) ) {
 				$want[] = strtolower( (string) $row['id'] );
 			}
 		}

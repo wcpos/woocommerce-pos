@@ -9,7 +9,12 @@ namespace WCPOS\WooCommercePOS\Tests\API\V2;
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\OrderHelper;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
+use WCPOS\WooCommercePOS\Payments\Contract\Completion_Stamp;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Payments\Contract\Ledger_Draft;
+use WCPOS\WooCommercePOS\Payments\Contract\Ledger_Persistence_Exception;
+use WCPOS\WooCommercePOS\Payments\Contract\Payment_Index;
+use WCPOS\WooCommercePOS\Payments\Contract\Payments_Sweeper;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WCPOS\WooCommercePOS\Tests\Helpers\Ledger_Seed;
 use WCPOS\WooCommercePOS\Tests\Helpers\Money_Route_Envelope;
@@ -202,6 +207,134 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array(), $this->announced );
 	}
 
+	public function test_record_when_a_listener_fails_the_order_runs_the_paid_transition_once(): void {
+		$this->assert_in_progress_transition_runs_once( 'failed' );
+	}
+
+	public function test_record_when_a_listener_moves_the_order_to_pending_runs_the_paid_transition_once(): void {
+		$this->assert_in_progress_transition_runs_once( 'pending' );
+	}
+
+	public function test_a_refused_paid_save_on_a_reopened_sale_is_refused_as_not_stored(): void {
+		// Arrange.
+		$order = $this->create_pos_order();
+		$id    = $order->get_id();
+		$this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
+		Ledger::flush_all();
+		$order = wc_get_order( $id );
+		$order->set_status( 'pos-open' );
+		$order->set_total( '112.95' );
+		$order->save();
+		Ledger::flush_all();
+		$order = wc_get_order( $id );
+		$this->assertNotNull( $order->get_date_paid( 'edit' ) );
+		$refuse = static fn() => array();
+		add_filter( 'woocommerce_valid_order_statuses_for_payment_complete', $refuse, PHP_INT_MAX );
+
+		// Act.
+		try {
+			$response = $this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment( '20.00' ) ) ) );
+		} finally {
+			remove_filter( 'woocommerce_valid_order_statuses_for_payment_complete', $refuse, PHP_INT_MAX );
+		}
+
+		// Assert.
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
+	}
+
+	public function test_held_orders_leave_the_sweep_free_for_a_live_one(): void {
+		// Arrange.
+		$held_ids = array();
+		for ( $index = 0; $index < 51; ++$index ) {
+			$order                 = $this->create_pos_order();
+			$this->held_order_id   = $order->get_id();
+			$this->listener_status = 0 === $index % 2 ? 'on-hold' : 'cancelled';
+			$response              = $this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
+			$this->assertSame( 200, $response->get_status() );
+			$held_ids[] = $order->get_id();
+		}
+		$this->held_order_id = 0;
+		$live                = $this->create_pos_order();
+		$live_id             = $live->get_id();
+		Ledger_Seed::rows( $live, array( $this->captured_row( '92.95' ) ), false );
+
+		// Act.
+		$listed = Payment_Index::order_ids_with_live_legs( 50 );
+		( new Payments_Sweeper() )->run();
+		Ledger::flush_all();
+
+		// Assert.
+		$this->assertSame( array(), array_values( array_intersect( $held_ids, $listed ) ) );
+		$this->assertContains( $live_id, $listed );
+		$this->assertCount( 1, Completion_History::of( wc_get_order( $live_id ) )->entries() );
+	}
+
+	public function test_a_sale_completing_onto_a_merchant_on_hold_status_still_heals(): void {
+		// Arrange.
+		update_option(
+			'woocommerce_pos_settings_payment_gateways',
+			array(
+				'default_gateway' => 'pos_cash',
+				'gateways'        => array(
+					'pos_cash' => array(
+						'enabled'      => true,
+						'order_status' => 'wc-on-hold',
+					),
+					'pos_card' => array( 'enabled' => true ),
+				),
+			)
+		);
+		$order = $this->create_pos_order();
+		$id    = $order->get_id();
+		$lose  = static fn( $sql ) => is_string( $sql ) && false !== strpos( $sql, Completion_Stamp::META_KEY ) && preg_match( '/^\s*(INSERT|UPDATE)/i', $sql ) ? 'SELECT 0' : $sql;
+		add_filter( 'query', $lose );
+
+		// Act.
+		try {
+			$this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
+		} finally {
+			remove_filter( 'query', $lose );
+		}
+		$order = wc_get_order( $id );
+		$this->assertSame( 'on-hold', $order->get_status() );
+		$this->assertTrue( Completion_History::of( $order )->is_empty() );
+		$this->assertContains( $id, Payment_Index::order_ids_with_live_legs( 50 ) );
+		( new Payments_Sweeper() )->run();
+		Ledger::flush_all();
+
+		// Assert.
+		$order = wc_get_order( $id );
+		$this->assertCount( 1, Completion_History::of( $order )->entries() );
+		$this->assertSame( 'on-hold', $order->get_status() );
+	}
+
+	public function test_a_refused_paid_save_on_a_stamped_sale_with_an_earlier_paid_date_still_fails(): void {
+		// Arrange.
+		$order = $this->create_pos_order();
+		$id    = $order->get_id();
+		$order->set_status( 'on-hold' );
+		$order->set_date_paid( time() - HOUR_IN_SECONDS );
+		$order->save();
+		Ledger_Seed::attempt( $id, wp_generate_uuid4() );
+		$caught = null;
+		$refuse = static fn() => array();
+		add_filter( 'woocommerce_valid_order_statuses_for_payment_complete', $refuse, PHP_INT_MAX );
+
+		// Act.
+		try {
+			Ledger::instance()->write( $id, fn( Ledger_Draft $draft ) => $draft->put( $this->captured_row( '92.95' ) ) );
+		} catch ( Ledger_Persistence_Exception $error ) {
+			$caught = $error;
+		} finally {
+			remove_filter( 'woocommerce_valid_order_statuses_for_payment_complete', $refuse, PHP_INT_MAX );
+		}
+
+		// Assert.
+		$this->assertNotNull( $caught );
+		$this->assertSame( 'paid', $caught->stage );
+	}
+
 	private function close( \WC_Order $order ): \WP_REST_Response {
 		$request = $this->wp_rest_post_request( '/wcpos/v2/orders/' . $order->get_id() . '/close' );
 		$request->set_body_params( $this->envelope( $order ) );
@@ -229,11 +362,11 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		return $order;
 	}
 
-	private function payment(): array {
+	private function payment( string $amount = '92.95' ): array {
 		return array(
 			'id'        => wp_generate_uuid4(),
 			'method_id' => 'pos_cash',
-			'amount'    => '92.95',
+			'amount'    => $amount,
 			'currency'  => 'USD',
 		);
 	}
@@ -248,5 +381,28 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 	private function captured( int $order_id ): array {
 		$rows = Ledger::instance()->read( wc_get_order( $order_id ) );
 		return array_values( array_filter( $rows, static fn( $row ) => 'captured' === $row['status'] ) );
+	}
+
+	private function assert_in_progress_transition_runs_once( string $status ): void {
+		// Arrange.
+		$this->listener_status = $status;
+		$order                 = $this->create_pos_order();
+		$id                    = $order->get_id();
+		$this->held_order_id   = $id;
+		$before                = did_action( 'woocommerce_payment_complete' );
+
+		// Act.
+		$response = $this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
+		( new Payments_Sweeper() )->run();
+		( new Payments_Sweeper() )->run();
+		Ledger::flush_all();
+
+		// Assert.
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
+		$this->assertSame( 1, did_action( 'woocommerce_payment_complete' ) - $before );
+		$notes = wc_get_order_notes( array( 'order_id' => $id ) );
+		$this->assertLessThanOrEqual( 1, count( array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, 'Completed order' ) ) ) );
+		$this->assertCount( 1, $this->captured( $id ) );
 	}
 }
