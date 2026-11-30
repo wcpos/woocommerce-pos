@@ -2733,10 +2733,23 @@ class Ledger {
 		$id = $order->get_id();
 		// A stamped sale a callback or wp-admin already moved to a paid status had its paid transition outside the ledger.
 		if ( ! Completion_Stamp::is_paid( $order ) ) {
-			$order->payment_complete();
+			$reached = array();
+			$witness = static function ( $order_id, $from, $to ) use ( $id, &amp;$reached ) {
+				if ( (int) $order_id === $id ) {
+					$reached[] = (string) $to;
+				}
+			};
+			add_action( 'woocommerce_order_status_changed', $witness, 10, 3 );
+			try {
+				$order->payment_complete();
+			} finally {
+				remove_action( 'woocommerce_order_status_changed', $witness, 10 );
+			}
 			$order = $this->fresh( $id );
 			if ( ! self::paid_now( $order ) ) {
-				throw Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid transition was not persisted.' );
+				$error               = Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid transition was not persisted.' );
+				$error->transitioned = (bool) array_intersect( $reached, Completion_Stamp::completed_statuses( $order ) );
+				throw $error;
 			}
 		}
 		$wire = json_decode( (string) wp_json_encode( array_map( array( __CLASS__, 'to_wire' ), $rows ) ), true );
