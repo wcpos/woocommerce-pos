@@ -103,7 +103,11 @@ class Ledger {
 	 */
 	private static $writing = array();
 
-	/** Orders inside the ledger's payment_complete() call, by id. */
+	/**
+	 * Orders inside the ledger's payment_complete() call, by id.
+	 *
+	 * @var array<int, bool>
+	 */
 	private static $paid_transitions = array();
 
 	/**
@@ -2690,7 +2694,12 @@ class Ledger {
 		return (string) $staged === (string) $stored;
 	}
 
-	/** Whether the ledger is running this order's paid transition. */
+	/**
+	 * Whether the ledger is running this order's paid transition.
+	 *
+	 * @param int $id Order id.
+	 * @return bool Whether the transition is in progress.
+	 */
 	public static function in_paid_transition( int $id ): bool {
 		return isset( self::$paid_transitions[ $id ] );
 	}
