@@ -103,6 +103,9 @@ class Ledger {
 	 */
 	private static $writing = array();
 
+	/** Orders inside the ledger's payment_complete() call, by id. */
+	private static $paid_transitions = array();
+
 	/**
 	 * Deferred work by order id: [ work, label ] pairs.
 	 *
@@ -2501,7 +2504,7 @@ class Ledger {
 		// S2 is decided from storage: the rows and the order as S1 stored them (I4). The sweep's index follows them.
 		$order = $this->index_live( $this->fresh( $id ) );
 		if ( $may && $this->project( $order, $this->read( $order ), $mode )['completes'] ) {
-			$order = $this->complete( $order, $rows, $draft->origin() ?? $origin );
+			$order = $this->complete( $order, $rows, $draft->origin() ?? $origin, $mode );
 		} elseif ( null !== $draft->origin() && Completion_Stamp::is_paid( $order ) && null === Completion_History::of( $order )->standing() ) {
 			// The completion job vouches for a paid transition made outside the ledger: S3 at its origin, but only on the
 			// evidence rule 1 decides from, captured money covering the sale. A tender whose row never landed waits.
@@ -2687,6 +2690,11 @@ class Ledger {
 		return (string) $staged === (string) $stored;
 	}
 
+	/** Whether the ledger is running this order's paid transition. */
+	public static function in_paid_transition( int $id ): bool {
+		return isset( self::$paid_transitions[ $id ] );
+	}
+
 	/**
 	 * S2, the paid transition carrying no ledger meta (I1, I2), then S3. The rows S1 read back are read again
 	 * before S3 counts them: a paid save that lost them (another writer's stale meta) has them restored, meta only.
@@ -2694,16 +2702,28 @@ class Ledger {
 	 * @param WC_Order          $order  Order as S1 stored it.
 	 * @param array             $rows   The rows S1 stored.
 	 * @param Completion_Origin $origin Where the sale completes.
+	 * @param string            $mode   Write mode.
 	 * @throws Ledger_Persistence_Exception When the paid status, the rows or the completion does not reach storage.
 	 */
-	private function complete( WC_Order $order, array $rows, Completion_Origin $origin ): WC_Order {
-		$id = $order->get_id();
+	private function complete( WC_Order $order, array $rows, Completion_Origin $origin, string $mode ): WC_Order {
+		$id   = $order->get_id();
+		$held = false;
 		// A stamped sale a callback or wp-admin already moved to a paid status had its paid transition outside the ledger.
 		if ( ! Completion_Stamp::is_paid( $order ) ) {
-			$order->payment_complete();
+			self::$paid_transitions[ $id ] = true;
+			try {
+				$order->payment_complete();
+			} finally {
+				unset( self::$paid_transitions[ $id ] );
+			}
 			$order = $this->fresh( $id );
 			if ( ! self::paid_now( $order ) ) {
-				throw Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid transition was not persisted.' );
+				if ( null === $order->get_date_paid( 'edit' ) || self::MODE_CLOSE === $mode ) {
+					throw Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid transition was not persisted.' );
+				}
+				// A listener moved the paid order during its transition. The payment is stored; completion waits for the merchant's release.
+				$held = true;
+				Logger::warning( sprintf( 'WCPOS paid order #%d moved to %s during its paid transition; completion is deferred.', $id, $order->get_status() ), array( 'order_id' => $id ) );
 			}
 		}
 		$wire = json_decode( (string) wp_json_encode( array_map( array( __CLASS__, 'to_wire' ), $rows ) ), true );
@@ -2715,7 +2735,7 @@ class Ledger {
 				throw Ledger_Persistence_Exception::at( 'rows', 'WCPOS payment ledger was not persisted.' );
 			}
 		}
-		return $this->finish( $order, $origin );
+		return $held ? $order : $this->finish( $order, $origin );
 	}
 
 	/**

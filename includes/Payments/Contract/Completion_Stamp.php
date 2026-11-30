@@ -213,13 +213,14 @@ final class Completion_Stamp {
 	}
 
 	/**
-	 * A paid order with no history that completed at a register before the history existed.
+	 * A paid order that predates completion history; during the ledger's paid transition only a fiscal sale proves this.
 	 *
 	 * @param WC_Order $order Order object.
 	 */
 	private static function legacy_candidate( WC_Order $order ): bool {
 		return null !== $order->get_date_paid( 'edit' )
-			&& ( wcpos_is_pos_order( $order ) || self::captured_ids( $order ) || ( new Fiscal_Record_Store() )->find_sale( $order->get_id() ) );
+			&& ( ( ! Ledger::in_paid_transition( $order->get_id() ) && ( wcpos_is_pos_order( $order ) || self::captured_ids( $order ) ) )
+				|| ( new Fiscal_Record_Store() )->find_sale( $order->get_id() ) );
 	}
 
 	/**

@@ -8,8 +8,10 @@
 namespace WCPOS\WooCommercePOS\Tests\API\V2;
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\OrderHelper;
+use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
+use WCPOS\WooCommercePOS\Tests\Helpers\Ledger_Seed;
 use WCPOS\WooCommercePOS\Tests\Helpers\Money_Route_Envelope;
 
 /** Tests the first record, its replay, and a new tender on the held order. */
@@ -17,14 +19,18 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 	use Money_Route_Envelope;
 
 	private int $held_order_id = 0;
+	private string $listener_status = 'on-hold';
+	private array $announced = array();
 
 	public function setUp(): void {
 		parent::setUp();
+		add_action( 'wcpos_sale_completed', array( $this, 'announce' ), 10, 2 );
 		add_action( 'woocommerce_order_status_completed', array( $this, 'hold_for_review' ) );
 		add_action( 'woocommerce_order_status_processing', array( $this, 'hold_for_review' ) );
 	}
 
 	public function tearDown(): void {
+		remove_action( 'wcpos_sale_completed', array( $this, 'announce' ), 10 );
 		remove_action( 'woocommerce_order_status_completed', array( $this, 'hold_for_review' ) );
 		remove_action( 'woocommerce_order_status_processing', array( $this, 'hold_for_review' ) );
 		parent::tearDown();
@@ -32,8 +38,12 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 
 	public function hold_for_review( $order_id ): void {
 		if ( (int) $order_id === $this->held_order_id ) {
-			wc_get_order( $order_id )->update_status( 'on-hold', 'Held for review by a listener.' );
+			wc_get_order( $order_id )->update_status( $this->listener_status );
 		}
+	}
+
+	public function announce( $order, $n ): void {
+		$this->announced[] = $n;
 	}
 
 	/**
@@ -97,6 +107,116 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 'wcpos_order_already_paid', $second->get_data()['code'] );
 		$this->assertCount( 1, $this->captured( $id ) );
 		$this->assertSame( $payment['id'], $this->captured( $id )[0]['id'] );
+	}
+
+	public function test_record_when_a_listener_holds_the_order_appends_no_completion(): void {
+		// Arrange.
+		$order               = $this->create_pos_order();
+		$this->held_order_id = $order->get_id();
+
+		// Act.
+		$this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
+		Ledger::flush_all();
+
+		// Assert.
+		$this->assertTrue( Completion_History::of( wc_get_order( $order->get_id() ) )->is_empty() );
+		$this->assertSame( array(), $this->announced );
+	}
+
+	public function test_record_when_a_listener_cancels_the_order_answers_the_stored_payment(): void {
+		// Arrange.
+		$order                 = $this->create_pos_order();
+		$id                    = $order->get_id();
+		$this->held_order_id   = $id;
+		$this->listener_status = 'cancelled';
+		$payment               = $this->payment();
+
+		// Act.
+		$response = $this->post( $order, $this->envelope( $order, array( 'payment' => $payment ) ) );
+		Ledger::flush_all();
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'captured', $response->get_data()['payment']['status'] );
+		$this->assertSame( $payment['id'], $response->get_data()['payment']['id'] );
+		$this->assertCount( 1, $this->captured( $id ) );
+		$this->assertSame( 'cancelled', wc_get_order( $id )->get_status() );
+		$this->assertTrue( Completion_History::of( wc_get_order( $id ) )->is_empty() );
+	}
+
+	public function test_releasing_a_held_order_completes_the_sale_once(): void {
+		// Arrange.
+		$order               = $this->create_pos_order();
+		$id                  = $order->get_id();
+		$this->held_order_id = $id;
+		$payment             = $this->payment();
+		$this->post( $order, $this->envelope( $order, array( 'payment' => $payment ) ) );
+		remove_action( 'woocommerce_order_status_completed', array( $this, 'hold_for_review' ) );
+		remove_action( 'woocommerce_order_status_processing', array( $this, 'hold_for_review' ) );
+
+		// Act.
+		wc_get_order( $id )->update_status( 'processing' );
+		Ledger::flush_all();
+
+		// Assert.
+		$history = Completion_History::of( wc_get_order( $id ) );
+		$this->assertCount( 1, $history->entries() );
+		$this->assertSame( 1, $history->standing()['n'] );
+		$this->assertSame( array( $payment['id'] ), $history->standing()['payment_ids'] );
+		$this->assertSame( array( 1 ), $this->announced );
+	}
+
+	public function test_cancelling_a_held_order_never_completes_the_sale(): void {
+		// Arrange.
+		$order               = $this->create_pos_order();
+		$id                  = $order->get_id();
+		$this->held_order_id = $id;
+		$this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
+		remove_action( 'woocommerce_order_status_completed', array( $this, 'hold_for_review' ) );
+		remove_action( 'woocommerce_order_status_processing', array( $this, 'hold_for_review' ) );
+
+		// Act.
+		wc_get_order( $id )->update_status( 'cancelled' );
+		Ledger::flush_all();
+
+		// Assert.
+		$this->assertTrue( Completion_History::of( wc_get_order( $id ) )->is_empty() );
+		$this->assertSame( array(), $this->announced );
+		$this->assertCount( 1, $this->captured( $id ) );
+	}
+
+	public function test_close_when_a_listener_holds_the_order_is_refused_as_not_stored(): void {
+		// Arrange.
+		$order               = $this->create_pos_order();
+		$this->held_order_id = $order->get_id();
+		Ledger_Seed::rows( $order, array( $this->captured_row( '92.95' ) ), false );
+
+		// Act.
+		$response = $this->close( $order );
+		Ledger::flush_all();
+
+		// Assert.
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
+		$this->assertTrue( Completion_History::of( wc_get_order( $order->get_id() ) )->is_empty() );
+		$this->assertSame( array(), $this->announced );
+	}
+
+	private function close( \WC_Order $order ): \WP_REST_Response {
+		$request = $this->wp_rest_post_request( '/wcpos/v2/orders/' . $order->get_id() . '/close' );
+		$request->set_body_params( $this->envelope( $order ) );
+		return $this->server->dispatch( $request );
+	}
+
+	private function captured_row( string $amount ): array {
+		return array(
+			'id' => wp_generate_uuid4(),
+			'method_id' => 'pos_cash',
+			'kind' => 'cash',
+			'capture_mode' => 'manual',
+			'amount' => $amount,
+			'status' => 'captured',
+		);
 	}
 
 	private function create_pos_order(): \WC_Order {
