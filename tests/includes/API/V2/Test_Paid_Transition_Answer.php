@@ -58,6 +58,26 @@ class Test_Paid_Transition_Answer extends WCPOS_REST_Unit_Test_Case {
 		$this->assertArrayHasKey( 'revision', $response->get_data() );
 	}
 
+	public function test_record_whose_paid_status_was_never_saved_keeps_the_retryable_conflict(): void {
+		// Arrange.
+		$order   = $this->create_pos_order();
+		$payment = $this->payment();
+		$refuse  = static fn() => array();
+		add_filter( 'woocommerce_valid_order_statuses_for_payment_complete', $refuse, PHP_INT_MAX );
+
+		// Act.
+		try {
+			$response = $this->post( $order, $this->envelope( $order, array( 'payment' => $payment ) ) );
+		} finally {
+			remove_filter( 'woocommerce_valid_order_statuses_for_payment_complete', $refuse, PHP_INT_MAX );
+		}
+
+		// Assert.
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
+		$this->assertCount( 1, $this->captured( $order->get_id() ) );
+	}
+
 	private function create_pos_order(): \WC_Order {
 		$order = OrderHelper::create_order();
 		$order->set_created_via( 'woocommerce-pos' );
