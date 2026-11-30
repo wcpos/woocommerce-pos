@@ -100,6 +100,8 @@ class Payments_Controller extends WC_REST_Controller {
 							return Order_Lock::instance()->with_lock(
 								(int) $request['id'],
 								function () use ( $request, $definition ) {
+									$kind    = null; // The status poll returns before these are set, and its write can throw into the catch.
+									$command = null;
 									try {
 										if ( 'get_status' === $definition[1] ) {
 											return $this->answer( $this->get_status( $request ), null, (int) $request['id'] ); // The status poll is not a command.
@@ -125,6 +127,12 @@ class Payments_Controller extends WC_REST_Controller {
 										$result = null === $command ? $handler( null ) : Command_Log::run( $order, $command, $handler, $gate );
 										return $this->answer( $result, $kind, (int) $request['id'] );
 									} catch ( Ledger_Persistence_Exception $error ) {
+										// The payment and paid transition were stored before a listener moved the order, so the till gets the stored payment.
+										$order = 'record' === $kind && $command instanceof Money_Command && 'paid' === $error->stage && $error->transitioned ? wc_get_order( (int) $request['id'] ) : null;
+										$row   = $order instanceof WC_Order ? Ledger::instance()->find( $order, $command->id() ) : null;
+										if ( is_array( $row ) && 'captured' === $row['status'] ) {
+											return $this->answer( $this->payment_response( $row, $order ), $kind, (int) $request['id'] );
+										}
 										// The payment was not stored: a retryable conflict, never an acknowledgement.
 										return new WP_Error( 'woo_rxdb_sync_record_locked', $error->getMessage(), array( 'status' => 409 ) );
 									}
