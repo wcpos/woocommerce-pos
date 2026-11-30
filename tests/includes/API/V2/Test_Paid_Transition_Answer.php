@@ -9,6 +9,8 @@ namespace WCPOS\WooCommercePOS\Tests\API\V2;
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\OrderHelper;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WCPOS\WooCommercePOS\Tests\Helpers\Money_Route_Envelope;
 
@@ -77,6 +79,88 @@ class Test_Paid_Transition_Answer extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 409, $response->get_status() );
 		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
 		$this->assertCount( 1, $this->captured( $order->get_id() ) );
+	}
+
+	/** Completing another order does not turn a refused paid transition into a successful record. */
+	public function test_record_when_another_order_completes_during_a_refused_paid_transition_keeps_the_retryable_conflict(): void {
+		// Arrange.
+		$order  = $this->create_pos_order();
+		$id     = $order->get_id();
+		$other  = $this->create_pos_order();
+		$oid    = $other->get_id();
+		$refuse = static fn() => array();
+		$pre    = static function ( $order_id ) use ( $id, $oid ) {
+			if ( (int) $order_id === $id ) {
+				wc_get_order( $oid )->update_status( 'completed' );
+			}
+		};
+		add_filter( 'woocommerce_valid_order_statuses_for_payment_complete', $refuse, PHP_INT_MAX );
+		add_action( 'woocommerce_pre_payment_complete', $pre );
+
+		// Act.
+		try {
+			$response = $this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
+		} finally {
+			remove_filter( 'woocommerce_valid_order_statuses_for_payment_complete', $refuse, PHP_INT_MAX );
+			remove_action( 'woocommerce_pre_payment_complete', $pre );
+		}
+
+		// Assert.
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
+		$this->assertSame( 'pos-open', wc_get_order( $id )->get_status() );
+		$this->assertSame( 'completed', wc_get_order( $oid )->get_status() );
+		$this->assertCount( 1, $this->captured( $id ) );
+	}
+
+	/** The held tender writes the parked fiscal sale document; resending it does not write another. */
+	public function test_held_tender_writes_the_parked_fiscal_sale_document_once_across_a_resend(): void {
+		// Arrange.
+		global $wpdb;
+		$table = ( new Fiscal_Record_Store() )->table_name();
+		$fail  = static fn( $sql ) => preg_replace( '/^INSERT INTO `' . preg_quote( $table, '/' ) . '`/', 'INSERT INTO `' . $table . '_nope`', $sql );
+		$order = $this->create_pos_order();
+		$id    = $order->get_id();
+		$wpdb->suppress_errors( true );
+		add_filter( 'query', $fail );
+		try {
+			$this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
+		} finally {
+			remove_filter( 'query', $fail );
+			$wpdb->suppress_errors( false );
+		}
+		$this->assertSame( 0, $this->sale_count( $id ) );
+
+		wc_get_order( $id )->update_status( 'pending' );
+		$order = wc_get_order( $id );
+		$order->set_total( '100.00' );
+		$order->save();
+		$this->held_order_id = $id;
+		$tender              = $this->envelope( wc_get_order( $id ), array( 'payment' => $this->payment( '7.05' ) ) );
+
+		// Act.
+		$held                = $this->post( wc_get_order( $id ), $tender );
+		$after_held          = $this->sale_count( $id );
+		$this->held_order_id = 0;
+		$resend              = $this->post( wc_get_order( $id ), $tender );
+		$after_resend        = $this->sale_count( $id );
+
+		// Assert.
+		$this->assertSame( 200, $held->get_status() );
+		$this->assertSame( 'on-hold', $held->get_data()['order']['status'] );
+		$this->assertSame( 1, $after_held );
+		$this->assertSame( 200, $resend->get_status() );
+		$this->assertSame( 1, $after_resend );
+		$this->assertSame( '', wc_get_order( $id )->get_meta( Fiscal_Record_Writers::PENDING_META_KEY ) );
+	}
+
+	private function sale_count( int $id ): int {
+		return ( new Fiscal_Record_Store() )->count(
+			array(
+				'order_id' => $id,
+				'type'     => 'sale',
+			)
+		);
 	}
 
 	private function create_pos_order(): \WC_Order {
