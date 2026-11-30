@@ -25,7 +25,7 @@ class Ledger {
 	public const INDEX_META_KEY = '_wcpos_payment_method';
 	public const PAYMENT_ID_META_KEY = '_wcpos_payment_id';
 	/** An order whose paid transition a listener held: completion waits for the merchant's release (S3 deletes it). */
-	private const PAID_HELD_META_KEY = '_wcpos_paid_held';
+	public const PAID_HELD_META_KEY = '_wcpos_paid_held';
 	/**
 	 * One meta row per live leg, a row the ledger still has work to do on: pending, authorized, or one whose
 	 * command owes the sale's paid transition. What the sweep selects orders by: a status
@@ -2720,6 +2720,16 @@ class Ledger {
 	}
 
 	/**
+	 * Whether the ledger's paid transition for this order witnessed a paid status.
+	 *
+	 * @param int $id Order id.
+	 * @return bool Whether a paid status was witnessed.
+	 */
+	private static function witnessed( int $id ): bool {
+		return ! empty( self::$paid_transitions[ $id ] );
+	}
+
+	/**
 	 * S2, the paid transition carrying no ledger meta (I1, I2), then S3. The rows S1 read back are read again
 	 * before S3 counts them: a paid save that lost them (another writer's stale meta) has them restored, meta only.
 	 *
@@ -2744,7 +2754,7 @@ class Ledger {
 			try {
 				$order->payment_complete();
 			} finally {
-				$witnessed = self::$paid_transitions[ $id ] ?? false;
+				$witnessed = self::witnessed( $id );
 				unset( self::$paid_transitions[ $id ] );
 			}
 			$order = $this->fresh( $id );
