@@ -100,6 +100,8 @@ class Payments_Controller extends WC_REST_Controller {
 							return Order_Lock::instance()->with_lock(
 								(int) $request['id'],
 								function () use ( $request, $definition ) {
+									$kind    = null; // The status poll returns before these are set, and its write can throw into the catch.
+									$command = null;
 									try {
 										if ( 'get_status' === $definition[1] ) {
 											return $this->answer( $this->get_status( $request ), null, (int) $request['id'] ); // The status poll is not a command.
