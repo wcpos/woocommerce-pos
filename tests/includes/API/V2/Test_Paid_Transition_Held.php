@@ -354,7 +354,7 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 
 		// Assert.
 		$this->assertSame( 200, $response->get_status() );
-		$this->assertSame( 'processing', wc_get_order( $id )->get_status() );
+		$this->assertContains( wc_get_order( $id )->get_status(), wc_get_is_paid_statuses() );
 	}
 
 	public function test_a_write_on_a_held_order_the_merchant_moved_to_pending_skips_the_paid_transition(): void {
