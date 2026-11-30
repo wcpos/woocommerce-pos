@@ -113,6 +113,13 @@ class Ledger {
 	private static $paid_transitions = array();
 
 	/**
+	 * Orders whose reopen inside the ledger's payment_complete() call skipped base's legacy entry 1, by id.
+	 *
+	 * @var array<int, true>
+	 */
+	private static $skipped_reopens = array();
+
+	/**
 	 * Deferred work by order id: [ work, label ] pairs.
 	 *
 	 * @var array<int, array<int, array{0: callable, 1: string}>>
@@ -2720,6 +2727,18 @@ class Ledger {
 	}
 
 	/**
+	 * Record a reopen that skipped base's legacy entry 1 during the ledger's paid transition.
+	 *
+	 * @internal
+	 * @param int $id Order id.
+	 */
+	public static function skipped_reopen( int $id ): void {
+		if ( isset( self::$paid_transitions[ $id ] ) ) {
+			self::$skipped_reopens[ $id ] = true;
+		}
+	}
+
+	/**
 	 * Whether the ledger's paid transition for this order witnessed a paid status.
 	 *
 	 * @param int $id Order id.
@@ -2744,7 +2763,7 @@ class Ledger {
 		$held = false;
 		// A stamped sale a callback or wp-admin already moved to a paid status had its paid transition outside the ledger.
 		$paid = Completion_Stamp::is_paid( $order );
-		if ( ! $paid && '' !== (string) $order->get_meta( self::PAID_HELD_META_KEY ) ) {
+		if ( ! $paid && '' !== (string) $order->get_meta( self::PAID_HELD_META_KEY ) && ! in_array( $order->get_status(), self::IN_PROGRESS_STATUSES, true ) ) {
 			if ( self::MODE_CLOSE === $mode ) {
 				throw Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid transition was not persisted.' );
 			}
@@ -2753,13 +2772,19 @@ class Ledger {
 			self::$paid_transitions[ $id ] = false;
 			try {
 				$order->payment_complete();
+				$order = $this->fresh( $id );
+				$held  = ! self::paid_now( $order ) && self::witnessed( $id ) && null !== $order->get_date_paid( 'edit' ) && ! in_array( $order->get_status(), self::IN_PROGRESS_STATUSES, true ) && self::MODE_CLOSE !== $mode;
 			} finally {
-				$witnessed = self::witnessed( $id );
-				unset( self::$paid_transitions[ $id ] );
+				$skipped = isset( self::$skipped_reopens[ $id ] );
+				unset( self::$paid_transitions[ $id ], self::$skipped_reopens[ $id ] );
+				if ( $skipped && ! $held ) {
+					// The legacy entry was skipped only for a hold; a transition that did not hold gets it, as base.
+					Completion_Stamp::reopen( $this->fresh( $id ) );
+				}
 			}
 			$order = $this->fresh( $id );
 			if ( ! self::paid_now( $order ) ) {
-				if ( ! $witnessed || null === $order->get_date_paid( 'edit' ) || in_array( $order->get_status(), self::IN_PROGRESS_STATUSES, true ) || self::MODE_CLOSE === $mode ) {
+				if ( ! $held ) {
 					throw Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid transition was not persisted.' );
 				}
 				// The payment is stored; the listener held completion for the merchant's release.
@@ -2823,6 +2848,9 @@ class Ledger {
 			if ( ! self::paid_now( $order ) ) {
 				throw Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid date was not persisted.' );
 			}
+		}
+		if ( '' !== (string) $order->get_meta( self::PAID_HELD_META_KEY ) ) {
+			$order = $this->index_live( $order ); // A release: listed before its completion write, so a failed write is swept.
 		}
 		wc_maybe_reduce_stock_levels( $order->get_id() );
 		$this->finish( $order, $origin );
@@ -3061,7 +3089,7 @@ class Ledger {
 	private function index_live( WC_Order $order ): WC_Order {
 		$want = Attempts::of( $order )->to_index();
 		$rows = $this->read( $order );
-		$held = '' !== (string) $order->get_meta( self::PAID_HELD_META_KEY );
+		$held = '' !== (string) $order->get_meta( self::PAID_HELD_META_KEY ) && ! self::paid_now( $order );
 		$due  = ! $held && $rows && $this->completion_due( $order, $rows );
 		foreach ( $rows as $row ) {
 			$debt = $due && 'captured' === ( $row['status'] ?? '' ) && ! Completion_History::of( $order )->counted( (string) $row['id'] );

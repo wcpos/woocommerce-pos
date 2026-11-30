@@ -24,7 +24,7 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 	use Money_Route_Envelope;
 
 	private int $held_order_id = 0;
-	private string $listener_status = 'on-hold';
+	private array $listener_statuses = array( 'on-hold' );
 	private array $announced = array();
 
 	public function setUp(): void {
@@ -43,7 +43,9 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 
 	public function hold_for_review( $order_id ): void {
 		if ( (int) $order_id === $this->held_order_id ) {
-			wc_get_order( $order_id )->update_status( $this->listener_status );
+			foreach ( $this->listener_statuses as $status ) {
+				wc_get_order( $order_id )->update_status( $status );
+			}
 		}
 	}
 
@@ -133,7 +135,7 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		$order                 = $this->create_pos_order();
 		$id                    = $order->get_id();
 		$this->held_order_id   = $id;
-		$this->listener_status = 'cancelled';
+		$this->listener_statuses = array( 'cancelled' );
 		$payment               = $this->payment();
 
 		// Act.
@@ -203,7 +205,7 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		// Assert.
 		$this->assertSame( 409, $response->get_status() );
 		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
-		$this->assertTrue( Completion_History::of( wc_get_order( $order->get_id() ) )->is_empty() );
+		$this->assertNull( Completion_History::of( wc_get_order( $order->get_id() ) )->standing() );
 		$this->assertSame( array(), $this->announced );
 	}
 
@@ -249,7 +251,7 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		for ( $index = 0; $index < 51; ++$index ) {
 			$order                 = $this->create_pos_order();
 			$this->held_order_id   = $order->get_id();
-			$this->listener_status = 0 === $index % 2 ? 'on-hold' : 'cancelled';
+			$this->listener_statuses = array( 0 === $index % 2 ? 'on-hold' : 'cancelled' );
 			$response              = $this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment() ) ) );
 			$this->assertSame( 200, $response->get_status() );
 			$held_ids[] = $order->get_id();
@@ -357,21 +359,173 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 		$this->assertContains( wc_get_order( $id )->get_status(), wc_get_is_paid_statuses() );
 	}
 
-	public function test_a_write_on_a_held_order_the_merchant_moved_to_pending_skips_the_paid_transition(): void {
+	public function test_a_held_sale_the_merchant_reopened_completes_once_on_its_top_up(): void {
 		// Arrange.
-		$id = $this->hold();
-		wc_get_order( $id )->update_status( 'pending' );
-		Ledger::flush_all();
+		$id     = $this->hold();
 		$before = did_action( 'woocommerce_payment_complete' );
+		$order  = wc_get_order( $id );
+		$order->set_status( 'pos-open' );
+		$order->set_total( '112.95' );
+		$order->save();
+		Ledger::flush_all();
 
 		// Act.
+		$order    = wc_get_order( $id );
+		$response = $this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment( '20.00' ) ) ) );
+		Ledger::flush_all();
+
+		// Assert.
+		$order   = wc_get_order( $id );
+		$history = Completion_History::of( $order );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertContains( $order->get_status(), wc_get_is_paid_statuses() );
+		$this->assertCount( 1, $history->entries() );
+		$this->assertSame( 1, $history->standing()['n'] );
+		$this->assertSame( array( 1 ), $this->announced );
+		$this->assertSame( 1, did_action( 'woocommerce_payment_complete' ) - $before );
+		$this->assertSame( '', $order->get_meta( Ledger::PAID_HELD_META_KEY ) );
+	}
+
+	public function test_a_held_sale_the_merchant_moved_to_pending_completes_once_on_close(): void {
+		// Arrange.
+		$id     = $this->hold();
+		$before = did_action( 'woocommerce_payment_complete' );
+		wc_get_order( $id )->update_status( 'pending' );
+		Ledger::flush_all();
+
+		// Act.
+		$response = $this->close( wc_get_order( $id ) );
+		Ledger::flush_all();
+		( new Payments_Sweeper() )->run();
+		Ledger::flush_all();
+
+		// Assert.
+		$order   = wc_get_order( $id );
+		$history = Completion_History::of( $order );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertContains( $order->get_status(), wc_get_is_paid_statuses() );
+		$this->assertCount( 1, $history->entries() );
+		$this->assertSame( 1, $history->standing()['n'] );
+		$this->assertSame( array( 1 ), $this->announced );
+		$this->assertSame( 1, did_action( 'woocommerce_payment_complete' ) - $before );
+	}
+
+	public function test_a_held_order_the_merchant_moved_to_pending_starts_clean(): void {
+		// Arrange.
+		$id = $this->hold();
+
+		// Act.
+		wc_get_order( $id )->update_status( 'pending' );
+		Ledger::flush_all();
+		wc_get_order( $id )->update_status( 'on-hold' );
 		Ledger::instance()->write( $id );
 		Ledger::flush_all();
 
 		// Assert.
+		$this->assertSame( '', wc_get_order( $id )->get_meta( Ledger::PAID_HELD_META_KEY ) );
+		$this->assertContains( $id, Payment_Index::order_ids_with_live_legs( 50 ) );
+	}
+
+	public function test_close_on_a_held_order_is_refused_without_a_paid_transition(): void {
+		// Arrange.
+		$id     = $this->hold();
+		$before = did_action( 'woocommerce_payment_complete' );
+
+		// Act.
+		$response = $this->close( wc_get_order( $id ) );
+		Ledger::flush_all();
+
+		// Assert.
+		$order = wc_get_order( $id );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
+		$this->assertSame( 'on-hold', $order->get_status() );
+		$this->assertNull( Completion_History::of( $order )->standing() );
 		$this->assertSame( 0, did_action( 'woocommerce_payment_complete' ) - $before );
-		$this->assertSame( 'pending', wc_get_order( $id )->get_status() );
-		$this->assertTrue( Completion_History::of( wc_get_order( $id ) )->is_empty() );
+		$this->assertSame( array(), $this->announced );
+	}
+
+	public function test_an_unheld_on_hold_order_a_tender_covers_stays_indexed(): void {
+		// Arrange.
+		$order = $this->create_pos_order();
+		$id    = $order->get_id();
+		$order->set_status( 'on-hold' );
+		$order->save();
+
+		// Act.
+		$response = $this->post( $order, $this->envelope( $order, array( 'payment' => $this->payment( '92.95' ) ) ) );
+		Ledger::flush_all();
+
+		// Assert.
+		$order = wc_get_order( $id );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( '', $order->get_meta( Ledger::PAID_HELD_META_KEY ) );
+		$this->assertTrue( Completion_History::of( $order )->is_empty() );
+		$this->assertContains( $id, Payment_Index::order_ids_with_live_legs( 50 ) );
+	}
+
+	public function test_a_two_hop_listener_runs_the_paid_transition_once(): void {
+		// Arrange.
+		$order                   = $this->create_pos_order();
+		$id                      = $order->get_id();
+		$this->held_order_id     = $id;
+		$this->listener_statuses = array( 'on-hold', 'pending' );
+		$body                    = $this->envelope( $order, array( 'payment' => $this->payment() ) );
+		$before                  = did_action( 'woocommerce_payment_complete' );
+
+		// Act.
+		$response = $this->post( $order, $body );
+		Ledger::flush_all();
+		( new Payments_Sweeper() )->run();
+		Ledger::flush_all();
+		( new Payments_Sweeper() )->run();
+		Ledger::flush_all();
+		$again = $this->post( wc_get_order( $id ), $body );
+		Ledger::flush_all();
+
+		// Assert.
+		$order   = wc_get_order( $id );
+		$history = Completion_History::of( $order );
+		$notes   = wc_get_order_notes( array( 'order_id' => $id ) );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
+		$this->assertSame( 200, $again->get_status() );
+		$this->assertSame( 1, did_action( 'woocommerce_payment_complete' ) - $before );
+		$this->assertCount( 1, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, 'Completed order' ) ) );
+		$this->assertSame( 'pending', $order->get_status() );
+		$this->assertCount( 1, $history->entries() );
+		$this->assertTrue( $history->entries()[0]['legacy'] );
+		$this->assertNull( $history->standing() );
+		$this->assertNotContains( $id, Payment_Index::order_ids_with_live_legs( 50 ) );
+		$this->assertCount( 1, $this->captured( $id ) );
+	}
+
+	public function test_a_held_release_whose_completion_write_failed_is_found_by_the_sweep(): void {
+		// Arrange.
+		$id   = $this->hold();
+		$lose = static fn( $sql ) => is_string( $sql ) && false !== strpos( $sql, Completion_Stamp::META_KEY ) && preg_match( '/^\s*(INSERT|UPDATE)/i', $sql ) ? 'SELECT 0' : $sql;
+		add_filter( 'query', $lose );
+		try {
+			wc_get_order( $id )->update_status( 'processing' );
+			Ledger::flush_all();
+		} finally {
+			remove_filter( 'query', $lose );
+		}
+		$this->assertContains( $id, Payment_Index::order_ids_with_live_legs( 50 ) );
+
+		// Act.
+		( new Payments_Sweeper() )->run();
+		Ledger::flush_all();
+
+		// Assert.
+		$order   = wc_get_order( $id );
+		$history = Completion_History::of( $order );
+		$this->assertCount( 1, $history->entries() );
+		$this->assertSame( 1, $history->standing()['n'] );
+		$this->assertNotSame( true, $history->standing()['legacy'] ?? null );
+		$this->assertSame( array( 1 ), $this->announced );
+		$this->assertSame( '', $order->get_meta( Ledger::PAID_HELD_META_KEY ) );
+		$this->assertNotContains( $id, Payment_Index::order_ids_with_live_legs( 50 ) );
 	}
 
 	private function hold(): int {
@@ -434,7 +588,7 @@ class Test_Paid_Transition_Held extends WCPOS_REST_Unit_Test_Case {
 
 	private function assert_in_progress_transition_runs_once( string $status ): void {
 		// Arrange.
-		$this->listener_status = $status;
+		$this->listener_statuses = array( $status );
 		$order                 = $this->create_pos_order();
 		$id                    = $order->get_id();
 		$this->held_order_id   = $id;

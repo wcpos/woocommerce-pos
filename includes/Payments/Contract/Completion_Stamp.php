@@ -64,6 +64,11 @@ final class Completion_Stamp {
 				// status is a reopen of the standing completion too. A write's own reopen included.
 				self::reopen( $order );
 			}
+			if ( in_array( (string) $to, Ledger::IN_PROGRESS_STATUSES, true ) && '' !== (string) $order->get_meta( Ledger::PAID_HELD_META_KEY ) ) {
+				// The sale is back in play: the hold ends, so a later listener move starts clean.
+				$order->delete_meta_data( Ledger::PAID_HELD_META_KEY );
+				Ledger::save_meta( $order );
+			}
 		} catch ( \Throwable $error ) {
 			Logger::error( sprintf( 'WCPOS completion observer failed on order #%d: %s', (int) $id, $error->getMessage() ), array( 'order_id' => (int) $id ) );
 		}
@@ -178,6 +183,7 @@ final class Completion_Stamp {
 	 */
 	public static function reopen( WC_Order $order ): void {
 		if ( Completion_History::of( $order )->is_empty() && ! self::legacy_candidate( $order ) ) {
+			Ledger::skipped_reopen( $order->get_id() );
 			return;
 		}
 		$id   = $order->get_id();
@@ -194,6 +200,7 @@ final class Completion_Stamp {
 			$history = Completion_History::of( $fresh )->entries();
 			if ( ! $history ) {
 				if ( ! self::legacy_candidate( $fresh ) ) {
+					Ledger::skipped_reopen( $id );
 					return;
 				}
 				$history[] = self::synthesise( $fresh );
