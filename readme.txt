@@ -143,7 +143,7 @@ Pro installs over the free plugin, so you do not remove anything first.
 4. Copy your licence key from the [Licenses](https://wcpos.com/account/licenses) page.
 5. In WP Admin, go to POS > Settings. Under Account, open License, paste the key and press Activate.
 
-Pro contains the free plugin and switches it off, so once Pro is active you can delete the free plugin.
+Pro contains the free plugin and switches it off. Update the free plugin to its latest version, then you can delete it.
 
 = Manual installation =
 1. Download the WCPOS plugin zip file.
