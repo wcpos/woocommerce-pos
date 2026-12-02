@@ -1,12 +1,13 @@
 import * as React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 import Access from './index';
-import { TASK_GROUPS, type CapabilityGroups } from './task-groups';
 import { i18n } from '../../translations';
 import en from '../../translations/locales/en/wp-admin-settings.json';
+
+import type { AccessTable, CapabilityGroups } from './rows';
 
 const mutateMock = vi.fn();
 const settingsData: { current: Record<string, unknown> } = { current: {} };
@@ -25,29 +26,110 @@ const PRODUCT_EDIT_CAPS = [
 	'read_private_products',
 ];
 
-const WC_CUSTOMER_CAPS = ['create_customers'];
-const WP_CUSTOMER_CAPS = ['edit_users', 'list_users'];
+const PRODUCT_DELETE_CAPS = [
+	'delete_product',
+	'delete_products',
+	'delete_others_products',
+	'delete_private_products',
+	'delete_published_products',
+];
+
+const TABLE: AccessTable = {
+	groups: [
+		{ id: 'pos', label: 'Using the POS' },
+		{ id: 'customers', label: 'Customers' },
+		{ id: 'products', label: 'Products' },
+		{ id: 'pages', label: 'Pages' },
+	],
+	rows: [
+		{
+			id: 'use_pos',
+			label: 'Use the POS',
+			group: 'pos',
+			tier: 'store',
+			kind: 'action',
+			capabilities: ['access_woocommerce_pos'],
+			note: null,
+			administrator_locked: true,
+		},
+		{
+			id: 'manage_settings',
+			label: 'Manage settings',
+			group: 'pos',
+			tier: 'store',
+			kind: 'action',
+			capabilities: ['manage_woocommerce_pos'],
+			note: null,
+			administrator_locked: true,
+		},
+		{
+			id: 'add_customer',
+			label: 'Add customers',
+			group: 'customers',
+			tier: 'store',
+			kind: 'action',
+			capabilities: ['create_customers'],
+			note: null,
+			administrator_locked: false,
+		},
+		{
+			id: 'edit_customer',
+			label: 'Edit customers',
+			group: 'customers',
+			tier: 'store',
+			kind: 'action',
+			capabilities: ['edit_users'],
+			note: null,
+			administrator_locked: false,
+		},
+		{
+			id: 'customers_page',
+			label: 'Customers page',
+			group: 'pages',
+			tier: 'till',
+			kind: 'page',
+			capabilities: ['wcpos_test_customers_page'],
+			note: 'The till keeps the data.',
+			administrator_locked: false,
+		},
+		{
+			id: 'edit_products',
+			label: 'Edit products',
+			group: 'products',
+			tier: 'store',
+			kind: 'action',
+			capabilities: PRODUCT_EDIT_CAPS,
+			note: null,
+			administrator_locked: false,
+		},
+		{
+			id: 'view_costs',
+			label: 'View costs',
+			group: 'products',
+			tier: 'store',
+			kind: 'data',
+			capabilities: ['view_woocommerce_pos_costs'],
+			note: "When off: your store stops sending cost, profit and margin to this role's tills.",
+			administrator_locked: false,
+		},
+		{
+			id: 'delete_products',
+			label: 'Delete products',
+			group: 'products',
+			tier: 'store',
+			kind: 'action',
+			capabilities: PRODUCT_DELETE_CAPS,
+			note: null,
+			administrator_locked: false,
+		},
+	],
+};
 
 /**
  * Capability shape mirroring the settings API response, with every capability
  * revoked unless named in `granted`.
  */
 function makeCapabilities(granted: string[] = []): CapabilityGroups {
-	const wcNames = [
-		...PRODUCT_EDIT_CAPS,
-		...WC_CUSTOMER_CAPS,
-		'delete_product',
-		'delete_products',
-		'delete_others_products',
-		'delete_private_products',
-		'delete_published_products',
-		'manage_product_terms',
-		'read_private_shop_orders',
-		'publish_shop_orders',
-		'edit_shop_orders',
-		'edit_others_shop_orders',
-	];
-
 	const toMap = (names: string[]) =>
 		names.reduce<Record<string, boolean>>((acc, name) => {
 			acc[name] = granted.includes(name);
@@ -55,9 +137,14 @@ function makeCapabilities(granted: string[] = []): CapabilityGroups {
 		}, {});
 
 	return {
-		wcpos: toMap(['access_woocommerce_pos', 'manage_woocommerce_pos']),
-		wc: toMap(wcNames),
-		wp: toMap(['read', ...WP_CUSTOMER_CAPS]),
+		wcpos: toMap([
+			'access_woocommerce_pos',
+			'manage_woocommerce_pos',
+			'view_woocommerce_pos_costs',
+			'wcpos_test_customers_page',
+		]),
+		wc: toMap([...PRODUCT_EDIT_CAPS, ...PRODUCT_DELETE_CAPS, 'create_customers']),
+		wp: toMap(['read', 'edit_users', 'list_users']),
 	};
 }
 
@@ -72,6 +159,7 @@ function openAdvanced() {
 }
 
 beforeEach(() => {
+	window.wcpos = { settings: { access: TABLE } };
 	mutateMock.mockReset();
 	settingsData.current = {};
 });
@@ -83,6 +171,7 @@ function swapMessage(key: keyof typeof en, value: string) {
 }
 
 afterEach(() => {
+	delete window.wcpos;
 	swapped.forEach((value, key) => i18n.addResource('en', 'wp-admin-settings', key, value));
 	swapped.clear();
 });
@@ -112,7 +201,46 @@ describe('Access screen notice', () => {
 	});
 });
 
-describe('Access screen task groups', () => {
+describe('Access screen promise table', () => {
+	it('renders the boot groups and their labelled rows in order', () => {
+		seed(makeCapabilities());
+		render(<Access />);
+
+		expect(screen.getByTestId('access-promise')).toHaveTextContent(
+			'Switch a row off and your store refuses it, unless the row says otherwise.'
+		);
+		const table = within(screen.getByTestId('access-task-groups'));
+		expect(table.getByRole('columnheader')).toHaveTextContent('Administrator can');
+		expect(table.getAllByRole('row').slice(1)).toEqual(
+			TABLE.groups.flatMap(({ id, label }) => {
+				const group = table.getByTestId(`access-group-${id}`);
+				expect(within(group).getByText(label)).toBeInTheDocument();
+				return [
+					group,
+					...TABLE.rows
+						.filter((row) => row.group === id)
+						.map((row) => {
+							const element = table.getByTestId(`access-row-${row.id}`);
+							expect(
+								within(element).getByRole('checkbox', { name: row.label })
+							).toBeInTheDocument();
+							return element;
+						}),
+				];
+			})
+		);
+	});
+
+	it('keeps the notice and roles but draws no data rows without the boot table', () => {
+		delete window.wcpos;
+		seed(makeCapabilities());
+		render(<Access />);
+
+		expect(screen.getByRole('link', { name: 'documentation' })).toBeInTheDocument();
+		expect(screen.getByTestId('access-role-administrator')).toHaveTextContent('Administrator');
+		expect(within(screen.getByTestId('access-task-groups')).getAllByRole('row')).toHaveLength(1);
+	});
+
 	it('renders a task group as checked when every member capability is granted', () => {
 		seed(makeCapabilities(PRODUCT_EDIT_CAPS));
 
@@ -172,74 +300,74 @@ describe('Access screen task groups', () => {
 		expect(Object.values(payload).every((value) => value === false)).toBe(true);
 	});
 
-	it('writes the customer capabilities across their API groups in one mutate', () => {
+	it('writes the customer-create capability under its WooCommerce group', () => {
 		seed(makeCapabilities());
 
 		render(<Access />);
-		fireEvent.click(screen.getByTestId('access-task-manage_customers'));
+		fireEvent.click(screen.getByTestId('access-task-add_customer'));
 
 		expect(mutateMock).toHaveBeenCalledTimes(1);
-		const payload = mutateMock.mock.calls[0][0].administrator.capabilities;
-		expect(Object.keys(payload.wc).sort()).toEqual(WC_CUSTOMER_CAPS);
-		expect(Object.keys(payload.wp).sort()).toEqual([...WP_CUSTOMER_CAPS].sort());
-	});
-
-	it('uses the customer-create capability the API returns and never both spellings', () => {
-		const capabilities = makeCapabilities();
-		delete capabilities.wc.create_customers;
-		capabilities.wc.promote_users = false;
-		seed(capabilities);
-
-		render(<Access />);
-		fireEvent.click(screen.getByTestId('access-task-manage_customers'));
-
-		const payload = mutateMock.mock.calls[0][0].administrator.capabilities.wc;
-		expect(payload).toHaveProperty('promote_users', true);
-		expect(payload).not.toHaveProperty('create_customers');
+		expect(mutateMock).toHaveBeenCalledWith({
+			administrator: { capabilities: { wc: { create_customers: true } } },
+		});
 	});
 
 	it('writes the WCPOS group capability for the POS access task', () => {
-		seed(makeCapabilities());
+		seed(makeCapabilities(), 'cashier');
 
 		render(<Access />);
+		fireEvent.click(screen.getByTestId('access-role-cashier'));
 		fireEvent.click(screen.getByTestId('access-task-use_pos'));
 
+		expect(mutateMock).toHaveBeenCalledTimes(1);
 		expect(mutateMock).toHaveBeenCalledWith({
-			administrator: {
+			cashier: {
 				capabilities: { wcpos: { access_woocommerce_pos: true } },
 			},
 		});
 	});
 
-	it('omits task groups whose capabilities are absent from the response', () => {
+	it('omits rows with no available members and keeps rows with some available members', () => {
 		const capabilities = makeCapabilities();
-		delete capabilities.wc.manage_product_terms;
-		seed(capabilities);
-
-		render(<Access />);
-
-		expect(screen.queryByTestId('access-task-manage_categories')).not.toBeInTheDocument();
-		expect(screen.getByTestId('access-task-edit_products')).toBeInTheDocument();
-	});
-
-	it('omits a task group when any required capability is absent from the response', () => {
-		const capabilities = makeCapabilities();
+		delete capabilities.wc.create_customers;
 		delete capabilities.wc.edit_product;
 		seed(capabilities);
 
 		render(<Access />);
 
-		expect(screen.queryByTestId('access-task-edit_products')).not.toBeInTheDocument();
+		expect(screen.queryByTestId('access-row-add_customer')).not.toBeInTheDocument();
+		expect(screen.getByTestId('access-task-edit_products')).toBeInTheDocument();
 	});
 
-	it('omits a task group when no alternative capability is present in the response', () => {
-		const capabilities = makeCapabilities();
-		delete capabilities.wc.create_customers;
-		seed(capabilities);
+	it('shows the data note and the till exception with its note and docs link', () => {
+		seed(makeCapabilities());
 
 		render(<Access />);
 
-		expect(screen.queryByTestId('access-task-manage_customers')).not.toBeInTheDocument();
+		expect(screen.getByTestId('access-row-line-view_costs')).toHaveTextContent(
+			"When off: your store stops sending cost, profit and margin to this role's tills."
+		);
+		const line = screen.getByTestId('access-row-line-customers_page');
+		expect(line).toHaveTextContent('Only hidden at the till. The till keeps the data.');
+		expect(within(line).getByRole('link', { name: 'Learn more' })).toHaveAttribute(
+			'href',
+			'https://docs.wcpos.com/settings/wp-admin/access'
+		);
+		expect(screen.queryByTestId('access-row-line-edit_products')).not.toBeInTheDocument();
+	});
+
+	it('marks only rows with a member differing from its default', () => {
+		seed(
+			makeCapabilities(['edit_product', 'access_woocommerce_pos', 'create_customers']),
+			'administrator',
+			{ wc: { edit_product: false, create_customers: true } }
+		);
+
+		render(<Access />);
+
+		expect(screen.getByTestId('access-row-changed-edit_products')).toBeInTheDocument();
+		expect(screen.queryByTestId('access-row-changed-add_customer')).not.toBeInTheDocument();
+		expect(screen.queryByTestId('access-row-changed-use_pos')).not.toBeInTheDocument();
 	});
 });
 
@@ -260,17 +388,17 @@ describe('Access screen advanced disclosure', () => {
 	});
 
 	it('lists capabilities that belong to no task group', () => {
-		const capabilities = makeCapabilities();
-		capabilities.wc.some_future_capability = false;
-		seed(capabilities);
+		seed(makeCapabilities());
 
 		render(<Access />);
+		expect(screen.queryByLabelText('list_users')).not.toBeInTheDocument();
 		openAdvanced();
 
-		expect(screen.getByLabelText('some_future_capability')).toBeInTheDocument();
-		expect(TASK_GROUPS.some((task) => task.capabilities.includes('some_future_capability'))).toBe(
-			false
-		);
+		expect(
+			within(screen.getByTestId('access-capability-group-wp').parentElement!).getByLabelText(
+				'list_users'
+			)
+		).toBeInTheDocument();
 	});
 
 	it('writes a single capability when a raw checkbox is toggled', () => {
@@ -280,6 +408,7 @@ describe('Access screen advanced disclosure', () => {
 		openAdvanced();
 		fireEvent.click(screen.getByLabelText('edit_products'));
 
+		expect(mutateMock).toHaveBeenCalledTimes(1);
 		expect(mutateMock).toHaveBeenCalledWith({
 			administrator: {
 				capabilities: { wc: { edit_products: true } },
@@ -287,42 +416,87 @@ describe('Access screen advanced disclosure', () => {
 		});
 	});
 
-	it('keeps the WordPress read capability disabled for the administrator role', () => {
-		seed(makeCapabilities(['read']));
-
-		render(<Access />);
-		openAdvanced();
-
-		expect(screen.getByLabelText('read')).toBeDisabled();
-	});
-
-	it('leaves the WordPress read capability editable for other roles', () => {
-		settingsData.current = {
-			cashier: {
-				name: 'Cashier',
-				capabilities: makeCapabilities(['read']),
-				defaults: makeCapabilities(),
-			},
+	it('locks the two POS rows and their raw capabilities plus read for administrators only', () => {
+		const capabilities = makeCapabilities([
+			'access_woocommerce_pos',
+			'manage_woocommerce_pos',
+			'read',
+		]);
+		seed(capabilities);
+		settingsData.current.shop_manager = {
+			name: 'Shop manager',
+			capabilities,
+			defaults: capabilities,
 		};
 
 		render(<Access />);
-		fireEvent.click(screen.getByTestId('access-role-cashier'));
 		openAdvanced();
 
-		expect(screen.getByLabelText('read')).not.toBeDisabled();
+		for (const id of ['use_pos', 'manage_settings']) {
+			expect(screen.getByTestId(`access-task-${id}`)).toBeDisabled();
+			expect(screen.getByTestId(`access-row-line-${id}`)).toHaveTextContent(
+				'Always on for administrators'
+			);
+		}
+		for (const name of ['read', 'access_woocommerce_pos', 'manage_woocommerce_pos']) {
+			expect(screen.getByLabelText(name)).toBeDisabled();
+		}
+
+		fireEvent.click(screen.getByTestId('access-role-shop_manager'));
+		for (const id of ['use_pos', 'manage_settings']) {
+			expect(screen.getByTestId(`access-task-${id}`)).toBeEnabled();
+			expect(screen.queryByTestId(`access-row-line-${id}`)).not.toBeInTheDocument();
+		}
+		for (const name of ['read', 'access_woocommerce_pos', 'manage_woocommerce_pos']) {
+			expect(screen.getByLabelText(name)).toBeEnabled();
+		}
+	});
+});
+
+describe('Access screen restrictions', () => {
+	it('counts the on and partial rows and filters to off and partial rows only', () => {
+		const all = TABLE.rows.flatMap((row) => row.capabilities);
+		const capabilities = makeCapabilities(all);
+		capabilities.wc.edit_product = false;
+		for (const name of PRODUCT_DELETE_CAPS) capabilities.wc[name] = false;
+		seed(capabilities);
+		const unrestricted = makeCapabilities(all);
+		settingsData.current.shop_manager = {
+			name: 'Shop manager',
+			capabilities: unrestricted,
+			defaults: unrestricted,
+		};
+		render(<Access />);
+
+		expect(screen.getByTestId('access-group-count-pos')).toHaveTextContent('All 2 on');
+		expect(screen.getByTestId('access-group-count-products')).toHaveTextContent(
+			'1 of 3 on · 1 partly'
+		);
+		expect(screen.getByTestId('access-restricted-count')).toHaveTextContent('2 restricted');
+		fireEvent.click(screen.getByRole('checkbox', { name: 'Show only restrictions' }));
+		expect(screen.getByTestId('access-group-count-products')).toHaveTextContent('2 restricted');
+		expect(within(screen.getByTestId('access-task-groups')).getAllByRole('row').slice(1)).toEqual([
+			screen.getByTestId('access-group-products'),
+			screen.getByTestId('access-row-edit_products'),
+			screen.getByTestId('access-row-delete_products'),
+		]);
+
+		fireEvent.click(screen.getByTestId('access-role-shop_manager'));
+		expect(screen.getByTestId('access-filter-restrictions')).toBeChecked();
+		expect(screen.getByTestId('access-restricted-count')).toHaveTextContent('0 restricted');
+		expect(screen.getByTestId('access-no-restrictions')).toHaveTextContent(
+			'Nothing is restricted for this role.'
+		);
+	});
+
+	it('counts fully granted rows in a group with an off row and no partial rows', () => {
+		seed(makeCapabilities(['create_customers']));
+		render(<Access />);
+		expect(screen.getByTestId('access-group-count-customers')).toHaveTextContent('1 of 2 on');
 	});
 });
 
 describe('Access screen defaults and mixed tasks', () => {
-	it('links the documentation notice to the Access docs page', () => {
-		seed(makeCapabilities());
-		const { container } = render(<Access />);
-
-		expect(
-			container.querySelector('a[href="https://docs.wcpos.com/settings/wp-admin/access"]')
-		).not.toBeNull();
-	});
-
 	it('shows the granted count and lets Review open advanced permissions', () => {
 		seed(makeCapabilities(PRODUCT_EDIT_CAPS.slice(0, 3)));
 		render(<Access />);
@@ -346,12 +520,14 @@ describe('Access screen defaults and mixed tasks', () => {
 		expect(screen.getByTestId('access-restore-defaults')).toBeDisabled();
 		expect(screen.getByText('Using the WCPOS defaults')).toBeInTheDocument();
 		expect(
-			screen.getByRole('heading', { name: 'What the Administrator role can do' })
+			screen.getByRole('heading', {
+				name: 'What the Administrator role can do',
+			})
 		).toBeInTheDocument();
 		expect(screen.getByTestId('access-role-administrator').querySelector('[title]')).toBeNull();
 	});
 
-	it('previews grants, removals and kept tasks and restores only the selected defaults', () => {
+	it('previews only grants and removals and restores exactly the selected defaults', () => {
 		const defaults = makeCapabilities([...PRODUCT_EDIT_CAPS, 'access_woocommerce_pos']);
 		seed(makeCapabilities(), 'administrator');
 		settingsData.current.cashier = {
@@ -372,16 +548,17 @@ describe('Access screen defaults and mixed tasks', () => {
 		expect(screen.getByRole('dialog')).toHaveAccessibleName(
 			'Restore the default privileges for Cashier?'
 		);
-		expect(screen.getByText('Grant').parentElement).toHaveTextContent('Create & edit products');
+		expect(screen.getByText('Grant').parentElement).toHaveTextContent('Edit products');
 		expect(screen.getByText('Remove').parentElement).toHaveTextContent('Delete products');
-		expect(screen.getByText('Keep').parentElement).toHaveTextContent('Use the POS');
-		// A task that is off today and stays off is not "kept" access.
-		expect(screen.getByText('Keep').parentElement).not.toHaveTextContent('Delete coupons');
+		expect(screen.getByRole('dialog')).not.toHaveTextContent('Keep');
+		expect(screen.getByRole('dialog')).not.toHaveTextContent('Use the POS');
 		expect(mutateMock).not.toHaveBeenCalled();
 
 		fireEvent.click(screen.getByTestId('access-restore-confirm'));
 		expect(mutateMock).toHaveBeenCalledTimes(1);
-		expect(mutateMock).toHaveBeenCalledWith({ cashier: { capabilities: defaults } });
+		expect(mutateMock).toHaveBeenCalledWith({
+			cashier: { capabilities: defaults },
+		});
 		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 	});
 
@@ -406,8 +583,26 @@ describe('Access screen defaults and mixed tasks', () => {
 		);
 	});
 
-	it('uses removal copy and excludes tasks not wholly covered by defaults', () => {
-		seed(makeCapabilities(['access_woocommerce_pos']), 'administrator', {
+	it('lists each changing capability when a restore leaves a row partly granted', () => {
+		seed(
+			makeCapabilities(['edit_products', 'publish_products']),
+			'administrator',
+			makeCapabilities(['edit_product', 'publish_products'])
+		);
+		render(<Access />);
+		fireEvent.click(screen.getByTestId('access-restore-defaults'));
+
+		expect(
+			screen.getByTestId('access-restore-individual-grant').querySelector('code')
+		).toHaveTextContent(/^edit_product$/);
+		expect(
+			screen.getByTestId('access-restore-individual-remove').querySelector('code')
+		).toHaveTextContent(/^edit_products$/);
+		expect(screen.getByRole('dialog')).not.toHaveTextContent('Edit products');
+	});
+
+	it('uses removal copy and lists only changing members of rows partly covered by defaults', () => {
+		seed(makeCapabilities(['access_woocommerce_pos', 'edit_products']), 'administrator', {
 			wcpos: { access_woocommerce_pos: false },
 			wc: { edit_products: false },
 		});
@@ -417,7 +612,10 @@ describe('Access screen defaults and mixed tasks', () => {
 		expect(screen.getByRole('dialog')).toHaveAccessibleName(
 			'Remove POS privileges from Administrator?'
 		);
-		expect(screen.getByRole('dialog')).not.toHaveTextContent('Create & edit products');
+		expect(screen.getByRole('dialog')).not.toHaveTextContent('Edit products');
+		expect(screen.getByTestId('access-restore-individual-remove')).toHaveTextContent(
+			'edit_products'
+		);
 		expect(screen.queryByText('Grant')).not.toBeInTheDocument();
 		expect(screen.queryByText('Keep')).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
