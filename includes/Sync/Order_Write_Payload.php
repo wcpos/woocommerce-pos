@@ -611,7 +611,11 @@ final class Order_Write_Payload {
 	/** WooCommerce 11.4 added this trait to the wc/v3 orders controller, which then accepts a line with no product reference as a custom line item. */
 	private const CUSTOM_LINE_ITEM_TRAIT = 'Automattic\WooCommerce\Internal\RestApi\OrderLineItemValidationTrait';
 
-	/** @var bool|null Memoised custom line item probe for this request. */
+	/**
+	 * Memoised custom line item probe for this request.
+	 *
+	 * @var bool|null
+	 */
 	private static $custom_line_items_supported = null;
 
 	/**
