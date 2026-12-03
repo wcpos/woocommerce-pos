@@ -633,6 +633,16 @@ class Test_Rest_Dispatch_Line_Item_Identity extends Sync_REST_Store_Test_Case {
 			)
 		);
 
+		if ( Order_Write_Payload::controller_accepts_custom_line_items( 'WC_REST_Orders_Controller' ) ) {
+			// Had the sku been forwarded, WooCommerce 11.4 would have resolved it to the
+			// real product and returned 201, so this 400 proves the sku was stripped.
+			$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+			$this->assertSame( 'woocommerce_rest_invalid_product_id', $response->get_data()['code'] );
+			$this->assertSame( array(), wc_get_orders( array( 'limit' => -1, 'return' => 'ids' ) ) );
+
+			return;
+		}
+
 		// Not misc → the sku is stripped (no catalog rebinding) and no misc
 		// artifacts are injected; wc/v3 coerces the malformed reference to a
 		// product-less line, exactly as it would for any non-POS client.
