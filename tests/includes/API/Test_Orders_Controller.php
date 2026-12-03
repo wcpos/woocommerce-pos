@@ -1410,6 +1410,107 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertEquals( 'DUPLICATE-SKU', $data['line_items'][0]['sku'] );
 	}
 
+	/** A misc line typed with a real product's sku moves no stock; a real line on the same paid create does. */
+	public function test_misc_line_with_a_real_products_sku_stays_a_misc_line_and_moves_no_stock_v1(): void {
+		// Arrange.
+		$product = ProductHelper::create_simple_product(
+			array(
+				'regular_price'  => '10.00',
+				'manage_stock'   => true,
+				'stock_quantity' => 10,
+			)
+		);
+		$product->set_sku( 'REAL-STOCK-1' );
+		$product->save();
+
+		// Act.
+		$misc    = $this->create_paid_order_v1( $this->misc_line_with_total_v1( '25.00', 'REAL-STOCK-1' ) );
+		$stock   = (float) wc_get_product( $product->get_id() )->get_stock_quantity();
+		$control = $this->create_paid_order_v1(
+			array(
+				'product_id' => $product->get_id(),
+				'quantity'   => 1,
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $misc->get_status(), wp_json_encode( $misc->get_data() ) );
+		$items = array_values( wc_get_order( $misc->get_data()['id'] )->get_items() );
+		$this->assertCount( 1, $items );
+		$this->assertSame( 0, $items[0]->get_product_id() );
+		$this->assertSame( 'REAL-STOCK-1', $items[0]->get_meta( '_sku', true ) );
+		$this->assertSame( 10.0, $stock );
+		$this->assertSame( 201, $control->get_status(), wp_json_encode( $control->get_data() ) );
+		$this->assertSame( 9.0, (float) wc_get_product( $product->get_id() )->get_stock_quantity() );
+	}
+
+	/** A v1 update that adds a new misc line (no id) to an existing order saves it. */
+	public function test_misc_line_added_to_an_existing_order_saves_v1(): void {
+		// Arrange.
+		$product = ProductHelper::create_simple_product( array( 'regular_price' => '10.00' ) );
+		$create  = $this->wp_rest_post_request( '/wcpos/v1/orders' );
+		$create->set_body_params(
+			array(
+				'payment_method' => 'pos_cash',
+				'line_items'     => array(
+					array(
+						'product_id' => $product->get_id(),
+						'quantity'   => 1,
+					),
+				),
+			)
+		);
+		$created = $this->server->dispatch( $create );
+		$this->assertSame( 201, $created->get_status(), wp_json_encode( $created->get_data() ) );
+		$order_id = (int) $created->get_data()['id'];
+		$line_id  = (int) $created->get_data()['line_items'][0]['id'];
+
+		// Act.
+		$update = $this->wp_rest_patch_request( '/wcpos/v1/orders/' . $order_id );
+		$update->set_body_params(
+			array(
+				'line_items' => array(
+					array(
+						'id'       => $line_id,
+						'quantity' => 1,
+					),
+					$this->misc_line_with_total_v1( '5.00', 'ADD-1' ),
+				),
+			)
+		);
+		$updated = $this->server->dispatch( $update );
+
+		// Assert.
+		$this->assertSame( 200, $updated->get_status(), wp_json_encode( $updated->get_data() ) );
+		$items = array_values( wc_get_order( $order_id )->get_items() );
+		$this->assertCount( 2, $items );
+		$this->assertSame( array( $product->get_id(), 0 ), array( $items[0]->get_product_id(), $items[1]->get_product_id() ) );
+		$this->assertSame( 'ADD-1', $items[1]->get_meta( '_sku', true ) );
+	}
+
+	/** A POS misc line that also posts its total, as the app does. */
+	private function misc_line_with_total_v1( string $price, string $sku ): array {
+		return POSLineItemHelper::misc_line_item( compact( 'price', 'sku' ) ) + array(
+			'subtotal' => $price,
+			'total'    => $price,
+		);
+	}
+
+	/** Create a paid, processing order with one line through /wcpos/v1/orders. */
+	private function create_paid_order_v1( array $line ): \WP_REST_Response {
+		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
+		$request->set_body_params(
+			array(
+				'set_paid'       => true,
+				'status'         => 'processing',
+				'payment_method' => 'pos_cash',
+				'line_items'     => array( $line ),
+			)
+		);
+
+		return $this->server->dispatch( $request );
+	}
+
 	/**
 	 * BUG: loading an order with a misc product whose SKU now conflicts crashes persistently.
 	 *
