@@ -904,6 +904,55 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 		);
 	}
 
+	/** POS-2RT: a keyless intent with a non-string label does not inherit the stored unlabelled intent. */
+	public function test_v2_repush_keyless_intent_with_non_string_label_does_not_inherit(): void {
+		$this->assert_repush_with_other_intent_is_refused(
+			array(
+				'meta_data' => array(
+					array(
+						'value' => array(
+							'discount_type' => 'fixed_cart',
+							'amount' => '10',
+							'label' => 5,
+						),
+					),
+				),
+			),
+			null
+		);
+	}
+
+	/** POS-2RT: a keyless intent whose label sanitises to the stored Staff label inherits it. */
+	public function test_v2_repush_served_labelled_line_with_padded_keyless_label_keeps_label(): void {
+		// Arrange
+		$quick = $this->quick_line( 'fixed_cart', '10', 'pos-discount', false, 'Staff' );
+		$order = $this->created_order( 'v2', $this->payload( array( $quick ) ) );
+		$coupon_id = $this->single_coupon( $order )->get_id();
+		$line = $this->served_coupon_line( $order, 'Staff' );
+		foreach ( $line['meta_data'] as $index => $entry ) {
+			if ( '_wcpos_quick_discount' === $entry['key'] ) {
+				unset( $line['meta_data'][ $index ]['key'] );
+				$line['meta_data'][ $index ]['value']['label'] = "  Staff\t";
+			}
+		}
+
+		// Act
+		$response = $this->write_order(
+			'v2',
+			array(
+				'customer_note' => 'Re-anchored',
+				'coupon_lines' => array( $line ),
+			),
+			$order->get_id()
+		);
+
+		// Assert
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$coupon = $this->single_coupon( wc_get_order( $order->get_id() ) );
+		$this->assertSame( $coupon_id, $coupon->get_id() );
+		$this->assertSame( 'Staff', $coupon->get_meta( '_wcpos_quick_discount' )['label'] );
+	}
+
 	/** POS-2RT: an edit rebuilt from the top-level fields (nominal_amount 5) is not overwritten. */
 	public function test_v2_repush_rebuilt_line_with_other_amount_does_not_inherit(): void {
 		$this->assert_repush_with_other_intent_is_refused(
