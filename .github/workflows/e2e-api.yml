@@ -108,11 +108,20 @@ jobs:
 
       - name: Create test product
         run: |
-          pnpm run wp-env run cli -- wp wc product create \
-            --name="Test Product" \
-            --regular_price=10 \
-            --sku="TEST-001" \
-            --user=admin
+          # Diagnosis for #2897 (throwaway ci branch, never merged)
+          pnpm run wp-env run cli -- wp core version --extra || true
+          pnpm run wp-env run cli -- wp eval 'echo "PHP ", PHP_VERSION, " memory_limit=", ini_get("memory_limit"), " WP_MEMORY_LIMIT=", WP_MEMORY_LIMIT, " WC=", WC_VERSION, PHP_EOL;' || true
+          pnpm run wp-env run cli -- wp plugin list --fields=name,status,version || true
+          pnpm run wp-env run cli -- wp plugin deactivate woocommerce-pos || true
+          echo "=== PROBE A: product create, WCPOS inactive"
+          pnpm run wp-env run cli -- wp wc product create --name="Probe A" --regular_price=10 --sku="PROBE-A" --user=admin && echo "PROBE A OK" || echo "PROBE A FAIL"
+          pnpm run wp-env run cli -- wp plugin activate woocommerce-pos || true
+          echo "=== PROBE B: product create, WCPOS active, 1G limit"
+          pnpm run wp-env run cli -- bash -c 'php -d memory_limit=1G "$(command -v wp)" wc product create --name="Probe B" --regular_price=10 --sku="PROBE-B" --user=admin' && echo "PROBE B OK" || echo "PROBE B FAIL"
+          echo "=== PROBE C: plain wp eval memory with WCPOS active"
+          pnpm run wp-env run cli -- wp eval 'echo "peak after load ", round(memory_get_peak_usage(true)/1048576), "M", PHP_EOL;' || true
+          echo "=== PROBE D: product create, WCPOS active, default limit"
+          pnpm run wp-env run cli -- wp wc product create --name="Test Product" --regular_price=10 --sku="TEST-001" --user=admin && echo "PROBE D OK" || echo "PROBE D FAIL"
 
       - name: Generate JWT token for API tests
         run: |
