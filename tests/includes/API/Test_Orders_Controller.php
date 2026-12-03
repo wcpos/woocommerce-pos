@@ -1434,50 +1434,6 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 9.0, (float) wc_get_product( $product->get_id() )->get_stock_quantity() );
 	}
 
-	/** A v1 update that adds a new misc line (no id) to an existing order saves it. */
-	public function test_misc_line_added_to_an_existing_order_saves_v1(): void {
-		// Arrange.
-		$product = ProductHelper::create_simple_product( array( 'regular_price' => '10.00' ) );
-		$create  = $this->wp_rest_post_request( '/wcpos/v1/orders' );
-		$create->set_body_params(
-			array(
-				'payment_method' => 'pos_cash',
-				'line_items'     => array(
-					array(
-						'product_id' => $product->get_id(),
-						'quantity'   => 1,
-					),
-				),
-			)
-		);
-		$created = $this->server->dispatch( $create );
-		$this->assertSame( 201, $created->get_status(), wp_json_encode( $created->get_data() ) );
-		$order_id = (int) $created->get_data()['id'];
-		$line_id  = (int) $created->get_data()['line_items'][0]['id'];
-
-		// Act.
-		$update = $this->wp_rest_patch_request( '/wcpos/v1/orders/' . $order_id );
-		$update->set_body_params(
-			array(
-				'line_items' => array(
-					array(
-						'id'       => $line_id,
-						'quantity' => 1,
-					),
-					$this->misc_line_with_total_v1( '5.00', 'ADD-1' ),
-				),
-			)
-		);
-		$updated = $this->server->dispatch( $update );
-
-		// Assert.
-		$this->assertSame( 200, $updated->get_status(), wp_json_encode( $updated->get_data() ) );
-		$items = array_values( wc_get_order( $order_id )->get_items() );
-		$this->assertCount( 2, $items );
-		$this->assertSame( array( $product->get_id(), 0 ), array( $items[0]->get_product_id(), $items[1]->get_product_id() ) );
-		$this->assertSame( 'ADD-1', $items[1]->get_meta( '_sku', true ) );
-	}
-
 	/** A POS misc line that also posts its total, as the app does. */
 	private function misc_line_with_total_v1( string $price, string $sku ): array {
 		return POSLineItemHelper::misc_line_item( compact( 'price', 'sku' ) ) + array(

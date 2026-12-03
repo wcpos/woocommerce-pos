@@ -628,7 +628,7 @@ final class Order_Write_Payload {
 			return false;
 		}
 		$traits = class_uses( $controller_class );
-		return is_array( $traits ) && in_array( self::CUSTOM_LINE_ITEM_TRAIT, $traits, true );
+		return is_array( $traits ) && isset( $traits[ self::CUSTOM_LINE_ITEM_TRAIT ] );
 	}
 
 	/**
@@ -718,7 +718,8 @@ final class Order_Write_Payload {
 				$line_items[ $i ]['sku'] = $this->misc_line_sentinel_sku();
 				continue;
 			}
-			unset( $line_items[ $i ]['sku'] );
+			// On 11.4 a variation_id would bind the line to it; pre-11.4 the sentinel sku kept it misc.
+			unset( $line_items[ $i ]['sku'], $line_items[ $i ]['variation_id'] );
 			// WooCommerce 11.4 requires a non-empty name on a new custom line; use
 			// WooCommerce's own default product name. A non-string name is left for
 			// wc/v3's schema to reject; existing lines (with an id) are not checked.
