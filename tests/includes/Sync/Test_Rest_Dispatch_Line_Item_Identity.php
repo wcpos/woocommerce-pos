@@ -371,6 +371,58 @@ class Test_Rest_Dispatch_Line_Item_Identity extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 9.0, (float) wc_get_product( $product->get_id() )->get_stock_quantity() );
 	}
 
+	public function test_misc_line_with_a_real_variation_id_stays_a_misc_line_and_moves_no_stock(): void {
+		$variable  = ProductHelper::create_variation_product();
+		$variation = wc_get_product( $variable->get_children()[0] );
+		$variation->set_manage_stock( true );
+		$variation->set_stock_quantity( 10 );
+		$variation->set_sku( 'REAL-VAR-1' );
+		$variation->save();
+
+		// `on-hold` is the pushable status that reduces stock (ADR 0040: the push carries no set_paid).
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'status'     => 'on-hold',
+				'line_items' => array(
+					$this->misc_line(
+						array(
+							'variation_id' => $variation->get_id(),
+							'sku'          => 'REAL-VAR-1',
+						)
+					),
+				),
+				'meta_data'  => $this->order_meta(),
+			)
+		);
+
+		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$line = $this->single_line( (int) $response->get_data()['document']['id'] );
+		$this->assertSame( 0, $line->get_product_id() );
+		$this->assertSame( 0, $line->get_variation_id() );
+		$this->assertSame( 'REAL-VAR-1', $line->get_meta( '_sku', true ) );
+		$this->assertSame( 10.0, (float) wc_get_product( $variation->get_id() )->get_stock_quantity() );
+
+		// Control: a REAL line for the same variation on the same status does move stock.
+		$control = $this->push_envelope(
+			'create',
+			array(
+				'status'     => 'on-hold',
+				'line_items' => array(
+					array(
+						'product_id'   => $variable->get_id(),
+						'variation_id' => $variation->get_id(),
+						'quantity'     => 1,
+					),
+				),
+			),
+			null,
+			'3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d'
+		);
+		$this->assertSame( 201, $control->get_status(), wp_json_encode( $control->get_data() ) );
+		$this->assertSame( 9.0, (float) wc_get_product( $variation->get_id() )->get_stock_quantity() );
+	}
+
 	public function test_misc_line_with_an_empty_name_saves_as_product_on_woocommerce_with_custom_lines(): void {
 		$this->skip_without_custom_line_items();
 
