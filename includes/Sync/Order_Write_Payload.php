@@ -360,6 +360,8 @@ final class Order_Write_Payload {
 	 * remove-this-line marker, which leaves the whole line alone.
 	 * drop_unchanged_line_identity removes the filled identity again when it matches
 	 * the stored binding, so an id-only edit forwards id-only, as it always did.
+	 * On WooCommerce with custom line items an existing misc line is forwarded with
+	 * `product_id: 0` instead, which wc/v3 treats the same as id-only on update.
 	 *
 	 * @param \WC_Abstract_Order|false $order   Loaded order, or false when the id does not resolve.
 	 * @param array                    $payload Update payload with ids reconciled.
@@ -663,7 +665,8 @@ final class Order_Write_Payload {
 	 *   typed sku as `_sku` meta, which the synthetic-product read path
 	 *   (Orders::order_item_product) serves back. Where WooCommerce accepts custom
 	 *   line items (11.4+, which rejects any sku that resolves to no product) it is
-	 *   forwarded with no sku, and a new line with an empty name is named 'Product';
+	 *   forwarded with no sku and no `variation_id` (11.4 would bind the line to it),
+	 *   and a new line with an empty name is named 'Product';
 	 *   before 11.4 it forwards the non-colliding sentinel sku.
 	 *
 	 * @param array $line_items Posted line items.
