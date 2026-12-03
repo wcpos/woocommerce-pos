@@ -711,10 +711,49 @@ class Test_Order_Write_Payload extends WP_UnitTestCase {
 		$this->assertArrayNotHasKey( 'sku', $line );
 	}
 
+	/**
+	 * With custom line items, a misc line posted by id is forwarded without `variation_id`, so 11.4 cannot bind it to a variation.
+	 *
+	 * @dataProvider misc_line_update_shapes
+	 */
+	public function test_existing_misc_line_with_custom_line_items_forwards_no_variation_id( string $shape ): void {
+		// Arrange.
+		Order_Write_Payload::override_custom_line_item_support( true );
+		$payload = array(
+			'line_items' => array(
+				array(
+					'id'           => 4242,
+					'product_id'   => 0,
+					'variation_id' => 4343,
+					'quantity'     => 1,
+					'name'         => 'Miscellaneous',
+					'sku'          => 'CUSTOM-1',
+				),
+			),
+		);
+
+		// Act.
+		$forwarded = $this->shape( $shape, $payload );
+
+		// Assert.
+		$line = $forwarded['line_items'][0];
+		$this->assertArrayNotHasKey( 'variation_id', $line );
+		$this->assertArrayNotHasKey( 'sku', $line );
+		$this->assertSame( 4242, $line['id'] );
+	}
+
 	/** The three payload shapes a misc line is forwarded through. */
 	public function misc_line_write_shapes(): array {
 		return array(
 			'create'         => array( 'for_create' ),
+			'update'         => array( 'for_update' ),
+			'partial update' => array( 'for_partial_update' ),
+		);
+	}
+
+	/** The two payload shapes an existing misc line is forwarded through. */
+	public function misc_line_update_shapes(): array {
+		return array(
 			'update'         => array( 'for_update' ),
 			'partial update' => array( 'for_partial_update' ),
 		);

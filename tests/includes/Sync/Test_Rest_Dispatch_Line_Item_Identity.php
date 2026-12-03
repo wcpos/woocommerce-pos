@@ -423,6 +423,51 @@ class Test_Rest_Dispatch_Line_Item_Identity extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 9.0, (float) wc_get_product( $variation->get_id() )->get_stock_quantity() );
 	}
 
+	public function test_existing_misc_line_updated_with_a_real_variation_id_stays_a_misc_line_and_moves_no_stock(): void {
+		$variable  = ProductHelper::create_variation_product();
+		$variation = wc_get_product( $variable->get_children()[0] );
+		$variation->set_manage_stock( true );
+		$variation->set_stock_quantity( 10 );
+		$variation->set_sku( 'REAL-VAR-2' );
+		$variation->save();
+
+		$created = $this->push_envelope(
+			'create',
+			array(
+				'status'     => 'on-hold',
+				'line_items' => array( $this->misc_line( array( 'sku' => 'MISC-UPD-1' ) ) ),
+				'meta_data'  => $this->order_meta(),
+			)
+		);
+		$this->assertSame( 201, $created->get_status(), wp_json_encode( $created->get_data() ) );
+		$document = $created->get_data()['document'];
+		$line     = $document['line_items'][0];
+
+		$updated = $this->push_envelope(
+			'update',
+			array(
+				'line_items' => array(
+					array(
+						'id'           => $line['id'],
+						'product_id'   => 0,
+						'variation_id' => $variation->get_id(),
+						'sku'          => 'MISC-UPD-1',
+						'meta_data'    => $line['meta_data'],
+					),
+				),
+				'meta_data'  => $this->order_meta(),
+			),
+			$this->order_revision( (int) $document['id'] )
+		);
+
+		$this->assertSame( 200, $updated->get_status(), wp_json_encode( $updated->get_data() ) );
+		$item = $this->single_line( (int) $document['id'] );
+		$this->assertSame( 0, $item->get_product_id() );
+		$this->assertSame( 0, $item->get_variation_id() );
+		$this->assertSame( 'MISC-UPD-1', $item->get_meta( '_sku', true ) );
+		$this->assertSame( 10.0, (float) wc_get_product( $variation->get_id() )->get_stock_quantity() );
+	}
+
 	public function test_misc_line_with_an_empty_name_saves_as_product_on_woocommerce_with_custom_lines(): void {
 		$this->skip_without_custom_line_items();
 
