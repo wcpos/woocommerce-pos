@@ -742,6 +742,35 @@ class Test_Order_Write_Payload extends WP_UnitTestCase {
 		$this->assertSame( 4242, $line['id'] );
 	}
 
+	/**
+	 * With custom line items, a misc line with no sku key is still forwarded without `variation_id`.
+	 *
+	 * @dataProvider misc_line_write_shapes
+	 */
+	public function test_misc_line_with_custom_line_items_and_no_sku_forwards_no_variation_id( string $shape ): void {
+		// Arrange.
+		Order_Write_Payload::override_custom_line_item_support( true );
+		$payload = array(
+			'line_items' => array(
+				array(
+					'product_id'   => 0,
+					'variation_id' => 4343,
+					'quantity'     => 1,
+					'name'         => 'Miscellaneous',
+				),
+			),
+		);
+
+		// Act.
+		$forwarded = $this->shape( $shape, $payload );
+
+		// Assert.
+		$line = $forwarded['line_items'][0];
+		$this->assertArrayNotHasKey( 'variation_id', $line );
+		$this->assertSame( 0, $line['product_id'] );
+		$this->assertArrayNotHasKey( 'sku', $line );
+	}
+
 	/** The three payload shapes a misc line is forwarded through. */
 	public function misc_line_write_shapes(): array {
 		return array(
