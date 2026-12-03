@@ -108,11 +108,17 @@ jobs:
 
       - name: Create test product
         run: |
-          pnpm run wp-env run cli -- wp wc product create \
-            --name="Test Product" \
-            --regular_price=10 \
-            --sku="TEST-001" \
-            --user=admin
+          # Diagnosis for #2897 (throwaway ci branch, never merged)
+          pnpm run wp-env run cli -- bash -c 'mkdir -p wp-content/mu-plugins && cp wp-content/plugins/woocommerce-pos/tests/e2e/api/mem-probe.php wp-content/mu-plugins/'
+          echo "=== M1: WCPOS active, plain load"
+          pnpm run wp-env run cli -- bash -c 'php -d memory_limit=1G "$(command -v wp)" eval "echo 1;" 2>&1 | grep MEMPROBE' || true
+          echo "=== M2: WCPOS skipped, plain load"
+          pnpm run wp-env run cli -- bash -c 'php -d memory_limit=1G "$(command -v wp)" eval "echo 1;" --skip-plugins=woocommerce-pos 2>&1 | grep MEMPROBE' || true
+          echo "=== M3: WCPOS active, product create"
+          pnpm run wp-env run cli -- bash -c 'php -d memory_limit=1G "$(command -v wp)" wc product create --name=M3 --regular_price=10 --sku=M3 --user=admin 2>&1 | grep -e MEMPROBE -e Success' || true
+          echo "=== M4: WCPOS skipped, product create"
+          pnpm run wp-env run cli -- bash -c 'php -d memory_limit=1G "$(command -v wp)" wc product create --name=M4 --regular_price=10 --sku=M4 --user=admin --skip-plugins=woocommerce-pos 2>&1 | grep -e MEMPROBE -e Success' || true
+          exit 1
 
       - name: Generate JWT token for API tests
         run: |
