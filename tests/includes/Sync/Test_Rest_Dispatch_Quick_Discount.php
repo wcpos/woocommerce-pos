@@ -627,20 +627,18 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 	 * The quick discount line exactly as the v2 GET serves it, after a JSON round trip,
 	 * which is how the client holds it (and how a 409 `current` hands it back).
 	 */
-	private function served_coupon_line( WC_Order $order ): array {
+	private function served_coupon_line( WC_Order $order, ?string $label = null ): array {
 		$request = $this->wp_rest_get_request( '/wcpos/v2/orders' );
 		$request->set_query_params( array( 'include' => array( $order->get_id() ) ) );
 		$response = $this->server->dispatch( $request );
 		$this->assertSame( 200, $response->get_status() );
 		$line = json_decode( (string) wp_json_encode( $response->get_data()[0]['coupon_lines'][0] ), true );
 		$this->assertSame( 'pos-discount', $line['code'] );
-		$this->assertSame(
-			array(
-				'discount_type' => 'fixed_cart',
-				'amount' => '10',
-			),
-			array_column( $line['meta_data'], 'value', 'key' )['_wcpos_quick_discount']
-		);
+		$expected = array( 'discount_type' => 'fixed_cart', 'amount' => '10' );
+		if ( null !== $label ) {
+			$expected['label'] = $label;
+		}
+		$this->assertSame( $expected, array_column( $line['meta_data'], 'value', 'key' )['_wcpos_quick_discount'] );
 		return $line;
 	}
 
@@ -698,6 +696,28 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 
 		// Act + Assert
 		$this->assert_repush_keeps_quick_discount( $order, $line );
+	}
+
+	public function test_v2_repush_served_labelled_line_with_keyless_intent_meta_keeps_label(): void {
+		// Arrange
+		$quick = $this->quick_line( 'fixed_cart', '10', 'pos-discount', false, 'Staff' );
+		$order = $this->created_order( 'v2', $this->payload( array( $quick ) ) );
+		$coupon_id = $this->single_coupon( $order )->get_id();
+		$line = $this->served_coupon_line( $order, 'Staff' );
+		foreach ( $line['meta_data'] as $index => $entry ) {
+			if ( '_wcpos_quick_discount' === $entry['key'] ) {
+				unset( $line['meta_data'][ $index ]['key'] );
+			}
+		}
+
+		// Act
+		$response = $this->write_order( 'v2', array( 'customer_note' => 'Re-anchored', 'coupon_lines' => array( $line ) ), $order->get_id() );
+
+		// Assert
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$coupon = $this->single_coupon( wc_get_order( $order->get_id() ) );
+		$this->assertSame( $coupon_id, $coupon->get_id() );
+		$this->assertSame( 'Staff', $coupon->get_meta( '_wcpos_quick_discount' )['label'] );
 	}
 
 	/** POS-2RT: a client that rebuilds the line from the served top-level `discount_type` / `nominal_amount`. */
@@ -832,11 +852,12 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 	/**
 	 * POS-2RT: a re-push whose line shows a different intent fails as on main and never keeps the
 	 * stored one silently. $change replaces fields of the served line.
+	 * $label gives the stored intent a cashier label.
 	 */
-	private function assert_repush_with_other_intent_is_refused( array $change ): void {
+	private function assert_repush_with_other_intent_is_refused( array $change, ?string $label = null ): void {
 		// Arrange
-		$order = $this->created_order( 'v2', $this->payload( array( $this->quick_line() ) ) );
-		$line = array_merge( $this->served_coupon_line( $order ), $change );
+		$order = $this->created_order( 'v2', $this->payload( array( $this->quick_line( 'fixed_cart', '10', 'pos-discount', false, $label ) ) ) );
+		$line = array_merge( $this->served_coupon_line( $order, $label ), $change );
 
 		// Act
 		$response = $this->write_order( 'v2', array( 'coupon_lines' => array( $line ) ), $order->get_id() );
@@ -860,6 +881,26 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 					),
 				),
 			)
+		);
+	}
+
+	/** POS-2RT: a keyless intent labelled Team does not inherit the stored Staff label. */
+	public function test_v2_repush_keyless_intent_with_other_label_does_not_inherit(): void {
+		$this->assert_repush_with_other_intent_is_refused(
+			array( 'meta_data' => array(
+				array( 'value' => array( 'discount_type' => 'fixed_cart', 'amount' => '10', 'label' => 'Team' ) ),
+			) ),
+			'Staff'
+		);
+	}
+
+	/** POS-2RT: a keyless intent without a label does not inherit the stored Staff label. */
+	public function test_v2_repush_keyless_intent_without_the_stored_label_does_not_inherit(): void {
+		$this->assert_repush_with_other_intent_is_refused(
+			array( 'meta_data' => array(
+				array( 'value' => array( 'discount_type' => 'fixed_cart', 'amount' => '10' ) ),
+			) ),
+			'Staff'
 		);
 	}
 

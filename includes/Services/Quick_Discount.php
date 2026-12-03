@@ -27,7 +27,7 @@ final class Quick_Discount {
 	/**
 	 * Intent indexed by normalized coupon code, never shared between writes.
 	 *
-	 * @var array<string, array{discount_type:string, amount:string}>
+	 * @var array<string, array{discount_type:string, amount:string, label?:string}>
 	 */
 	private $intents = array();
 
