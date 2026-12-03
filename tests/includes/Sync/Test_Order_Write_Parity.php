@@ -169,6 +169,42 @@ class Test_Order_Write_Parity extends Sync_REST_Store_Test_Case {
 		}
 	}
 
+	/** A misc line stores the same item on every WooCommerce, with or without custom line items. */
+	public function test_misc_line_stores_the_same_item_on_every_woocommerce(): void {
+		// Arrange.
+		$payload = array(
+			'line_items' => array(
+				array(
+					'product_id' => 0,
+					'name'       => 'Gift wrap',
+					'sku'        => 'GW-1',
+					'quantity'   => 1,
+					'subtotal'   => '5.00',
+					'total'      => '5.00',
+				),
+			),
+		);
+
+		// Act.
+		$created = $this->create_in_both_lanes( $payload );
+
+		// Assert.
+		foreach ( $this->created_order_ids( $created ) as $id ) {
+			$order = wc_get_order( $id );
+			$items = array_values( $order->get_items() );
+			$this->assertCount( 1, $items );
+			$this->assertSame( 0, $items[0]->get_product_id() );
+			$this->assertSame( 'Gift wrap', $items[0]->get_name() );
+			$this->assertSame( '5.00', wc_format_decimal( $items[0]->get_subtotal(), 2 ) );
+			$this->assertSame( '5.00', wc_format_decimal( $items[0]->get_total(), 2 ) );
+			$this->assertSame( 'GW-1', $items[0]->get_meta( '_sku' ) );
+			foreach ( array_merge( $items[0]->get_meta_data(), $order->get_meta_data() ) as $meta ) {
+				$value = is_scalar( $meta->value ) ? (string) $meta->value : (string) wp_json_encode( $meta->value );
+				$this->assertStringNotContainsString( 'wcpos-misc-item', $value, $meta->key );
+			}
+		}
+	}
+
 	/** Display-only choices must be recovered before the display fields are dropped. */
 	public function test_any_attribute_choice_both_lanes_store_the_posted_value(): void {
 		// Arrange. Same taxonomy fixture as Test_Order_Write_Payload::any_variation_product.

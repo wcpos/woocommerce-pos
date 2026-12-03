@@ -21,6 +21,7 @@ use Automattic\WooCommerce\RestApi\UnitTests\Helpers\ProductHelper;
 use WCPOS\WooCommercePOS\Sync\Api;
 use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
 use WCPOS\WooCommercePOS\Sync\Order_Serializer;
+use WCPOS\WooCommercePOS\Sync\Order_Write_Payload;
 use WP_REST_Request;
 
 /**
@@ -39,15 +40,16 @@ class Test_Rest_Dispatch_Line_Item_Identity extends Sync_REST_Store_Test_Case {
 
 	public function tearDown(): void {
 		unset( $_SERVER['HTTP_X_WCPOS'] );
+		Order_Write_Payload::override_custom_line_item_support( null );
 		parent::tearDown();
 	}
 
-	private function push_envelope( string $operation, array $payload, $base_revision = null ) {
+	private function push_envelope( string $operation, array $payload, $base_revision = null, string $record_id = self::REC ) {
 		$envelope = array(
 			'mutationId'   => sprintf( 'd4e5f6a7-5555-4666-8777-%012d', ++$this->mutation_seq ),
 			'operation'    => $operation,
 			'collection'   => 'orders',
-			'recordId'     => self::REC,
+			'recordId'     => $record_id,
 			'baseRevision' => $base_revision,
 			'payload'      => $payload,
 		);
@@ -207,6 +209,8 @@ class Test_Rest_Dispatch_Line_Item_Identity extends Sync_REST_Store_Test_Case {
 	}
 
 	public function test_misc_lines_forward_distinct_uuid_sentinels(): void {
+		// The shape WooCommerce before 11.4 (no custom line items) receives.
+		Order_Write_Payload::override_custom_line_item_support( false );
 		$forwarded_skus = array();
 		$capture_skus   = static function ( $result, $server, $request ) use ( &$forwarded_skus ) {
 			if ( '/wc/v3/orders' === $request->get_route() ) {
@@ -232,7 +236,10 @@ class Test_Rest_Dispatch_Line_Item_Identity extends Sync_REST_Store_Test_Case {
 			remove_filter( 'rest_pre_dispatch', $capture_skus, 20 );
 		}
 
-		$this->assertSame( 201, $response->get_status() );
+		// WooCommerce 11.4+ rejects the forced sentinel (a sku that resolves to no product).
+		if ( ! Order_Write_Payload::controller_accepts_custom_line_items( 'WC_REST_Orders_Controller' ) ) {
+			$this->assertSame( 201, $response->get_status() );
+		}
 		$this->assertCount( 2, $forwarded_skus );
 		$this->assertNotSame( $forwarded_skus[0], $forwarded_skus[1] );
 		foreach ( $forwarded_skus as $sku ) {
@@ -241,6 +248,180 @@ class Test_Rest_Dispatch_Line_Item_Identity extends Sync_REST_Store_Test_Case {
 				$sku
 			);
 		}
+	}
+
+	public function test_misc_line_forwards_no_sku_when_woocommerce_accepts_custom_lines(): void {
+		$this->skip_without_custom_line_items();
+		$forwarded = array();
+		$capture   = static function ( $result, $server, $request ) use ( &$forwarded ) {
+			if ( '/wc/v3/orders' === $request->get_route() ) {
+				$forwarded = $request->get_param( 'line_items' );
+			}
+
+			return $result;
+		};
+
+		add_filter( 'rest_pre_dispatch', $capture, 20, 3 );
+		try {
+			$response = $this->push_envelope(
+				'create',
+				array(
+					'status'     => 'pending',
+					'line_items' => array( $this->misc_line( array( 'sku' => 'GW-1' ) ) ),
+					'meta_data'  => $this->order_meta(),
+				)
+			);
+		} finally {
+			remove_filter( 'rest_pre_dispatch', $capture, 20 );
+		}
+
+		$this->assertCount( 1, $forwarded );
+		$this->assertArrayNotHasKey( 'sku', $forwarded[0] );
+		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$line = $this->single_line( (int) $response->get_data()['document']['id'] );
+		$this->assertSame( 0, $line->get_product_id() );
+		$this->assertSame( 'GW-1', $line->get_meta( '_sku', true ) );
+	}
+
+	public function test_misc_line_added_to_an_existing_order_saves(): void {
+		$product = ProductHelper::create_simple_product(
+			array(
+				'regular_price' => 10,
+				'price'         => 10,
+			)
+		);
+		$created = $this->push_envelope(
+			'create',
+			array(
+				'status'     => 'pending',
+				'line_items' => array( $this->product_line( $product->get_id() ) ),
+				'meta_data'  => $this->order_meta(),
+			)
+		);
+		$this->assertSame( 201, $created->get_status(), wp_json_encode( $created->get_data() ) );
+		$order_id = (int) $created->get_data()['document']['id'];
+		$line_id  = (int) $created->get_data()['document']['line_items'][0]['id'];
+
+		// The update keeps the stored line and adds a NEW misc line (no id).
+		$misc                          = $this->misc_line( array( 'sku' => 'ADD-1' ) );
+		$misc['meta_data'][0]['value'] = '88888888-9999-4aaa-8bbb-ccccddddeeee';
+		$updated                       = $this->push_envelope(
+			'update',
+			array(
+				'line_items' => array(
+					array( 'id' => $line_id ) + $this->product_line( $product->get_id() ),
+					$misc,
+				),
+				'meta_data'  => $this->order_meta(),
+			),
+			$this->order_revision( $order_id )
+		);
+
+		$this->assertSame( 200, $updated->get_status(), wp_json_encode( $updated->get_data() ) );
+		$items = array_values( wc_get_order( $order_id )->get_items() );
+		$this->assertCount( 2, $items );
+		$this->assertSame( array( $product->get_id(), 0 ), array( $items[0]->get_product_id(), $items[1]->get_product_id() ) );
+		$this->assertSame( 'ADD-1', $items[1]->get_meta( '_sku', true ) );
+	}
+
+	public function test_misc_line_with_a_real_products_sku_stays_a_misc_line_and_moves_no_stock(): void {
+		$product = ProductHelper::create_simple_product(
+			array(
+				'regular_price'  => 10,
+				'price'          => 10,
+				'manage_stock'   => true,
+				'stock_quantity' => 10,
+			)
+		);
+		$product->set_sku( 'REAL-STOCK-1' );
+		$product->save();
+
+		// `on-hold` is the pushable status that reduces stock (ADR 0040: the push carries no set_paid).
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'status'     => 'on-hold',
+				'line_items' => array( $this->misc_line( array( 'sku' => 'REAL-STOCK-1' ) ) ),
+				'meta_data'  => $this->order_meta(),
+			)
+		);
+
+		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$line = $this->single_line( (int) $response->get_data()['document']['id'] );
+		$this->assertSame( 0, $line->get_product_id() );
+		$this->assertSame( 'REAL-STOCK-1', $line->get_meta( '_sku', true ) );
+		$this->assertSame( 10.0, (float) wc_get_product( $product->get_id() )->get_stock_quantity() );
+
+		// Control: a REAL line for the same product on the same status does move stock.
+		$control = $this->push_envelope(
+			'create',
+			array(
+				'status'     => 'on-hold',
+				'line_items' => array(
+					array(
+						'product_id' => $product->get_id(),
+						'quantity'   => 1,
+					),
+				),
+			),
+			null,
+			'9f2c5e7a-6b8d-4e0f-9a1b-5c6d7e8f9a0b'
+		);
+		$this->assertSame( 201, $control->get_status(), wp_json_encode( $control->get_data() ) );
+		$this->assertSame( 9.0, (float) wc_get_product( $product->get_id() )->get_stock_quantity() );
+	}
+
+	public function test_misc_line_with_an_empty_name_saves_as_product_on_woocommerce_with_custom_lines(): void {
+		$this->skip_without_custom_line_items();
+
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'status'     => 'pending',
+				'line_items' => array( $this->misc_line( array( 'name' => '' ) ) ),
+				'meta_data'  => $this->order_meta(),
+			)
+		);
+
+		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'Product', $this->single_line( (int) $response->get_data()['document']['id'] )->get_name() );
+	}
+
+	public function test_misc_line_without_a_total_is_rejected_on_woocommerce_with_custom_lines(): void {
+		$this->skip_without_custom_line_items();
+		$line = $this->misc_line();
+		unset( $line['total'] );
+
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'status'     => 'pending',
+				'line_items' => array( $line ),
+				'meta_data'  => $this->order_meta(),
+			)
+		);
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'woocommerce_rest_required_product_reference', $response->get_data()['code'] );
+	}
+
+	private function skip_without_custom_line_items(): void {
+		if ( ! Order_Write_Payload::controller_accepts_custom_line_items( 'WC_REST_Orders_Controller' ) ) {
+			$this->markTestSkipped( 'This WooCommerce has no custom line items (added in 11.4).' );
+		}
+	}
+
+	private function product_line( int $product_id ): array {
+		return array(
+			'product_id' => $product_id,
+			'quantity'   => 1,
+			'meta_data'  => array(
+				array(
+					'key'   => '_woocommerce_pos_uuid',
+					'value' => self::LINE_UUID,
+				),
+			),
+		);
 	}
 
 	public function test_misc_line_sentinel_literal_sku_is_preserved_as_meta(): void {
