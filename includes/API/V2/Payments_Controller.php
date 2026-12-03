@@ -16,8 +16,10 @@ use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Descriptor_Builder;
 use WCPOS\WooCommercePOS\Payments\Contract\Gateway_Submission;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger_Persistence_Exception;
+use WCPOS\WooCommercePOS\Payments\Contract\Money;
 use WCPOS\WooCommercePOS\Payments\Contract\Money_Command;
 use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
+use WCPOS\WooCommercePOS\Payments\Contract\Payment_Veto;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
 use WCPOS\WooCommercePOS\Services\Permission_Rules;
 use WCPOS\WooCommercePOS\Sync\Order_Serializer;
@@ -53,6 +55,7 @@ class Payments_Controller extends WC_REST_Controller {
 		'intent_item'  => 'intent',
 		'capture_item' => 'capture',
 		'void_item'    => 'void',
+		'correct_item' => 'correct',
 		'refund_item'  => 'refund',
 		'submit_item'  => 'submit',
 		'cancel_item'  => 'cancel',
@@ -73,6 +76,17 @@ class Payments_Controller extends WC_REST_Controller {
 			$payment_path . '/(?P<uuid>[0-9a-fA-F-]{36})/capture' => array( WP_REST_Server::CREATABLE, 'capture_item' ),
 			$payment_path . '/(?P<uuid>[0-9a-fA-F-]{36})/refund' => array( WP_REST_Server::CREATABLE, 'refund_item' ),
 			$payment_path . '/(?P<uuid>[0-9a-fA-F-]{36})/void' => array( WP_REST_Server::CREATABLE, 'void_item' ),
+			$payment_path . '/(?P<uuid>[0-9a-fA-F-]{36})/correct' => array(
+				WP_REST_Server::CREATABLE,
+				'correct_item',
+				array(
+					'method_id' => array(
+						'type'     => 'string',
+						'required' => true,
+					),
+					'reference' => array( 'type' => 'string' ),
+				),
+			),
 		);
 		foreach ( $routes as $route => $definition ) {
 			register_rest_route(
@@ -86,6 +100,8 @@ class Payments_Controller extends WC_REST_Controller {
 							return Order_Lock::instance()->with_lock(
 								(int) $request['id'],
 								function () use ( $request, $definition ) {
+									$kind    = null; // The status poll returns before these are set, and its write can throw into the catch.
+									$command = null;
 									try {
 										if ( 'get_status' === $definition[1] ) {
 											return $this->answer( $this->get_status( $request ), null, (int) $request['id'] ); // The status poll is not a command.
@@ -99,9 +115,24 @@ class Payments_Controller extends WC_REST_Controller {
 										$handler = fn( ?Money_Command $c ) => $this->{$definition[1]}( $request, $c );
 										// A record with no row id is no command: its handler answers the 400. The command's origin
 										// (its body's provenance) names the register that completes the sale, if it does; a replay's heal too.
-										$result = null === $command ? $handler( null ) : Command_Log::run( $order, $command, $handler );
+										$gate   = in_array( $kind, Payment_Veto::KINDS, true ) && ( 'capture' === $kind || has_filter( 'wcpos_payment_pre_capture' ) )
+											? fn() => Payment_Veto::check(
+												$order,
+												$kind,
+												$this->veto_context( $kind, $request, $order ),
+												'capture' === $kind ? fn() => Payment_Veto::settled( $order, strtolower( (string) $request['uuid'] ) ) : null,
+												'capture' === $kind ? strtolower( (string) $request['uuid'] ) : null
+											)
+											: null;
+										$result = null === $command ? $handler( null ) : Command_Log::run( $order, $command, $handler, $gate );
 										return $this->answer( $result, $kind, (int) $request['id'] );
 									} catch ( Ledger_Persistence_Exception $error ) {
+										// The payment and paid transition were stored before a listener moved the order, so the till gets the stored payment.
+										$order = 'record' === $kind && $command instanceof Money_Command && 'paid' === $error->stage && $error->transitioned ? wc_get_order( (int) $request['id'] ) : null;
+										$row   = $order instanceof WC_Order ? Ledger::instance()->find( $order, $command->id() ) : null;
+										if ( is_array( $row ) && 'captured' === $row['status'] ) {
+											return $this->answer( $this->payment_response( $row, $order ), $kind, (int) $request['id'] );
+										}
 										// The payment was not stored: a retryable conflict, never an acknowledgement.
 										return new WP_Error( 'woo_rxdb_sync_record_locked', $error->getMessage(), array( 'status' => 409 ) );
 									}
@@ -109,10 +140,48 @@ class Payments_Controller extends WC_REST_Controller {
 							);
 						},
 						'permission_callback' => array( $this, 'payments_permissions_check' ),
+						'args'                => $definition[2] ?? array(),
 					),
 				)
 			);
 		}
+	}
+
+	/**
+	 * Describe the proposed payment to the pre-capture filter.
+	 * Only `record` includes the `recorded_offline` claim.
+	 *
+	 * @param string          $kind    Command kind.
+	 * @param WP_REST_Request $request Request object.
+	 * @param WC_Order        $order   Order read under the lock.
+	 */
+	private function veto_context( string $kind, WP_REST_Request $request, WC_Order $order ): array {
+		$payment = null;
+		$method  = null;
+		$amount  = null;
+		if ( 'record' === $kind || 'intent' === $kind ) {
+			$params  = $request->get_json_params();
+			$params  = is_array( $params ) ? $params : $request->get_body_params();
+			$payment = $params['payment'] ?? null;
+		} elseif ( 'capture' === $kind ) {
+			$payment = Ledger::instance()->find( $order, strtolower( (string) $request['uuid'] ) );
+		} elseif ( 'submit' === $kind ) {
+			$method = (string) $request['method'];
+		}
+		if ( is_array( $payment ) ) {
+			$amount = is_scalar( $payment['amount'] ?? null ) && is_numeric( $payment['amount'] ) ? Money::minor( $payment['amount'] ) : null;
+			$method = is_string( $payment['method_id'] ?? null ) && '' !== $payment['method_id'] ? $payment['method_id'] : null;
+		}
+		$context = array(
+			'amount'     => $amount,
+			'method'     => $method,
+			'cashier_id' => get_current_user_id(),
+		);
+		if ( 'record' === $kind ) {
+			// The till's own claim, cast as the stored row casts it.
+			$context['recorded_offline'] = is_array( $payment ) && (bool) ( $payment['recorded_offline'] ?? false );
+		}
+		return $context;
 	}
 
 	/**
@@ -280,6 +349,25 @@ class Payments_Controller extends WC_REST_Controller {
 		$params = is_array( $params ) ? $params : $request->get_body_params();
 		$reason = sanitize_text_field( (string) ( $params['reason'] ?? '' ) );
 		$row    = Ledger::instance()->void( $order, strtolower( (string) $request['uuid'] ), $reason, $command );
+		if ( is_wp_error( $row ) ) {
+			return $row;
+		}
+		return $this->payment_response( $row, $order );
+	}
+
+	/**
+	 * Correct a captured manual payment's tender: answers R+, the money on the target method (#3647).
+	 *
+	 * @param WP_REST_Request    $request Request object.
+	 * @param Money_Command|null $command The command; its entry rides the corrected row.
+	 * @return \WP_REST_Response|WP_Error
+	 */
+	public function correct_item( $request, ?Money_Command $command = null ) {
+		$order = $this->get_order( (int) $request['id'] );
+		if ( is_wp_error( $order ) ) {
+			return $order;
+		}
+		$row = Ledger::instance()->correct( $order, strtolower( (string) $request['uuid'] ), (string) $request['method_id'], $command, (string) $request['reference'] );
 		if ( is_wp_error( $row ) ) {
 			return $row;
 		}
