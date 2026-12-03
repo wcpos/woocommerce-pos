@@ -253,8 +253,7 @@ class Test_Products_Query_Shapes extends WCPOS_REST_Unit_Test_Case {
 		$user_id = self::factory()->user->create( array( 'role' => $role ) );
 		wp_set_current_user( $user_id );
 
-		$path     = '/wc/store/v1/products/' . ( 'id' === $by ? $this->ids[ $subject ] : get_post_field( 'post_name', $this->ids[ $subject ] ) );
-		$response = rest_do_request( new WP_REST_Request( 'GET', $path ) );
+		$response = rest_do_request( new WP_REST_Request( 'GET', '/wc/store/v1/products/' . ( 'id' === $by ? $this->ids[ $subject ] : get_post_field( 'post_name', $this->ids[ $subject ] ) ) ) );
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( $this->ids[ $subject ], $response->get_data()['id'] );
