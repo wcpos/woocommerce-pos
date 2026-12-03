@@ -1358,12 +1358,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 			array(
 				'payment_method' => 'pos_cash',
 				'line_items'     => array(
-					POSLineItemHelper::misc_line_item(
-						array(
-							'price' => '100',
-							'sku'   => 'SKU-123',
-						)
-					),
+					$this->misc_line_with_total_v1( '100', 'SKU-123' ),
 				),
 			)
 		);
@@ -1394,12 +1389,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 			array(
 				'payment_method' => 'pos_cash',
 				'line_items'     => array(
-					POSLineItemHelper::misc_line_item(
-						array(
-							'price' => '25.00',
-							'sku'   => 'DUPLICATE-SKU',
-						)
-					),
+					$this->misc_line_with_total_v1( '25.00', 'DUPLICATE-SKU' ),
 				),
 			)
 		);

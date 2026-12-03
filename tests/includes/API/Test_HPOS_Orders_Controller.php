@@ -1089,6 +1089,9 @@ class Test_HPOS_Orders_Controller extends WCPOS_REST_HPOS_Unit_Test_Case {
 							'price' => '100',
 							'sku'   => 'SKU-123',
 						)
+					) + array(
+						'subtotal' => '100',
+						'total'    => '100',
 					),
 				),
 			)
