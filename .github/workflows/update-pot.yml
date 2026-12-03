@@ -45,7 +45,10 @@ jobs:
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '7.3'
-          tools: composer, wp-cli
+          # Keep the phar on the wp-cli framework `composer install` puts in the
+          # clone below (v2.12.0): unpinned it moved to 3.0.1 on 2 Dec 2026, and the
+          # clone's 2.12.0 classes fatal in RootCommand. Move both together.
+          tools: composer, wp-cli:2.12.0
 
       - name: Install i18n-command
         run: |
@@ -66,8 +69,8 @@ jobs:
           # throwaway clone so future WPCS advisories remain blocking.
           #
           # Bumping the pin is not an escape: v2.7.3 requires wp-cli/wp-cli ^2.13
-          # and v3.0.0 requires ^3.0, neither of which is published on Packagist
-          # (latest stable is v2.12.0), so both fail to resolve outright.
+          # and v3.0.0 requires ^3.0: 2.13 is not on Packagist (latest 2.x is v2.12.0),
+          # and 3.0.x is, but it would move this job to the 3.x framework.
           composer config --working-dir="$RUNNER_TEMP/i18n-command" --no-plugins --json \
             audit.ignore '{"GHSA-3pwp-g2mj-5p3v":{"reason":"WPCS is resolved only in this temporary clone and is not installed or executed by this job.","apply":"all"}}'
           composer install --no-dev --no-interaction --working-dir="$RUNNER_TEMP/i18n-command"
