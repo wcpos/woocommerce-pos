@@ -824,7 +824,7 @@ class Ledger {
 			}
 			if ( ! empty( $row[ self::FIELD_VALUES_KEY ] ) ) {
 				$requested = $this->reader_ref( $input, $context )['reader'] ?? null;
-				if ( null !== $requested && $requested !== ( $row['provider_refs']['reader'] ?? null ) ) {
+				if ( null !== $requested && ( $row['provider_refs']['reader'] ?? null ) !== $requested ) {
 					return new WP_Error( 'wcpos_reader_conflict', __( 'This payment was started on a different reader.', 'woocommerce-pos' ), array( 'status' => 409 ) );
 				}
 			}
@@ -3112,6 +3112,12 @@ class Ledger {
 		return self::to_wire( $row );
 	}
 
+	/**
+	 * Read the payment field values from the provider context.
+	 *
+	 * @param array $context Provider context.
+	 * @return array|null|WP_Error The values array, null when absent or empty, or a 400 rest_invalid_param error for a non-array.
+	 */
 	private function context_values( array $context ) {
 		$values = $context['values'] ?? null;
 		if ( null === $values || array() === $values ) {
@@ -3120,12 +3126,28 @@ class Ledger {
 		return is_array( $values ) ? $values : $this->invalid( __( 'Payment field values must be an object.', 'woocommerce-pos' ) );
 	}
 
+	/**
+	 * Select field values that are exactly true and sort them by key.
+	 *
+	 * @param array $values Payment field values.
+	 * @return array Enabled field values in key order.
+	 */
 	private static function true_values( array $values ): array {
 		$enabled = array_filter( $values, static fn( $value ) => true === $value );
 		ksort( $enabled );
 		return $enabled;
 	}
 
+	/**
+	 * Validate the requested field values for the leg's server reader.
+	 *
+	 * @param array $values     Requested payment field values.
+	 * @param array $descriptor Gateway descriptor.
+	 * @param array $capture    Selected capture configuration.
+	 * @param array $input      Payment input.
+	 * @param array $context    Provider context.
+	 * @return array|WP_Error The true entries, or a 400 wcpos_invalid_field_values error when invalid.
+	 */
 	private function validate_field_values( array $values, array $descriptor, array $capture, array $input, array $context ) {
 		$invalid = static fn() => new WP_Error( 'wcpos_invalid_field_values', __( 'This reader cannot take the requested payment options.', 'woocommerce-pos' ), array( 'status' => 400 ) );
 		if ( 'server' !== ( $capture['mode'] ?? null ) ) {
@@ -3141,7 +3163,7 @@ class Ledger {
 		}
 		$enabled = self::true_values( $values );
 		foreach ( $capture['hardware']['readers'] ?? array() as $item ) {
-			if ( is_array( $item ) && $reader === ( $item['id'] ?? null ) && ! array_diff( array_keys( $enabled ), (array) ( $item['fields'] ?? array() ) ) ) {
+			if ( is_array( $item ) && ( $item['id'] ?? null ) === $reader && ! array_diff( array_keys( $enabled ), (array) ( $item['fields'] ?? array() ) ) ) {
 				return $enabled;
 			}
 		}

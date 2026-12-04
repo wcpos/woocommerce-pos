@@ -275,6 +275,13 @@ class Descriptor_Builder {
 		return $descriptor;
 	}
 
+	/**
+	 * Keep only declared reader-scoped field IDs on each reader, omitting the fields key when none remain.
+	 *
+	 * @param array|null $hardware   Capture hardware.
+	 * @param array      $reader_ids Declared reader-scoped field IDs.
+	 * @return array|null Hardware with the reader fields filtered.
+	 */
 	private static function reader_fields( $hardware, array $reader_ids ) {
 		if ( ! is_array( $hardware ) || ! is_array( $hardware['readers'] ?? null ) ) {
 			return $hardware;
