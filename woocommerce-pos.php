@@ -198,8 +198,9 @@ add_action(
  * @return bool
  */
 function woocommerce_pos_is_uncacheable_request( string $request_uri, string $home_path ): bool {
-	$path      = (string) wp_parse_url( $request_uri, PHP_URL_PATH );
-	$home_path = '/' . trim( $home_path, '/' );
+	// Decode both sides so an encoded (/caf%C3%A9) or raw (/café) home path matches either request form.
+	$path      = rawurldecode( (string) wp_parse_url( $request_uri, PHP_URL_PATH ) );
+	$home_path = '/' . trim( rawurldecode( $home_path ), '/' );
 
 	if ( '/' !== $home_path && 0 === stripos( $path, $home_path . '/' ) ) {
 		$path = substr( $path, strlen( $home_path ) );
@@ -218,7 +219,9 @@ add_action(
 		}
 
 		// The auth page renders a per-request CSRF state and must never be served from a page cache.
-		if ( woocommerce_pos_is_uncacheable_request( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ), (string) wp_parse_url( home_url(), PHP_URL_PATH ) ) ) {
+		// Not sanitised: sanitize_text_field() strips percent-encoded octets, so an encoded home path would never match.
+		$request_uri = (string) wp_unslash( $_SERVER['REQUEST_URI'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- matched against a fixed pattern only, never output or stored.
+		if ( woocommerce_pos_is_uncacheable_request( $request_uri, (string) wp_parse_url( home_url(), PHP_URL_PATH ) ) ) {
 			// 1) Hard kill all LSCache features (cache + optimisation).
 			if ( ! \defined( 'LITESPEED_DISABLE_ALL' ) ) {
 				\define( 'LITESPEED_DISABLE_ALL', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- third-party constant.
