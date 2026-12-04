@@ -104,6 +104,15 @@ class Test_Ledger_Field_Values extends WCPOS_REST_Unit_Test_Case {
 		$this->assert_mint_refused( $result );
 	}
 
+	public function test_intent_values_on_a_device_leg_of_a_server_and_device_method_are_refused(): void {
+		Capture_Mode_Registry::instance()->register( 'device', Field_Values_Device_Handler::class );
+		add_filter( 'wcpos_payment_method_capture_modes', static fn( $modes, $gateway ) => 'pos_card' === $gateway->id ? array( 'server', 'device' ) : $modes, 10, 2 );
+
+		$result = $this->intent( array( 'reader' => 'tmr_moto', 'values' => array( 'moto' => true ) ), array( 'capture_mode' => 'device' ) );
+
+		$this->assert_mint_refused( $result );
+	}
+
 	public function test_intent_undeclared_value_id_is_refused(): void {
 		$result = $this->intent( array( 'reader' => 'tmr_moto', 'values' => array( 'unknown' => false ) ) );
 
@@ -404,5 +413,13 @@ class Field_Values_Server_Handler extends Manual_Handler {
 	public function intent( array $row, array $context ) {
 		self::$rows[] = $row;
 		return $row;
+	}
+}
+
+class Field_Values_Device_Handler extends Field_Values_Server_Handler {
+	public function describe( \WC_Payment_Gateway $gateway ): array {
+		$descriptor = parent::describe( $gateway );
+		$descriptor['capture']['mode'] = 'device';
+		return $descriptor;
 	}
 }

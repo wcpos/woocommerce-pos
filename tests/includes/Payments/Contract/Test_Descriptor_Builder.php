@@ -413,7 +413,7 @@ class Test_Descriptor_Builder extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/** The envelope reports payments contract 1.4 (ADR 0040, spec §6a.1). */
-	public function test_descriptor_envelope_reports_contract_1_3(): void {
+	public function test_descriptor_envelope_reports_contract_1_4(): void {
 		// Act.
 		$envelope = Descriptor_Builder::instance()->all();
 
