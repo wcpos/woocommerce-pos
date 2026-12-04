@@ -10,6 +10,8 @@
 namespace WCPOS\WooCommercePOS\API\V2\Writers;
 
 use WCPOS\WooCommercePOS\Logger;
+use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
+use WCPOS\WooCommercePOS\Payments\Contract\Completion_Origin;
 use WCPOS\WooCommercePOS\Payments\Contract\Descriptor_Builder;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Money;
@@ -23,6 +25,7 @@ use WCPOS\WooCommercePOS\Services\Quick_Discount;
 use WCPOS\WooCommercePOS\Services\Settings as SettingsService;
 use WCPOS\WooCommercePOS\Services\Stock_Validator;
 use WCPOS\WooCommercePOS\Sync\Meta_Entry;
+use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
 use WCPOS\WooCommercePOS\Sync\Order_Serializer;
 use WCPOS\WooCommercePOS\Sync\Order_Write_Payload;
 use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
@@ -129,12 +132,17 @@ class Order_Writer extends Null_Writer {
 
 	/**
 	 * Hold the order lock (the one the money commands hold) from the
-	 * revision read through the wc/v3 write when the push can move money (ADR 0040 rule 6b),
+	 * revision read through the wc/v3 write when the push can move money (ADR 0040 rule 6b) or carries `_wcpos_sale_day_request`,
 	 * so a capture cannot land between the compare and the write. The Mutation_Store record
 	 * lock is already held; Order_Lock falls back to its option lease on servers that cannot
 	 * nest named locks. A note-only push takes no order lock.
 	 */
 	public function with_write_lock( int $id, array $payload, callable $work ) {
+		foreach ( is_array( $payload['meta_data'] ?? null ) ? $payload['meta_data'] : array() as $entry ) {
+			if ( '_wcpos_sale_day_request' === Meta_Entry::key( $entry ) ) {
+				return self::under_order_lock( $id, $work );
+			}
+		}
 		if ( ! array_intersect( self::MONEY_SENSITIVE_KEYS, array_keys( $payload ) ) ) {
 			return $work();
 		}
@@ -285,6 +293,7 @@ class Order_Writer extends Null_Writer {
 		$this->stamp_order_till_meta( $id, $payload );
 		$this->order_payload->persist_tax_ids( $id, $payload, false );
 		$this->persist_cashier_store_reassignment( $id, $current, $response_data, $context );
+		$this->persist_sale_day_correction( $id, $current, $response_data, $context );
 		if ( ! empty( $context['frozen_addresses'] ) ) {
 			// A non-editable order's address change lands without wc/v3's calculate_totals().
 			$order = wc_get_order( $id );
@@ -614,7 +623,7 @@ class Order_Writer extends Null_Writer {
 	}
 
 	/**
-	 * Capture and authorize the cashier/store reassignment lifecycle.
+	 * Capture cashier/store reassignment and the `_wcpos_sale_day_request` row from the incoming document.
 	 *
 	 * @param int      $id          Order ID.
 	 * @param array    $payload     Client order document.
@@ -628,9 +637,13 @@ class Order_Writer extends Null_Writer {
 			return $forward;
 		}
 		$reassignment = array();
+		$sale_day = null;
 		$clear_register = false;
 		foreach ( is_array( $payload['meta_data'] ?? null ) ? $payload['meta_data'] : array() as $entry ) {
 			$key = Meta_Entry::key( $entry );
+			if ( '_wcpos_sale_day_request' === $key ) {
+				$sale_day = Meta_Entry::value( $entry );
+			}
 			if ( '_wcpos_register' === $key ) {
 				$clear_register = '' === Meta_Entry::value( $entry );
 			}
@@ -696,6 +709,7 @@ class Order_Writer extends Null_Writer {
 			'clear_email' => $clear_email,
 			'clear_register' => $clear_register,
 			'reassignment' => $reassignment,
+			'sale_day' => $sale_day,
 			'store_authorized' => $authorized,
 			'pre_store' => $pre_store,
 			'fill_meta' => $fill_meta,
@@ -709,6 +723,7 @@ class Order_Writer extends Null_Writer {
 		// One state from the locked pre-read; adopt_original_tender() moves neither the status nor the completion.
 		$state         = $order ? Ledger::instance()->sale_state( $order ) : null;
 		$reopens       = $state && $state->reopens( (string) ( $forward['status'] ?? '' ) );
+		$context['reopens'] = $reopens;
 		$refusal       = $state ? $this->money_gate( $order, $state, $forward, $lines_changed ) : null;
 		if ( null === $refusal && $reopens ) {
 			$refusal = self::adopt_original_tender( $order );
@@ -756,7 +771,8 @@ class Order_Writer extends Null_Writer {
 	 * while money is in motion (`wcpos_money_in_motion`, rule 3); captured, failed and voided
 	 * rows never block, and nothing is archived. A line change needs an editable order
 	 * (`reopen_required`, rule 4) unless the same push reopens it (D3: reopen and edit are one
-	 * write); `cancelled` never unlocks lines.
+	 * write); `cancelled` never unlocks lines. An order with a refund keeps its tax location
+	 * locked only when taxes are enabled (`wcpos_tax_location_locked`), because refunds keep their original rate ids.
 	 *
 	 * @param \WC_Order  $order         The order read under the order lock.
 	 * @param Sale_State $state         Its state, from the same read.
@@ -785,7 +801,46 @@ class Order_Writer extends Null_Writer {
 				)
 			);
 		}
+		if ( wc_tax_enabled() && array() !== $order->get_refunds() && $this->tax_location_moves( $order, $forward ) ) {
+			return new WP_Error( 'wcpos_tax_location_locked', 'The tax location cannot change once the order has a refund.', array( 'status' => 422 ) );
+		}
 		return null;
+	}
+
+	/**
+	 * Whether the forward would move the location WooCommerce taxes the order at.
+	 *
+	 * The forward's address fields and stamped basis are applied to an unsaved clone, and the
+	 * clone's taxable location (the `woocommerce_order_get_tax_location` filter included) is
+	 * compared with the order's.
+	 *
+	 * @param \WC_Order $order   The order read under the order lock.
+	 * @param array     $forward The forwarded update payload.
+	 */
+	private function tax_location_moves( \WC_Order $order, array $forward ): bool {
+		$basis = null;
+		foreach ( is_array( $forward['meta_data'] ?? null ) ? $forward['meta_data'] : array() as $entry ) {
+			if ( is_array( $entry ) && '_woocommerce_pos_tax_based_on' === ( $entry['key'] ?? '' ) && array_key_exists( 'value', $entry ) ) {
+				$basis = is_scalar( $entry['value'] ) ? (string) $entry['value'] : '';
+			}
+		}
+		if ( ! is_array( $forward['billing'] ?? null ) && ! is_array( $forward['shipping'] ?? null ) && null === $basis ) {
+			return false;
+		}
+		$probe = clone $order;
+		foreach ( array( 'billing', 'shipping' ) as $type ) {
+			if ( is_array( $forward[ $type ] ?? null ) ) {
+				$fields = array_filter( array_intersect_key( $forward[ $type ], array_flip( array( 'country', 'state', 'postcode', 'city' ) ) ), 'is_scalar' );
+				foreach ( $fields as $key => $value ) {
+					$probe->{"set_{$type}_{$key}"}( (string) $value );
+				}
+			}
+		}
+		if ( null !== $basis ) {
+			$probe->read_meta_data( true ); // The clone shares WC_Meta_Data objects with $order; re-read so the update touches only the probe.
+			$probe->update_meta_data( '_woocommerce_pos_tax_based_on', $basis );
+		}
+		return $order->get_taxable_location() !== $probe->get_taxable_location();
 	}
 
 	/**
@@ -799,6 +854,75 @@ class Order_Writer extends Null_Writer {
 			'attempt_id' => null === $motion['payment_id'] ? (string) $motion['attempt_id'] : null,
 		);
 		return new WP_Error( 'wcpos_money_in_motion', 'A payment on this order is still in progress; finish or cancel it first.', array( 'status' => 422 ) + $named );
+	}
+
+	/** Correct a paid sale's reporting day only after its change record has been written. */
+	private function persist_sale_day_correction( int $id, array $current, array $data, array $context ): void {
+		$order = wc_get_order( $id );
+		if ( ! $order ) {
+			return;
+		}
+		// A reopen drops the correction with its completion (Completion_Stamp::reopen()).
+		if ( ! empty( $context['reopens'] ) ) {
+			return;
+		}
+		$value = $context['sale_day'] ?? null;
+		if ( ! is_string( $value ) || strlen( $value ) > 4096 || ! current_user_can( 'reassign_woocommerce_pos_sales' ) ) {
+			return;
+		}
+		$change = json_decode( $value, true );
+		if ( ! is_array( $change ) || ! is_string( $change['at_gmt'] ?? null ) || ! is_string( $change['reason'] ?? null ) || ! is_string( $change['from'] ?? null ) ) {
+			return;
+		}
+		$timestamp = $this->order_payload->validate_client_created_gmt( array( 'date_created_gmt' => $change['at_gmt'] ) );
+		$reason = trim( sanitize_textarea_field( $change['reason'] ) );
+		if ( ! is_int( $timestamp ) || $timestamp > time() || ! preg_match( '/\S/u', $reason ) || Pos_Order_Audit::char_length( $reason ) > 500 ) {
+			return;
+		}
+		// A standing completion: a sale reopened since has no completion to correct.
+		if ( ! is_array( Completion_History::of( $order )->standing() ) || ( ! $order->get_date_paid() && null === Completion_Origin::latest_captured( $order ) ) ) {
+			return;
+		}
+		$to_gmt = gmdate( 'Y-m-d\TH:i:s\Z', $timestamp );
+		$stored = Meta_Normalizer::decode_to_array( $order->get_meta( '_wcpos_sale_day' ) );
+		if ( ( is_string( $stored['at_gmt'] ?? null ) ? $stored['at_gmt'] : '' ) !== $change['from'] ) {
+			return;
+		}
+		$from_gmt = is_string( $stored['at_gmt'] ?? null ) ? $stored['at_gmt'] : ( $order->get_date_paid() ? gmdate( 'Y-m-d\TH:i:s\Z', $order->get_date_paid()->getTimestamp() ) : '' );
+		if ( $from_gmt === $to_gmt ) {
+			return;
+		}
+		$actor = get_current_user_id();
+		$changed_at = time();
+		if ( ! Fiscal_Record_Writers::instance()->record_sale_day_correction( $order, $actor, $from_gmt, $to_gmt, $reason, gmdate( 'Y-m-d H:i:s', $changed_at ) ) ) {
+			$order->add_order_note( __( 'POS sale day change was not applied because its change record could not be written. Try again.', 'woocommerce-pos' ), 0, true );
+			return;
+		}
+		// A reused record (the retry of a request whose save failed) keeps its own change time; the order follows the record.
+		$record = ( new \WCPOS\WooCommercePOS\Services\Fiscal_Record_Store() )->list(
+			array(
+				'order_id' => $id,
+				'type' => 'sale_day_correction',
+				'per_page' => 1,
+			)
+		)[0] ?? null;
+		if ( $record && ( $record['payload']['changes'][0]['to'] ?? null ) === $to_gmt && ! empty( $record['payload']['changed_at_gmt'] ) ) {
+			$changed_at = (int) strtotime( $record['payload']['changed_at_gmt'] . ' UTC' );
+		}
+		$order->update_meta_data(
+			'_wcpos_sale_day',
+			wp_json_encode(
+				array(
+					'at_gmt' => $to_gmt,
+					'reason' => $reason,
+					'by' => $actor,
+					'changed_at_gmt' => gmdate( 'Y-m-d\TH:i:s\Z', $changed_at ),
+				)
+			)
+		);
+		$order->update_meta_data( '_wcpos_sale_day_at', (string) $timestamp );
+		$order->save();
+		Order_Notes::add_sale_day_change_note( $order, $from_gmt, $to_gmt, $reason );
 	}
 
 	/** Persist reassignment and its mutually exclusive order-note policy. */

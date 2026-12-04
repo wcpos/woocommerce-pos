@@ -884,6 +884,161 @@ class Test_Ledger extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 'wcpos_command_conflict', $error->get_error_code() );
 	}
 
+	/**
+	 * A failed row stores a same-status annotation's events and provider refs, never its status, reason or money.
+	 *
+	 * @dataProvider annotation_statuses
+	 */
+	public function test_failed_row_stores_a_same_status_annotation( array $status ): void {
+		// Arrange.
+		$order = $this->create_pos_order();
+		$row   = $this->failed_row( $order );
+		$patch = $status + array(
+			'amount'         => $row['amount'],
+			'currency'       => $row['currency'],
+			'failure_reason' => 'other_reason',
+			'events'         => array_merge( $row['events'], array( array( 'type' => 'late_charge' ) ) ),
+			'provider_refs'  => array( 'charge' => 'txn_1' ),
+			'event_id'       => 'evt_late',
+		);
+
+		// Act.
+		Ledger::instance()->apply_result( $order, $row['id'], $patch );
+
+		// Assert.
+		$stored = Ledger::instance()->find( wc_get_order( $order->get_id() ), $row['id'] );
+		$this->assertSame( 'failed', $stored['status'] );
+		$this->assertSame( 'declined_or_cancelled', $stored['failure_reason'] );
+		$this->assertSame( '20.00', $stored['amount'] );
+		$this->assertSame( array( array( 'type' => 'declined' ), array( 'type' => 'late_charge' ) ), $stored['events'] );
+		$this->assertSame( array( 'reader' => 'sn-1', 'charge' => 'txn_1' ), $stored['provider_refs'] );
+		$this->assertContains( 'evt_late', $stored['seen_events'] );
+	}
+
+	public function annotation_statuses(): array {
+		return array(
+			'status failed' => array( array( 'status' => 'failed' ) ),
+			'status absent' => array( array() ),
+		);
+	}
+
+	/** A replay cannot replace an annotation already stored for the same event. */
+	public function test_failed_row_annotation_is_stored_once_per_event(): void {
+		// Arrange.
+		$order = $this->create_pos_order();
+		$row   = $this->failed_row( $order );
+		$patch = array(
+			'status'         => 'failed',
+			'amount'         => $row['amount'],
+			'currency'       => $row['currency'],
+			'failure_reason' => 'other_reason',
+			'events'         => array_merge( $row['events'], array( array( 'type' => 'late_charge' ) ) ),
+			'provider_refs'  => array( 'charge' => 'txn_1' ),
+			'event_id'       => 'evt_late',
+		);
+		$replay = $patch;
+		$replay['events'][]                = array( 'type' => 'again' );
+		$replay['provider_refs']['charge'] = 'txn_2';
+
+		// Act.
+		Ledger::instance()->apply_result( $order, $row['id'], $patch );
+		Ledger::instance()->apply_result( $order, $row['id'], $replay );
+
+		// Assert.
+		$stored = Ledger::instance()->find( wc_get_order( $order->get_id() ), $row['id'] );
+		$this->assertSame( $patch['events'], $stored['events'] );
+		$this->assertSame( 'txn_1', $stored['provider_refs']['charge'] );
+	}
+
+	/** A captured result cannot change a failed payment. */
+	public function test_failed_row_refuses_a_captured_patch(): void {
+		// Arrange.
+		$order = $this->create_pos_order();
+		$row   = $this->failed_row( $order );
+		$patch = array(
+			'status'        => 'captured',
+			'amount'        => $row['amount'],
+			'currency'      => $row['currency'],
+			'events'        => array_merge( $row['events'], array( array( 'type' => 'late_charge' ) ) ),
+			'provider_refs' => array( 'charge' => 'txn_1' ),
+		);
+
+		// Act.
+		$result = Ledger::instance()->apply_result( $order, $row['id'], $patch );
+
+		// Assert.
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$stored = Ledger::instance()->find( wc_get_order( $order->get_id() ), $row['id'] );
+		foreach ( array( 'status', 'failure_reason', 'amount', 'events', 'provider_refs' ) as $field ) {
+			$this->assertSame( $row[ $field ], $stored[ $field ], $field );
+		}
+	}
+
+	/** A parked captured confirmation drained onto a failed payment changes nothing. */
+	public function test_failed_row_refuses_a_parked_captured_patch(): void {
+		// Arrange.
+		$order = $this->create_pos_order();
+		$row   = $this->failed_row( $order );
+
+		$parked = array(
+			$row['id'] => array(
+				'patch'     => array(
+					'status'        => 'captured',
+					'amount'        => $row['amount'],
+					'currency'      => $row['currency'],
+					'provider_refs' => array( 'charge' => 'txn_x' ),
+					'event_id'      => 'evt_parked',
+				),
+				'parked_at' => time(),
+			),
+		);
+		update_option( 'wcpos_pending_settlements', $parked, false );
+
+		// Act.
+		Ledger::instance()->drain_parked( wc_get_order( $order->get_id() ), $row['id'] );
+
+		// Assert.
+		$stored = Ledger::instance()->find( wc_get_order( $order->get_id() ), $row['id'] );
+		foreach ( array( 'status', 'failure_reason', 'amount', 'events', 'provider_refs' ) as $field ) {
+			$this->assertSame( $row[ $field ], $stored[ $field ], $field );
+		}
+		$this->assertNull( \WCPOS\WooCommercePOS\Payments\Contract\Settlement::instance()->parked( $row['id'] ) );
+	}
+
+	/**
+	 * A failed row ignores an annotation whose amount or currency differs from its own.
+	 *
+	 * @dataProvider other_money
+	 */
+	public function test_failed_row_ignores_an_annotation_with_other_money( array $money ): void {
+		// Arrange.
+		$order = $this->create_pos_order();
+		$row   = $this->failed_row( $order );
+		$patch = $money + array(
+			'status'        => 'failed',
+			'amount'        => '20.00',
+			'currency'      => $row['currency'],
+			'events'        => array_merge( $row['events'], array( array( 'type' => 'late_charge' ) ) ),
+			'provider_refs' => array( 'charge' => 'txn_1' ),
+		);
+
+		// Act.
+		Ledger::instance()->apply_result( $order, $row['id'], $patch );
+
+		// Assert.
+		$stored = Ledger::instance()->find( wc_get_order( $order->get_id() ), $row['id'] );
+		foreach ( array( 'events', 'provider_refs', 'status', 'amount' ) as $field ) {
+			$this->assertSame( $row[ $field ], $stored[ $field ], $field );
+		}
+	}
+
+	public function other_money(): array {
+		return array(
+			'amount'   => array( array( 'amount' => '21.00' ) ),
+			'currency' => array( array( 'currency' => 'XTS' ) ),
+		);
+	}
+
 	/** @dataProvider capture_confirmations */
 	public function test_capture_verifies_provider_money( array $confirmed, string $tips, bool $mismatch ): void {
 		$order = $this->create_pos_order();
@@ -2697,6 +2852,28 @@ class Test_Ledger extends WCPOS_REST_Unit_Test_Case {
 		return array( 'CPT' => array( false ), 'HPOS' => array( true ) );
 	}
 
+	/** @dataProvider effective_index_cases */
+	public function test_correct_payment_method_index_holds_only_effective_methods( bool $hpos, array $legs, ?string $target, array $expected ): void {
+		if ( $hpos ) { add_filter( 'wc_allow_changing_orders_storage_while_sync_is_pending', '__return_true' ); $this->setup_cot(); $this->toggle_cot_feature_and_usage( true ); $this->disable_cot_sync(); }
+		try {
+			remove_all_filters( 'wcpos_payment_method_capture_mode' ); // setUp makes pos_card a provider mode; a correctable card is manual.
+			$order = $this->create_pos_order(); $order->set_total( '10.00' ); $order->save();
+			foreach ( $legs as $leg ) { $row = Ledger::instance()->record( $order, $this->payment( ...$leg ) ); }
+			if ( $target ) { $this->assertIsArray( Ledger::instance()->correct( $order, $row['id'], $target ) ); }
+			$this->assertEqualsCanonicalizing( $expected, $this->index_values( wc_get_order( $order->get_id() ) ) ); // HPOS reloads in another order.
+		} finally {
+			if ( $hpos ) { $this->toggle_cot_feature_and_usage( false ); $this->clean_up_cot_setup(); remove_filter( 'wc_allow_changing_orders_storage_while_sync_is_pending', '__return_true' ); }
+		}
+	}
+
+	public function effective_index_cases(): array {
+		foreach ( $this->persistence_storage() as $storage => list( $hpos ) ) {
+			$cases[ "$storage card to cash" ] = array( $hpos, array( array( 'pos_card', '10.00' ) ), 'pos_cash', array( 'pos_cash' ) ); $cases[ "$storage cash to card" ] = array( $hpos, array( array( 'pos_cash', '10.00' ) ), 'pos_card', array( 'pos_card' ) );
+			$cases[ "$storage uncorrected" ] = array( $hpos, array( array( 'pos_cash', '10.00' ) ), null, array( 'pos_cash' ) ); $cases[ "$storage split" ] = array( $hpos, array( array( 'pos_cash', '4.00' ), array( 'pos_card', '6.00' ) ), null, array( 'pos_cash', 'pos_card' ) );
+		}
+		return $cases;
+	}
+
 	/** @dataProvider duplicate_order_lanes */
 	public function test_order_save_drops_duplicate_payment_ids( bool $existing ): void {
 		$order = $existing ? wc_create_order() : new \WC_Order();
@@ -4031,6 +4208,23 @@ class Test_Ledger extends WCPOS_REST_Unit_Test_Case {
 		);
 		$this->assertInstanceOf( \WC_Order_Refund::class, $refund );
 		return $refund;
+	}
+
+	private function failed_row( \WC_Order $order ): array {
+		$row = $this->payment(
+			'pos_cash',
+			'20.00',
+			array(
+				'kind'           => 'cash',
+				'capture_mode'   => 'manual',
+				'status'         => 'failed',
+				'failure_reason' => 'declined_or_cancelled',
+				'events'         => array( array( 'type' => 'declined' ) ),
+				'provider_refs'  => array( 'reader' => 'sn-1' ),
+			)
+		);
+		Ledger_Seed::rows( $order, array( $row ) );
+		return Ledger::instance()->find( wc_get_order( $order->get_id() ), $row['id'] );
 	}
 
 	private function create_pos_order(): \WC_Order {
