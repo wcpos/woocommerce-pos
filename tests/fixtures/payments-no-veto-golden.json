@@ -36,7 +36,8 @@
                 "created_at_gmt": "<date>",
                 "captured_at_gmt": "<date>",
                 "authorized_at_gmt": null,
-                "updated_at_gmt": "<date>"
+                "updated_at_gmt": "<date>",
+                "tips_declared": "none"
             },
             "order": {
                 "status": "completed",
@@ -110,7 +111,8 @@
                 "created_at_gmt": "<date>",
                 "captured_at_gmt": null,
                 "authorized_at_gmt": null,
-                "updated_at_gmt": "<date>"
+                "updated_at_gmt": "<date>",
+                "tips_declared": "none"
             },
             "order": {
                 "status": "pending",
@@ -164,7 +166,8 @@
                 "created_at_gmt": "<date>",
                 "captured_at_gmt": "<date>",
                 "authorized_at_gmt": null,
-                "updated_at_gmt": "<date>"
+                "updated_at_gmt": "<date>",
+                "tips_declared": "none"
             },
             "order": {
                 "status": "completed",
@@ -215,7 +218,8 @@
                 "created_at_gmt": "<date>",
                 "captured_at_gmt": "<date>",
                 "authorized_at_gmt": null,
-                "updated_at_gmt": "<date>"
+                "updated_at_gmt": "<date>",
+                "tips_declared": "none"
             },
             "order": {
                 "status": "pos-partial",
@@ -266,7 +270,8 @@
                 "created_at_gmt": "<date>",
                 "captured_at_gmt": "<date>",
                 "authorized_at_gmt": null,
-                "updated_at_gmt": "<date>"
+                "updated_at_gmt": "<date>",
+                "tips_declared": "none"
             },
             "order": {
                 "status": "pos-partial",
