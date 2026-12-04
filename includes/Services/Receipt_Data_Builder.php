@@ -772,11 +772,21 @@ class Receipt_Data_Builder {
 			$intent = Quick_Discount::intent_from_item( $coupon_item );
 			if ( $intent ) {
 				$discount_type = $intent['discount_type'];
-				$label = 'fixed_cart' === $discount_type ? __( 'Discount', 'woocommerce-pos' ) : sprintf(
-					/* translators: %s: Discount percentage. */
-					__( 'Discount (%s%%)', 'woocommerce-pos' ),
-					wc_format_decimal( $intent['amount'], '', true )
-				);
+				if ( 'fixed_cart' === $discount_type ) {
+					$label = $intent['label'] ?? __( 'Discount', 'woocommerce-pos' );
+				} else {
+					$percentage = wc_format_decimal( $intent['amount'], '', true );
+					$label = isset( $intent['label'] ) ? sprintf(
+						/* translators: 1: Cashier's discount label, 2: Discount percentage. */
+						__( '%1$s (%2$s%%)', 'woocommerce-pos' ),
+						$intent['label'],
+						$percentage
+					) : sprintf(
+						/* translators: %s: Discount percentage. */
+						__( 'Discount (%s%%)', 'woocommerce-pos' ),
+						$percentage
+					);
+				}
 			} else {
 				$coupon = $this->get_order_coupon( $coupon_item );
 				$discount_type = $coupon ? (string) $coupon->get_discount_type() : '';

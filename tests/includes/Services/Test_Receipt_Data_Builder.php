@@ -2954,6 +2954,30 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 		$this->assertSame( 'Discount', $payload['discounts'][0]['label'] );
 	}
 
+	public function test_build_virtual_discounts_use_cashier_label(): void {
+		// Arrange
+		$order = wc_create_order();
+		$discounts = array(
+			'pos-discount' => array( 'fixed_cart', '10' ),
+			'pos-discount-2' => array( 'percent', '12.50' ),
+		);
+		foreach ( $discounts as $code => list( $type, $amount ) ) {
+			$item = new \WC_Order_Item_Coupon();
+			$item->set_code( $code );
+			$item->add_meta_data( '_wcpos_quick_discount', array( 'discount_type' => $type, 'amount' => $amount, 'label' => 'Staff' ) );
+			$order->add_item( $item );
+		}
+		$order->save();
+
+		// Act
+		$payload = $this->builder->build( $order, 'live' );
+
+		// Assert
+		$labels = array_column( $payload['discounts'], 'label', 'code' );
+		$this->assertSame( 'Staff', $labels['pos-discount'] );
+		$this->assertSame( 'Staff (12.5%)', $labels['pos-discount-2'] );
+	}
+
 	/**
 	 * Virtual percent labels trim decimal zeroes, retaining the coupon type.
 	 */
