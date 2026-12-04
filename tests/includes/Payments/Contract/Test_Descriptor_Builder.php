@@ -62,6 +62,40 @@ class Test_Descriptor_Builder extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	public function test_descriptor_strips_reader_scoped_fields_when_a_gateway_mode_is_present(): void {
+		$registry = Capture_Mode_Registry::instance();
+		$saved = array();
+		foreach ( array( 'handlers', 'instances' ) as $name ) {
+			$property = new \ReflectionProperty( $registry, $name );
+			$property->setAccessible( true );
+			$saved[] = array( $property, $property->getValue( $registry ) );
+		}
+		$modes_filter = static fn() => array( 'server', 'gateway' );
+		$fields_filter = static fn() => array( 'components' => array(
+			array( 'component' => 'checkbox', 'id' => 'moto', 'scope' => 'reader' ),
+			array( 'component' => 'note', 'text' => 'Pay on the reader' ),
+		) );
+		try {
+			$registry->register( 'server', Reader_Fields_Descriptor_Handler::class );
+			add_filter( 'wcpos_payment_method_capture_modes', $modes_filter );
+			add_filter( 'wcpos_payment_method_fields', $fields_filter );
+
+			$descriptor = Descriptor_Builder::instance()->get( 'pos_card' );
+
+			$this->assertSame( array( 'server', 'gateway' ), array_column( $descriptor['capture']['modes'], 'mode' ) );
+			$this->assertSame( array( array( 'component' => 'note', 'text' => 'Pay on the reader' ) ), $descriptor['fields']['components'] );
+			$readers = $descriptor['capture']['modes'][0]['hardware']['readers'];
+			$this->assertArrayNotHasKey( 'fields', $readers[0] );
+			$this->assertArrayNotHasKey( 'fields', $readers[1] );
+		} finally {
+			remove_filter( 'wcpos_payment_method_capture_modes', $modes_filter );
+			remove_filter( 'wcpos_payment_method_fields', $fields_filter );
+			foreach ( $saved as list( $property, $value ) ) {
+				$property->setValue( $registry, $value );
+			}
+		}
+	}
+
 	public function test_envelope_contract_is_the_class_constant(): void {
 		$envelope = Descriptor_Builder::instance()->all();
 
