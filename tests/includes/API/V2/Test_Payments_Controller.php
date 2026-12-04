@@ -1511,15 +1511,15 @@ class Test_Payments_Controller extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
-	/** Both tip checks use per-entry rules, with primary rules only for retired modes. */
+	/** Both tip checks use the entry the leg started on; a mode retired since then keeps the tips rule stamped on the row. */
 	public function capture_mode_tip_cases(): array {
 		return array(
 			'secondary pending' => array( 'device', false, false, true ),
 			'secondary captured' => array( 'device', true, false, true ),
 			'primary pending' => array( 'server', false, false, false ),
 			'primary captured' => array( 'server', true, false, false ),
-			'retired pending' => array( 'server', false, true, true ),
-			'retired captured' => array( 'server', true, true, true ),
+			'retired pending' => array( 'server', false, true, false ),
+			'retired captured' => array( 'server', true, true, false ),
 		);
 	}
 
