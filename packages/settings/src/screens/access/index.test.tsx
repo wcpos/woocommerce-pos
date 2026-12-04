@@ -451,6 +451,28 @@ describe('Access screen advanced disclosure', () => {
 			expect(screen.getByLabelText(name)).toBeEnabled();
 		}
 	});
+
+	it('lets an administrator who lost POS access grant it back', () => {
+		seed(makeCapabilities(['manage_woocommerce_pos', 'read']));
+
+		render(<Access />);
+		openAdvanced();
+
+		expect(screen.getByTestId('access-task-use_pos')).toBeEnabled();
+		expect(screen.queryByTestId('access-row-line-use_pos')).not.toBeInTheDocument();
+		expect(screen.getByLabelText('access_woocommerce_pos')).toBeEnabled();
+		expect(screen.getByTestId('access-task-manage_settings')).toBeDisabled();
+		expect(screen.getByLabelText('manage_woocommerce_pos')).toBeDisabled();
+
+		fireEvent.click(screen.getByTestId('access-task-use_pos'));
+
+		expect(mutateMock).toHaveBeenCalledTimes(1);
+		expect(mutateMock).toHaveBeenCalledWith({
+			administrator: {
+				capabilities: { wcpos: { access_woocommerce_pos: true } },
+			},
+		});
+	});
 });
 
 describe('Access screen restrictions', () => {

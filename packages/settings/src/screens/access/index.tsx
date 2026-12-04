@@ -260,8 +260,9 @@ function Access() {
 														granted: grantedCount,
 														total: members.length,
 													};
-													const till = !locked && row.tier === 'till';
-													const note = locked ? t('access.always_on_admin') : row.note;
+													const lockedOn = locked && allGranted;
+													const till = !lockedOn && row.tier === 'till';
+													const note = lockedOn ? t('access.always_on_admin') : row.note;
 													return (
 														<TableRow key={row.id} data-testid={`access-row-${row.id}`}>
 															<TableCell className="wcpos:w-8 wcpos:align-top">
@@ -270,7 +271,7 @@ function Access() {
 																	data-testid={`access-task-${row.id}`}
 																	checked={allGranted}
 																	indeterminate={partiallyGranted}
-																	disabled={locked}
+																	disabled={lockedOn}
 																	onChange={() => toggleTaskGroup(members, !allGranted)}
 																/>
 															</TableCell>
@@ -464,9 +465,10 @@ function Access() {
 												{map(caps, (checked, label) => {
 													const disabled =
 														(selected === 'administrator' && label === 'read') ||
-														rows.some(
-															({ locked, row }) => locked && row.capabilities.includes(label)
-														);
+														(checked &&
+															rows.some(
+																({ locked, row }) => locked && row.capabilities.includes(label)
+															));
 													return (
 														<Checkbox
 															key={label}
