@@ -180,11 +180,11 @@ break the cross-printer layout contract. Indented continuation lines
   {{/shipping}}
   {{#discounts}}
   <row>
-    <col width="*">{{i18n.discount}}{{#label}}: {{label}}{{/label}}</col>
+    <col width="*">{{#cashier_label}}{{cashier_label}}{{/cashier_label}}{{^cashier_label}}{{i18n.discount}}{{#label}}: {{label}}{{/label}}{{/cashier_label}}</col>
     <col width="14" align="right">-{{total_excl_display}}</col>
   </row>
   {{#code}}
-  <text>  {{i18n.reference}}: {{code}}</text>
+  {{^cashier_label}}<text>  {{i18n.reference}}: {{code}}</text>{{/cashier_label}}
   {{/code}}
   {{/discounts}}
 

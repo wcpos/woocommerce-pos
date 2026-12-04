@@ -181,8 +181,8 @@ inline styles on the wrapping element.
 			{{#discounts}}
 			<tr style="color: #15803d;">
 				<td style="padding: 10px 6px; border-bottom: 1px solid #f3f4f6; vertical-align: top;">
-					<div style="font-weight: 600;">{{i18n.discount}}{{#label}} · {{label}}{{/label}}</div>
-					{{#code}}<span style="font-size: 11px;">{{i18n.reference}}: {{code}}</span>{{/code}}
+					<div style="font-weight: 600;">{{#cashier_label}}{{cashier_label}}{{/cashier_label}}{{^cashier_label}}{{i18n.discount}}{{#label}} · {{label}}{{/label}}{{/cashier_label}}</div>
+					{{^cashier_label}}{{#code}}<span style="font-size: 11px;">{{i18n.reference}}: {{code}}</span>{{/code}}{{/cashier_label}}
 				</td>
 				<td style="padding: 10px 6px; border-bottom: 1px solid #f3f4f6; vertical-align: top; font-size: 11px;">—</td>
 				<td style="padding: 10px 6px; border-bottom: 1px solid #f3f4f6; vertical-align: top; text-align: right;">—</td>
