@@ -360,6 +360,8 @@ final class Order_Write_Payload {
 	 * remove-this-line marker, which leaves the whole line alone.
 	 * drop_unchanged_line_identity removes the filled identity again when it matches
 	 * the stored binding, so an id-only edit forwards id-only, as it always did.
+	 * On WooCommerce with custom line items an existing misc line is forwarded with
+	 * `product_id: 0` instead, which wc/v3 treats the same as id-only on update.
 	 *
 	 * @param \WC_Abstract_Order|false $order   Loaded order, or false when the id does not resolve.
 	 * @param array                    $payload Update payload with ids reconciled.
@@ -598,13 +600,57 @@ final class Order_Write_Payload {
 	}
 
 	/**
-	 * Prefix for a collision-resistant payload-only sku. Stock wc/v3 requires a
+	 * Prefix for a collision-resistant payload-only sku, used only where WooCommerce
+	 * lacks custom line items (before 11.4). There, stock wc/v3 requires a
 	 * product_id OR a sku on line-item create, so a misc line (product_id 0) must
 	 * carry one — but a real sku would resolve to a catalog product. The posted
 	 * line sku is lookup-only in wc/v3 (never persisted), so the sentinel leaves
-	 * no trace on the stored order.
+	 * no trace on the stored order. WooCommerce 11.4 rejects any posted sku that
+	 * resolves to no product, so there the misc line is forwarded with no sku.
 	 */
 	private const MISC_LINE_SKU_SENTINEL = 'wcpos-misc-item-no-sku-lookup';
+
+	/** WooCommerce 11.4 added this trait to the wc/v3 orders controller, which then accepts a line with no product reference as a custom line item. */
+	private const CUSTOM_LINE_ITEM_TRAIT = 'Automattic\WooCommerce\Internal\RestApi\OrderLineItemValidationTrait';
+
+	/**
+	 * Memoised custom line item probe for this request.
+	 *
+	 * @var bool|null
+	 */
+	private static $custom_line_items_supported = null;
+
+	/**
+	 * Whether a REST orders controller accepts custom line items. Pure; never warns or throws.
+	 *
+	 * @param string $controller_class Controller class name.
+	 */
+	public static function controller_accepts_custom_line_items( string $controller_class ): bool {
+		if ( ! class_exists( $controller_class ) ) {
+			return false;
+		}
+		$traits = class_uses( $controller_class );
+		return is_array( $traits ) && isset( $traits[ self::CUSTOM_LINE_ITEM_TRAIT ] );
+	}
+
+	/**
+	 * Test tooling: force the custom line item capability either way on any
+	 * WooCommerce, so tests can pin both forwarded shapes. `null` makes the next
+	 * call probe the wc/v3 controller again.
+	 *
+	 * @param bool|null $supported Forced capability, or null to probe again.
+	 */
+	public static function override_custom_line_item_support( ?bool $supported ): void {
+		self::$custom_line_items_supported = $supported;
+	}
+
+	/** Whether the wc/v3 orders controller both write paths reach accepts custom line items. */
+	private static function accepts_custom_line_items(): bool {
+		if ( null === self::$custom_line_items_supported ) {
+			self::$custom_line_items_supported = self::controller_accepts_custom_line_items( 'WC_REST_Orders_Controller' );
+		}
+		return self::$custom_line_items_supported;
+	}
 
 	/**
 	 * Restore the v1 line-item product-identity semantics on the forwarded payload
@@ -615,9 +661,13 @@ final class Order_Write_Payload {
 	 * stamping the typed sku as `_sku` item meta (`maybe_set_item_meta_data`).
 	 * Express the same at the payload seam:
 	 * - a line with a real product/variation id drops its `sku` (ids are authoritative);
-	 * - a misc line (product_id === 0, NOT the null-as-delete marker) forwards the
-	 *   non-colliding sentinel sku and carries its typed sku as `_sku` meta, which
-	 *   the synthetic-product read path (Orders::order_item_product) serves back.
+	 * - a misc line (product_id === 0, NOT the null-as-delete marker) carries its
+	 *   typed sku as `_sku` meta, which the synthetic-product read path
+	 *   (Orders::order_item_product) serves back. Where WooCommerce accepts custom
+	 *   line items (11.4+, which rejects any sku that resolves to no product) it is
+	 *   forwarded with no sku and no `variation_id` (11.4 would bind the line to it),
+	 *   and a new line with an empty name is named 'Product';
+	 *   before 11.4 it forwards the non-colliding sentinel sku.
 	 *
 	 * @param array $line_items Posted line items.
 	 *
@@ -667,7 +717,19 @@ final class Order_Write_Payload {
 					$line_items[ $i ]['meta_data'] = $meta;
 				}
 			}
-			$line_items[ $i ]['sku'] = $this->misc_line_sentinel_sku();
+			if ( ! self::accepts_custom_line_items() ) {
+				$line_items[ $i ]['sku'] = $this->misc_line_sentinel_sku();
+				continue;
+			}
+			// On 11.4 a variation_id would bind the line to it; pre-11.4 the sentinel sku kept it misc.
+			unset( $line_items[ $i ]['sku'], $line_items[ $i ]['variation_id'] );
+			// WooCommerce 11.4 requires a non-empty name on a new custom line; use
+			// WooCommerce's own default product name. A non-string name is left for
+			// wc/v3's schema to reject; existing lines (with an id) are not checked.
+			$name = $line['name'] ?? null;
+			if ( empty( $line['id'] ) && ( null === $name || ( is_string( $name ) && '' === trim( $name ) ) ) ) {
+				$line_items[ $i ]['name'] = __( 'Product', 'woocommerce' );
+			}
 		}
 
 		return $line_items;
@@ -907,7 +969,8 @@ final class Order_Write_Payload {
 		// intent inherits the stored one, so an unchanged set matches and a changed one can be
 		// registered. A line with its own intent, or showing another one (type fields or a
 		// keyless value that differ: an edit, not a drop), is left to fail as before; a real
-		// store coupon lends nothing; an item the payload deletes lends nothing.
+		// store coupon lends nothing; an item the payload deletes lends nothing. A keyless
+		// value with another label is an edit too.
 		$stored_intents = array();
 		foreach ( $order->get_coupons() as $coupon ) {
 			if ( isset( $deleted_coupon_ids[ $coupon->get_id() ] ) ) {
@@ -930,7 +993,9 @@ final class Order_Write_Payload {
 				$value = Meta_Entry::value( $entry );
 				$value = is_string( $value ) ? json_decode( $value, true ) : $value;
 				if ( is_array( $value ) && isset( $value['discount_type'] )
-					&& ( $intent['discount_type'] !== $value['discount_type'] || (float) ( $value['amount'] ?? 0 ) !== (float) $intent['amount'] ) ) {
+					&& ( $intent['discount_type'] !== $value['discount_type'] || (float) ( $value['amount'] ?? 0 ) !== (float) $intent['amount']
+						|| ( isset( $value['label'] ) && ! is_string( $value['label'] ) )
+						|| ( is_string( $value['label'] ?? null ) ? sanitize_text_field( $value['label'] ) : '' ) !== ( $intent['label'] ?? '' ) ) ) {
 					continue 2;
 				}
 			}

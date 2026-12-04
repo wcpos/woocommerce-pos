@@ -487,13 +487,15 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	 * Create a new order.
 	 */
 	public function test_create_guest_order(): void {
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'payment_method' => 'pos_cash',
 				'line_items'     => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 					),
 				),
@@ -677,12 +679,14 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	 * Newly created POS orders record the accepting WCPOS plugin version.
 	 */
 	public function test_create_order_records_wcpos_version_meta(): void {
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'line_items' => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 					),
 				),
@@ -702,12 +706,13 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function test_update_after_create_does_not_record_wcpos_version_meta(): void {
 		$existing_order = OrderHelper::create_order();
+		$product        = ProductHelper::create_simple_product();
 		$create_request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$create_request->set_body_params(
 			array(
 				'line_items' => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 					),
 				),
@@ -729,6 +734,8 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	 * GOTCHA: if there is billing info, we need to allow no email for guest orders.
 	 */
 	public function test_create_guest_order_honors_client_date_created_gmt(): void {
+		$product = ProductHelper::create_simple_product();
+
 		foreach ( array( '2026-05-07T12:30:45', '2026-05-07T12:30:45Z' ) as $client_date_gmt ) {
 			$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 			$request->set_header( 'Content-Type', 'application/json' );
@@ -739,7 +746,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 						'date_created_gmt' => $client_date_gmt,
 						'line_items'       => array(
 							array(
-								'product_id' => 1,
+								'product_id' => $product->get_id(),
 								'quantity'   => 1,
 							),
 						),
@@ -763,6 +770,8 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	public function test_create_guest_order_rejects_invalid_client_date_created_gmt(): void {
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_header( 'Content-Type', 'application/json' );
 		$request->set_body(
@@ -772,7 +781,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 					'date_created_gmt' => 'not-a-date',
 					'line_items'       => array(
 						array(
-							'product_id' => 1,
+							'product_id' => $product->get_id(),
 							'quantity'   => 1,
 						),
 					),
@@ -788,6 +797,8 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	public function test_create_guest_order_rejects_non_utc_client_date_created_gmt(): void {
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_header( 'Content-Type', 'application/json' );
 		$request->set_body(
@@ -797,7 +808,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 					'date_created_gmt' => '2026-05-07T12:30:45-05:00',
 					'line_items'       => array(
 						array(
-							'product_id' => 1,
+							'product_id' => $product->get_id(),
 							'quantity'   => 1,
 						),
 					),
@@ -813,6 +824,8 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	public function test_create_guest_order_rejects_client_date_created_gmt_more_than_24_hours_in_future(): void {
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_header( 'Content-Type', 'application/json' );
 		$request->set_body(
@@ -822,7 +835,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 					'date_created_gmt' => gmdate( 'Y-m-d\TH:i:s\Z', time() + ( 2 * DAY_IN_SECONDS ) ),
 					'line_items'       => array(
 						array(
-							'product_id' => 1,
+							'product_id' => $product->get_id(),
 							'quantity'   => 1,
 						),
 					),
@@ -838,13 +851,15 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	public function test_create_guest_order_with_billing_info(): void {
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'payment_method' => 'pos_cash',
 				'line_items'     => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 					),
 				),
@@ -1071,12 +1086,14 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	 * but it won't pass validation when saving.
 	 */
 	public function test_order_save_line_item_with_null_parent_name(): void {
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'line_items'     => array(
 					array(
-						'product_id'  => 1,
+						'product_id'  => $product->get_id(),
 						'quantity'    => 1,
 						'parent_name' => null,
 					),
@@ -1358,12 +1375,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 			array(
 				'payment_method' => 'pos_cash',
 				'line_items'     => array(
-					POSLineItemHelper::misc_line_item(
-						array(
-							'price' => '100',
-							'sku'   => 'SKU-123',
-						)
-					),
+					$this->misc_line_with_total_v1( '100', 'SKU-123' ),
 				),
 			)
 		);
@@ -1394,12 +1406,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 			array(
 				'payment_method' => 'pos_cash',
 				'line_items'     => array(
-					POSLineItemHelper::misc_line_item(
-						array(
-							'price' => '25.00',
-							'sku'   => 'DUPLICATE-SKU',
-						)
-					),
+					$this->misc_line_with_total_v1( '25.00', 'DUPLICATE-SKU' ),
 				),
 			)
 		);
@@ -1408,6 +1415,63 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 		$data     = $response->get_data();
 		$this->assertEquals( 201, $response->get_status() );
 		$this->assertEquals( 'DUPLICATE-SKU', $data['line_items'][0]['sku'] );
+	}
+
+	/** A misc line typed with a real product's sku moves no stock; a real line on the same paid create does. */
+	public function test_misc_line_with_a_real_products_sku_stays_a_misc_line_and_moves_no_stock_v1(): void {
+		// Arrange.
+		$product = ProductHelper::create_simple_product(
+			array(
+				'regular_price'  => '10.00',
+				'manage_stock'   => true,
+				'stock_quantity' => 10,
+			)
+		);
+		$product->set_sku( 'REAL-STOCK-1' );
+		$product->save();
+
+		// Act.
+		$misc    = $this->create_paid_order_v1( $this->misc_line_with_total_v1( '25.00', 'REAL-STOCK-1' ) );
+		$stock   = (float) wc_get_product( $product->get_id() )->get_stock_quantity();
+		$control = $this->create_paid_order_v1(
+			array(
+				'product_id' => $product->get_id(),
+				'quantity'   => 1,
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $misc->get_status(), wp_json_encode( $misc->get_data() ) );
+		$items = array_values( wc_get_order( $misc->get_data()['id'] )->get_items() );
+		$this->assertCount( 1, $items );
+		$this->assertSame( 0, $items[0]->get_product_id() );
+		$this->assertSame( 'REAL-STOCK-1', $items[0]->get_meta( '_sku', true ) );
+		$this->assertSame( 10.0, $stock );
+		$this->assertSame( 201, $control->get_status(), wp_json_encode( $control->get_data() ) );
+		$this->assertSame( 9.0, (float) wc_get_product( $product->get_id() )->get_stock_quantity() );
+	}
+
+	/** A POS misc line that also posts its total, as the app does. */
+	private function misc_line_with_total_v1( string $price, string $sku ): array {
+		return POSLineItemHelper::misc_line_item( compact( 'price', 'sku' ) ) + array(
+			'subtotal' => $price,
+			'total'    => $price,
+		);
+	}
+
+	/** Create a paid, processing order with one line through /wcpos/v1/orders. */
+	private function create_paid_order_v1( array $line ): \WP_REST_Response {
+		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
+		$request->set_body_params(
+			array(
+				'set_paid'       => true,
+				'status'         => 'processing',
+				'payment_method' => 'pos_cash',
+				'line_items'     => array( $line ),
+			)
+		);
+
+		return $this->server->dispatch( $request );
 	}
 
 	/**
@@ -1822,12 +1886,14 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function test_create_order_forged_pos_user_records_authenticated_cashier(): void {
 		// Arrange.
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'line_items' => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 					),
 				),
@@ -1856,6 +1922,8 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function test_create_order_forged_pos_user_in_json_body_records_authenticated_cashier(): void {
 		// Arrange.
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_header( 'Content-Type', 'application/json' );
 		$request->set_body(
@@ -1863,7 +1931,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 				array(
 					'line_items' => array(
 						array(
-							'product_id' => 1,
+							'product_id' => $product->get_id(),
 							'quantity'   => 1,
 						),
 					),
@@ -1924,12 +1992,14 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function test_create_order_non_numeric_pos_cash_meta_is_dropped(): void {
 		// Arrange.
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'line_items' => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 					),
 				),
@@ -1963,12 +2033,14 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function test_create_order_valid_till_meta_persists(): void {
 		// Arrange.
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'line_items' => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 					),
 				),
@@ -2021,12 +2093,14 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 		};
 		add_action( 'woocommerce_new_order', $hook );
 
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'line_items' => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 					),
 				),
@@ -2065,12 +2139,14 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 		};
 		add_action( 'woocommerce_new_order', $hook );
 
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'line_items' => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 					),
 				),
@@ -2232,6 +2308,8 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function test_batch_create_order_with_string_meta_data_entry_creates_order(): void {
 		// Arrange.
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders/batch' );
 		$request->set_body_params(
 			array(
@@ -2241,7 +2319,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 						'meta_data'      => array( 'not-an-object' ),
 						'line_items'     => array(
 							array(
-								'product_id' => 1,
+								'product_id' => $product->get_id(),
 								'quantity'   => 1,
 							),
 						),
@@ -2277,6 +2355,8 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 				)
 			)
 		);
+		$product = ProductHelper::create_simple_product();
+
 		$request            = $this->wp_rest_post_request( '/wcpos/v1/orders/batch' );
 		$request->set_body_params(
 			array(
@@ -2291,7 +2371,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 						),
 						'line_items'     => array(
 							array(
-								'product_id' => 1,
+								'product_id' => $product->get_id(),
 								'quantity'   => 1,
 							),
 						),
@@ -2333,6 +2413,8 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 				)
 			)
 		);
+		$product = ProductHelper::create_simple_product();
+
 		$request            = $this->wp_rest_post_request( '/wcpos/v1/orders/batch' );
 		$request->set_body_params(
 			array(
@@ -2347,7 +2429,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 						),
 						'line_items'     => array(
 							array(
-								'product_id' => 1,
+								'product_id' => $product->get_id(),
 								'quantity'   => 1,
 							),
 						),
@@ -2434,6 +2516,8 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 			)
 		);
 
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders/batch' );
 		$request->set_body_params(
 			array(
@@ -2450,7 +2534,7 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 						),
 						'line_items'     => array(
 							array(
-								'product_id' => 1,
+								'product_id' => $product->get_id(),
 								'quantity'   => 1,
 							),
 						),

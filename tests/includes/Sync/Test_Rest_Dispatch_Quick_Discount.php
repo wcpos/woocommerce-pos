@@ -84,11 +84,14 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 		);
 	}
 
-	private function quick_line( string $type = 'fixed_cart', string $amount = '10', string $code = 'pos-discount', bool $json = false ): array {
+	private function quick_line( string $type = 'fixed_cart', string $amount = '10', string $code = 'pos-discount', bool $json = false, ?string $label = null ): array {
 		$intent = array(
 			'discount_type' => $type,
 			'amount' => $amount,
 		);
+		if ( null !== $label ) {
+			$intent['label'] = $label;
+		}
 		return array(
 			'code' => $code,
 			'meta_data' => array(
@@ -257,6 +260,84 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 	}
 
 	/** @dataProvider lanes */
+	public function test_label_is_stored_in_the_intent_and_leaves_the_discount_unchanged( string $lane ): void {
+		foreach ( array( 'fixed_cart' => '  Staff discount  ', 'percent' => 'Staff' ) as $type => $label ) {
+			// Arrange
+			$twin = $this->created_order( $lane, $this->payload( array( $this->quick_line( $type, '10' ) ) ) );
+			$line = $this->quick_line( $type, '10', 'pos-discount', false, $label );
+
+			// Act
+			$order = $this->created_order( $lane, $this->payload( array( $line ) ) );
+
+			// Assert
+			$item = $this->single_coupon( $order );
+			$this->assertSame( $twin->get_total(), $order->get_total() );
+			$this->assertSame( $twin->get_total_tax(), $order->get_total_tax() );
+			$this->assertSame( $this->single_coupon( $twin )->get_discount(), $item->get_discount() );
+			$this->assertSame( array( 'discount_type' => $type, 'amount' => '10', 'label' => trim( $label ) ), $item->get_meta( '_wcpos_quick_discount' ) );
+		}
+	}
+
+	/** @dataProvider lanes */
+	public function test_blank_label_is_dropped_from_the_intent( string $lane ): void {
+		// Arrange
+		$line = $this->quick_line( 'fixed_cart', '10', 'pos-discount', false, '   ' );
+
+		// Act
+		$order = $this->created_order( $lane, $this->payload( array( $line ) ) );
+
+		// Assert
+		$this->assert_saved_intent( $order, 'fixed_cart', '10' );
+	}
+
+	/** @dataProvider lanes */
+	public function test_sixty_character_label_is_accepted( string $lane ): void {
+		// Arrange
+		$label = str_repeat( 'é', 60 );
+		$line = $this->quick_line( 'fixed_cart', '10', 'pos-discount', false, $label );
+
+		// Act
+		$order = $this->created_order( $lane, $this->payload( array( $line ) ) );
+
+		// Assert
+		$this->assertSame( $label, $this->single_coupon( $order )->get_meta( '_wcpos_quick_discount' )['label'] );
+	}
+
+	/** @dataProvider lanes */
+	public function test_label_only_edit_is_written( string $lane ): void {
+		// Arrange
+		$line = $this->quick_line( 'percent', '10', 'pos-discount', false, 'Staff' );
+		$order = $this->created_order( $lane, $this->payload( array( $line ) ) );
+		$line = $this->quick_line( 'percent', '10', 'pos-discount', false, 'Team' );
+		$line['id'] = $this->single_coupon( $order )->get_id();
+
+		// Act
+		$response = $this->write_order( $lane, array( 'coupon_lines' => array( $line ) ), $order->get_id() );
+
+		// Assert
+		$this->assertSame( 200, $response->get_status() );
+		$order = wc_get_order( $order->get_id() );
+		$this->assert_money( $order, '108.00', '18.00', '10.00' );
+		$this->assertSame( 'Team', $this->single_coupon( $order )->get_meta( '_wcpos_quick_discount' )['label'] );
+	}
+
+	public function test_v2_repush_without_intent_meta_keeps_the_stored_label(): void {
+		// Arrange
+		$line = $this->quick_line( 'fixed_cart', '10', 'pos-discount', false, 'Staff' );
+		$order = $this->created_order( 'v2', $this->payload( array( $line ) ) );
+		$repush = array( 'id' => $this->single_coupon( $order )->get_id(), 'code' => 'pos-discount' );
+
+		// Act
+		$response = $this->write_order( 'v2', array( 'customer_note' => 'Re-anchored', 'coupon_lines' => array( $repush ) ), $order->get_id() );
+
+		// Assert
+		$this->assertSame( 200, $response->get_status() );
+		$order = wc_get_order( $order->get_id() );
+		$this->assert_money( $order, '110.00', '18.33', '8.33' );
+		$this->assertSame( array( 'discount_type' => 'fixed_cart', 'amount' => '10', 'label' => 'Staff' ), $this->single_coupon( $order )->get_meta( '_wcpos_quick_discount' ) );
+	}
+
+	/** @dataProvider lanes */
 	public function test_same_code_amount_and_type_edits_reapply_discount( string $lane ): void {
 		$order = $this->created_order( $lane, $this->payload( array( $this->quick_line() ) ) );
 		foreach ( array( array( 'fixed_cart', '20', '100.00', '16.67', '16.67' ), array( 'percent', '20', '96.00', '16.00', '20.00' ) ) as $case ) {
@@ -347,6 +428,8 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 					'amount' => 10,
 				),
 				'missing' => array( 'amount' => '10' ),
+				'label-too-long' => array( 'discount_type' => 'fixed_cart', 'amount' => '10', 'label' => str_repeat( 'a', 61 ) ),
+				'label-not-string' => array( 'discount_type' => 'fixed_cart', 'amount' => '10', 'label' => 5 ),
 				'null' => null,
 				'broken-json' => '{',
 			) as $name => $intent ) {
@@ -544,20 +627,18 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 	 * The quick discount line exactly as the v2 GET serves it, after a JSON round trip,
 	 * which is how the client holds it (and how a 409 `current` hands it back).
 	 */
-	private function served_coupon_line( WC_Order $order ): array {
+	private function served_coupon_line( WC_Order $order, ?string $label = null ): array {
 		$request = $this->wp_rest_get_request( '/wcpos/v2/orders' );
 		$request->set_query_params( array( 'include' => array( $order->get_id() ) ) );
 		$response = $this->server->dispatch( $request );
 		$this->assertSame( 200, $response->get_status() );
 		$line = json_decode( (string) wp_json_encode( $response->get_data()[0]['coupon_lines'][0] ), true );
 		$this->assertSame( 'pos-discount', $line['code'] );
-		$this->assertSame(
-			array(
-				'discount_type' => 'fixed_cart',
-				'amount' => '10',
-			),
-			array_column( $line['meta_data'], 'value', 'key' )['_wcpos_quick_discount']
-		);
+		$expected = array( 'discount_type' => 'fixed_cart', 'amount' => '10' );
+		if ( null !== $label ) {
+			$expected['label'] = $label;
+		}
+		$this->assertSame( $expected, array_column( $line['meta_data'], 'value', 'key' )['_wcpos_quick_discount'] );
 		return $line;
 	}
 
@@ -615,6 +696,28 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 
 		// Act + Assert
 		$this->assert_repush_keeps_quick_discount( $order, $line );
+	}
+
+	public function test_v2_repush_served_labelled_line_with_keyless_intent_meta_keeps_label(): void {
+		// Arrange
+		$quick = $this->quick_line( 'fixed_cart', '10', 'pos-discount', false, 'Staff' );
+		$order = $this->created_order( 'v2', $this->payload( array( $quick ) ) );
+		$coupon_id = $this->single_coupon( $order )->get_id();
+		$line = $this->served_coupon_line( $order, 'Staff' );
+		foreach ( $line['meta_data'] as $index => $entry ) {
+			if ( '_wcpos_quick_discount' === $entry['key'] ) {
+				unset( $line['meta_data'][ $index ]['key'] );
+			}
+		}
+
+		// Act
+		$response = $this->write_order( 'v2', array( 'customer_note' => 'Re-anchored', 'coupon_lines' => array( $line ) ), $order->get_id() );
+
+		// Assert
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$coupon = $this->single_coupon( wc_get_order( $order->get_id() ) );
+		$this->assertSame( $coupon_id, $coupon->get_id() );
+		$this->assertSame( 'Staff', $coupon->get_meta( '_wcpos_quick_discount' )['label'] );
 	}
 
 	/** POS-2RT: a client that rebuilds the line from the served top-level `discount_type` / `nominal_amount`. */
@@ -749,11 +852,12 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 	/**
 	 * POS-2RT: a re-push whose line shows a different intent fails as on main and never keeps the
 	 * stored one silently. $change replaces fields of the served line.
+	 * $label gives the stored intent a cashier label.
 	 */
-	private function assert_repush_with_other_intent_is_refused( array $change ): void {
+	private function assert_repush_with_other_intent_is_refused( array $change, ?string $label = null ): void {
 		// Arrange
-		$order = $this->created_order( 'v2', $this->payload( array( $this->quick_line() ) ) );
-		$line = array_merge( $this->served_coupon_line( $order ), $change );
+		$order = $this->created_order( 'v2', $this->payload( array( $this->quick_line( 'fixed_cart', '10', 'pos-discount', false, $label ) ) ) );
+		$line = array_merge( $this->served_coupon_line( $order, $label ), $change );
 
 		// Act
 		$response = $this->write_order( 'v2', array( 'coupon_lines' => array( $line ) ), $order->get_id() );
@@ -778,6 +882,75 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 				),
 			)
 		);
+	}
+
+	/** POS-2RT: a keyless intent labelled Team does not inherit the stored Staff label. */
+	public function test_v2_repush_keyless_intent_with_other_label_does_not_inherit(): void {
+		$this->assert_repush_with_other_intent_is_refused(
+			array( 'meta_data' => array(
+				array( 'value' => array( 'discount_type' => 'fixed_cart', 'amount' => '10', 'label' => 'Team' ) ),
+			) ),
+			'Staff'
+		);
+	}
+
+	/** POS-2RT: a keyless intent without a label does not inherit the stored Staff label. */
+	public function test_v2_repush_keyless_intent_without_the_stored_label_does_not_inherit(): void {
+		$this->assert_repush_with_other_intent_is_refused(
+			array( 'meta_data' => array(
+				array( 'value' => array( 'discount_type' => 'fixed_cart', 'amount' => '10' ) ),
+			) ),
+			'Staff'
+		);
+	}
+
+	/** POS-2RT: a keyless intent with a non-string label does not inherit the stored unlabelled intent. */
+	public function test_v2_repush_keyless_intent_with_non_string_label_does_not_inherit(): void {
+		$this->assert_repush_with_other_intent_is_refused(
+			array(
+				'meta_data' => array(
+					array(
+						'value' => array(
+							'discount_type' => 'fixed_cart',
+							'amount' => '10',
+							'label' => 5,
+						),
+					),
+				),
+			),
+			null
+		);
+	}
+
+	/** POS-2RT: a keyless intent whose label sanitises to the stored Staff label inherits it. */
+	public function test_v2_repush_served_labelled_line_with_padded_keyless_label_keeps_label(): void {
+		// Arrange
+		$quick = $this->quick_line( 'fixed_cart', '10', 'pos-discount', false, 'Staff' );
+		$order = $this->created_order( 'v2', $this->payload( array( $quick ) ) );
+		$coupon_id = $this->single_coupon( $order )->get_id();
+		$line = $this->served_coupon_line( $order, 'Staff' );
+		foreach ( $line['meta_data'] as $index => $entry ) {
+			if ( '_wcpos_quick_discount' === $entry['key'] ) {
+				unset( $line['meta_data'][ $index ]['key'] );
+				$line['meta_data'][ $index ]['value']['label'] = "  Staff\t";
+			}
+		}
+
+		// Act
+		$response = $this->write_order(
+			'v2',
+			array(
+				'customer_note' => 'Re-anchored',
+				'coupon_lines' => array( $line ),
+			),
+			$order->get_id()
+		);
+
+		// Assert
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$coupon = $this->single_coupon( wc_get_order( $order->get_id() ) );
+		$this->assertSame( $coupon_id, $coupon->get_id() );
+		$this->assertSame( 'Staff', $coupon->get_meta( '_wcpos_quick_discount' )['label'] );
 	}
 
 	/** POS-2RT: an edit rebuilt from the top-level fields (nominal_amount 5) is not overwritten. */

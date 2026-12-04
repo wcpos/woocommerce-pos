@@ -2,9 +2,9 @@
 Contributors: kilbot
 Tags: ecommerce, point-of-sale, pos, inventory, woocommerce
 Requires at least: 5.6
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.0.5
+Stable tag: 2.0.7
 License: GPL-3.0
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
 
@@ -24,7 +24,7 @@ WCPOS was called WooCommerce POS until November 2025.
 
 Try it first at [demo.wcpos.com/pos](https://demo.wcpos.com/pos), login `demo` / `demo`.
 
-Desktop app (Windows 10 or later, macOS 12 or later, Linux x64): [Windows](https://updates.wcpos.com/electron/download/win32-x64) · [Mac (Apple silicon)](https://updates.wcpos.com/electron/download/darwin-arm64) · [Mac (Intel)](https://updates.wcpos.com/electron/download/darwin-x64) · [Linux (.deb)](https://updates.wcpos.com/electron/download/linux-x64) · [Linux (.rpm)](https://updates.wcpos.com/electron/download/linux-x64-rpm)
+Desktop app (Windows 10 or later, macOS 13 or later, Linux x64): [Windows](https://updates.wcpos.com/electron/download/win32-x64) · [Mac (Apple silicon)](https://updates.wcpos.com/electron/download/darwin-arm64) · [Mac (Intel)](https://updates.wcpos.com/electron/download/darwin-x64) · [Linux (.deb)](https://updates.wcpos.com/electron/download/linux-x64) · [Linux (.rpm)](https://updates.wcpos.com/electron/download/linux-x64-rpm)
 
 Mobile apps, in beta (iOS and iPadOS 16.4 or later, Android 10 or later): [iPhone and iPad (TestFlight beta)](https://testflight.apple.com/join/JGBdVRrW) · [Android (Google Play beta)](https://play.google.com/apps/testing/com.wcpos.main)
 
@@ -143,7 +143,7 @@ Pro installs over the free plugin, so you do not remove anything first.
 4. Copy your licence key from the [Licenses](https://wcpos.com/account/licenses) page.
 5. In WP Admin, go to POS > Settings. Under Account, open License, paste the key and press Activate.
 
-Pro is a standalone plugin, so once it is active you can deactivate the free plugin.
+Pro contains the free plugin and switches it off. Update the free plugin to its latest version, then you can delete it.
 
 = Manual installation =
 1. Download the WCPOS plugin zip file.
@@ -185,7 +185,7 @@ No. The POS sells from your WooCommerce products, stock and prices, and every sa
 Any modern web browser, plus desktop and mobile apps. One login works on all of them.
 
 * Windows 10 or later, 64-bit.
-* Mac on macOS 12 or later, Apple silicon or Intel.
+* Mac on macOS 13 or later, Apple silicon or Intel.
 * Linux, 64-bit, as a .deb or .rpm package.
 * iPhone and iPad on iOS 16.4 or later, in beta through TestFlight.
 * Android 10 or later, in beta through Google Play.
@@ -299,6 +299,25 @@ Full details are in the [privacy policy](https://wcpos.com/privacy).
 
 Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/releases).
 
+= 2.0.7 - 2026/11/29 =
+
+Extensions can now stop a payment before the till takes it, and a stopped card payment stays stopped on every till until it is cancelled.
+
+* Later updates from the card provider about a failed payment are now kept with that payment instead of being dropped.
+* New: extensions can stop a payment before the till takes it; a stopped card payment stays stopped on every till until it is cancelled.
+
+= 2.0.6 - 2026/11/27 =
+
+Paying for orders, the POS login and manager approvals are better protected, and WCPOS is now tested with WordPress 7.2.
+
+* Security: paying for an order, checking it out or changing its email needs the right to edit it; if you limited cashiers' order rights, test payments.
+* Security: manager approvals lock after five wrong passwords, like the POS login; failed sign-ins can no longer fill the store's database.
+* WCPOS now cancels a card hold when its order is deleted or the hold runs out in the trash; a return moved to another product now moves its stock.
+* A till no longer re-taxes a refunded order when its address changes, which left the refunded tax wrong; that change is now refused.
+* New: a store copied from another store's database can give its users new POS identities in WooCommerce > Status > Tools, so cashiers sign in to both.
+* New: with an app that offers it, a paid sale's tender (cash that was really card) or the day it counts on can be corrected, with an order note.
+* Also fixes WP Admin, register and Cloud Print security, POS Only products in the shop, phone screens, sync memory and SQLite; full list on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.0.6).
+
 = 2.0.5 - 2026/11/20 =
 
 A manager can now move a sale to another cashier, and guest payments on the pay page work again on WooCommerce 11.3.1.
@@ -326,19 +345,6 @@ Sales no longer fail because of other plugins' hidden order data, and the online
 * A till no longer overwrites another plugin's hidden order data, such as a tracking number, with an older copy.
 * Product lists in the online shop load faster on stores with tens of thousands of POS Only products.
 
-= 2.0.2 - 2026/11/12 =
-
-Online shop pages load faster on stores with many POS Only products, and the daily file check no longer raises a false alarm.
-
-* Online shop pages load faster on stores with many POS Only products, which are now looked up once per page instead of once per product.
-* The daily file check no longer reports a healthy install as modified when an update lands while the old code is still running.
-
-= 2.0.1 - 2026/11/10 =
-
-Cash and card payments at the till work again on some stores.
-
-* POS Cash and Card take payments again where another plugin loads WooCommerce's payment methods early (PAYMENT999 "Payment method not found").
-
 = 2.0.0 - 2026/11/09 =
 
 WCPOS 2.0 gives the POS its own checkout, with cash, split payments and card readers (Pro) at the till, and the till keeps taking cash when the connection drops.
@@ -361,5 +367,5 @@ For testers coming from the 2.0 beta 3: a sale, refund or payment change saved w
 
 == Upgrade Notice ==
 
-= 2.0.5 =
+= 2.0.7 =
 Coming from 1.11? WCPOS 2.0 is a major update with a new interface: update when you have time, not during a busy shift. Sync every till first: unsent 1.11 sales do not carry over. The app must be on 2.0 too, and 2.0 needs WooCommerce 9.0 or later. https://docs.wcpos.com/getting-started/whats-new

@@ -20,6 +20,8 @@ use WP_Error;
 /** Persists payment legs and derives WooCommerce order payment state. */
 class Ledger {
 	public const META_KEY = '_wcpos_payments';
+	/** Row field: the store's stored refusal of a capture (code, message, at, optional detail). Server-owned. */
+	public const CAPTURE_VETO_KEY = 'capture_veto';
 	public const INDEX_META_KEY = '_wcpos_payment_method';
 	public const PAYMENT_ID_META_KEY = '_wcpos_payment_id';
 	/**
@@ -44,6 +46,8 @@ class Ledger {
 	 * persistence, so Free enforces the cap; newest entries win.
 	 */
 	public const EVENTS_MAX = 100;
+	/** Longest reference a tender correction stores, in characters: a slip or provider id, never a note. */
+	private const CORRECTION_REFERENCE_MAX = 100;
 	/**
 	 * Top-level keys `record()` takes from the till. Everything else on a recorded
 	 * row is the server's: money and method are re-derived from the validated
@@ -264,7 +268,7 @@ class Ledger {
 	}
 
 	/** Server-owned row fields and closure stamps come only from storage, except in the ledger's own write.
-	 * Keep every stored stamped leg, even when the writer omits it or sends an undecodable ledger.
+	 * Keep stored stamped legs and marked open rows, even when the writer omits them or sends an undecodable ledger.
 	 *
 	 * @param mixed $order Order about to be saved.
 	 */
@@ -287,7 +291,7 @@ class Ledger {
 			$value['payments'] = $this->unique_rows( $value['payments'], 0, $warned );
 			foreach ( $value['payments'] as &$row ) {
 				// Server-owned history, command entries and refund allocations cannot arrive with a new order.
-				unset( $row['closure_id'], $row['updated_at_gmt'] );
+				unset( $row['closure_id'], $row['updated_at_gmt'], $row[ self::CAPTURE_VETO_KEY ] );
 				foreach ( array( 'seen_events', 'events', 'commands' ) as $field ) {
 					if ( array_key_exists( $field, $row ) ) {
 						$row[ $field ] = array();
@@ -347,7 +351,9 @@ class Ledger {
 		}
 		$stamps = array();
 		$stored_rows = array();
+		$keep = false;
 		foreach ( $stored['payments'] ?? array() as $row ) {
+			$keep = $keep || self::push_keeps_row( $row );
 			$stored_rows[ strtolower( $row['id'] ) ] = $row;
 			if ( ! empty( $row['closure_id'] ) ) {
 				$stamps[ strtolower( $row['id'] ) ] = $row['closure_id'];
@@ -356,14 +362,14 @@ class Ledger {
 		$raw = $order->get_meta( self::META_KEY, true );
 		$value = $this->decode( $raw );
 		if ( $deleting || null === $value ) {
-			if ( $stamps ) {
+			if ( $keep ) {
 				$value = array(
 					'schema'   => self::SCHEMA,
 					'payments' => array_map( array( __CLASS__, 'to_wire' ), $stored['payments'] ),
 				);
 				$order->update_meta_data( self::META_KEY, wp_json_encode( $value ) );
 			}
-			$this->reindex( $order, $stamps ? $stored['payments'] : array() );
+			$this->reindex( $order, $keep ? $stored['payments'] : array() );
 			return;
 		}
 		$before = $value;
@@ -384,6 +390,10 @@ class Ledger {
 				if ( isset( $previous['updated_at_gmt'] ) ) {
 					$row['updated_at_gmt'] = $previous['updated_at_gmt'];
 				}
+				unset( $row[ self::CAPTURE_VETO_KEY ] );
+				if ( isset( $previous[ self::CAPTURE_VETO_KEY ] ) ) {
+					$row[ self::CAPTURE_VETO_KEY ] = $previous[ self::CAPTURE_VETO_KEY ];
+				}
 				$row['refunded_amount'] = $previous['refunded_amount'] ?? '0';
 				if ( array_key_exists( 'refunds', $row ) || isset( $previous['refunds'] ) ) {
 					$row['refunds'] = $previous['refunds'] ?? array();
@@ -397,7 +407,7 @@ class Ledger {
 		}
 		unset( $row );
 		foreach ( $stored['payments'] ?? array() as $row ) {
-			if ( ! empty( $row['closure_id'] ) && ! isset( $present[ strtolower( $row['id'] ) ] ) ) {
+			if ( ! isset( $present[ strtolower( $row['id'] ) ] ) && self::push_keeps_row( $row ) ) {
 				$value['payments'][] = $row;
 			}
 		}
@@ -1195,7 +1205,18 @@ class Ledger {
 	private function confirm( Ledger_Draft $draft, string $id, array $patch ) {
 		$row   = $draft->row( $id );
 		$event = $patch['event_id'] ?? null;
-		if ( ! $row || 'failed' === $row['status'] ) {
+		if ( ! $row ) {
+			return null;
+		}
+		if ( 'failed' === $row['status'] ) {
+			// A failed row takes only a same-status annotation, its events and provider refs: never a status, reason or money.
+			if ( 'failed' === ( $patch['status'] ?? 'failed' ) && ( $patch['amount'] ?? $row['amount'] ) === $row['amount'] && ( $patch['currency'] ?? $row['currency'] ) === $row['currency'] ) {
+				$annotated = $this->apply_transition( $row, array_intersect_key( $patch, array_flip( array( 'events', 'provider_refs' ) ) ) );
+				if ( is_string( $event ) ) {
+					$annotated['seen_events'] = array_slice( array_merge( $annotated['seen_events'] ?? array(), array( $event ) ), -self::SEEN_EVENTS_MAX );
+				}
+				$draft->put( $annotated );
+			}
 			return null;
 		}
 		if ( is_string( $event ) && in_array( $event, $row['seen_events'] ?? array(), true ) ) {
@@ -1260,6 +1281,10 @@ class Ledger {
 			return $this->not_found();
 		}
 		if ( ! in_array( $row['status'], self::COUNTING_STATUSES, true ) ) {
+			return $this->invalid_transition();
+		}
+		// A corrected row's money moved to its R+, and an R- is the move itself: only R+ carries it on to a refund.
+		if ( ! empty( $row['reverses'] ) || in_array( $row['id'], self::reversed_ids( $rows ), true ) ) {
 			return $this->invalid_transition();
 		}
 		foreach ( $row['refunds'] ?? array() as $refund ) {
@@ -1597,11 +1622,14 @@ class Ledger {
 
 	/**
 	 * Pending and succeeded allocations reserve the leg. A failed one releases its
-	 * amount. Minor units, never negative.
+	 * amount. Minor units, never negative. A corrected row and an R- carry no refund capacity: the money moved to R+.
 	 *
 	 * @param array $row Payment row.
 	 */
 	public static function available_for_refund( array $row ): int {
+		if ( ! empty( $row['reverses'] ) || ! empty( $row['corrected_by'] ) ) {
+			return 0;
+		}
 		return max( 0, Money::minor( $row['amount'] ?? 0 ) - self::reserved_total( $row ) );
 	}
 
@@ -1626,6 +1654,28 @@ class Ledger {
 				$row = $draft->row( $id );
 				if ( $row ) {
 					$row['events'] = array_merge( $row['events'] ?? array(), $events );
+					$draft->put( $row );
+				}
+			},
+			self::MODE_HOLD
+		);
+		$this->refresh( $order );
+	}
+
+	/**
+	 * Store a capture refusal on a pending or authorized row that has none yet.
+	 *
+	 * @param WC_Order $order Order, read under the lock.
+	 * @param string   $id    Payment id, lower case.
+	 * @param array    $mark ['code' => string, 'message' => string, 'at' => ISO 8601 GMT, 'detail' => mixed, optional].
+	 */
+	public function mark_capture_veto( WC_Order $order, string $id, array $mark ): void {
+		$this->write(
+			$order,
+			static function ( Ledger_Draft $draft ) use ( $id, $mark ): void {
+				$row = $draft->row( $id );
+				if ( $row && in_array( $row['status'], array( 'pending', 'authorized' ), true ) && null === self::capture_veto( $row ) ) {
+					$row[ self::CAPTURE_VETO_KEY ] = $mark;
 					$draft->put( $row );
 				}
 			},
@@ -1995,6 +2045,201 @@ class Ledger {
 	}
 
 	/**
+	 * Whether a tender may be corrected: never while a fiscal module is active, where a signed
+	 * correction document is the regime's own job (#3647).
+	 */
+	public static function tender_correction_available(): bool {
+		/**
+		 * Filters whether a fiscal module is active. While it is, tender correction is refused and not advertised.
+		 *
+		 * @since 2.0.5
+		 * @hook wcpos_fiscal_module_active
+		 *
+		 * @param bool $active Whether a fiscal module is active.
+		 */
+		return ! (bool) apply_filters( 'wcpos_fiscal_module_active', false );
+	}
+
+	/**
+	 * Correct a captured manual row's tender (#3647): append R- (the row's money out of its method) and R+
+	 * (the same money on the target method) in one write, never editing the row. The pair nets to zero, so
+	 * paid, balance, status and completions do not move. The target is any POS-enabled method but stored value;
+	 * R+ is always a manual, provider-free row, and on a target that is not a plain manual method it carries
+	 * `unverified`: the money was recorded by hand and no provider confirmed it.
+	 *
+	 * @param WC_Order           $order     Order object.
+	 * @param string             $id        Payment ID.
+	 * @param string             $method_id Target payment method.
+	 * @param Money_Command|null $command   The till's command; its entry rides the corrected row.
+	 * @param string             $reference Optional reference the cashier gave (a slip or provider id), stored on R+.
+	 * @return array|WP_Error R+, or the refusal.
+	 */
+	public function correct( WC_Order $order, string $id, string $method_id, ?Money_Command $command = null, string $reference = '' ) {
+		if ( ! self::tender_correction_available() ) {
+			return new WP_Error( 'wcpos_tender_correction_unavailable', __( 'Tender correction is not available while a fiscal module is active.', 'woocommerce-pos' ), array( 'status' => 403 ) );
+		}
+		$rows = $this->read( $order );
+		$row  = $this->find_in_rows( $rows, strtolower( $id ) );
+		if ( ! $row ) {
+			return $this->not_found();
+		}
+		$target    = Descriptor_Builder::instance()->get( $method_id );
+		$increment = $target['defaults']['rounding']['increment'] ?? null;
+		$step      = Money::minor( $increment );
+		// In this order; the voidable rule is the void path's own, so the two never both refuse a captured row.
+		$checks = array(
+			'not_captured'           => fn() => 'captured' !== $row['status'],
+			'voidable'               => fn() => $this->is_voidable( $row, $order ),
+			'is_reversal'            => fn() => ! empty( $row['reverses'] ),
+			'already_corrected'      => fn() => in_array( $row['id'], self::reversed_ids( $rows ), true ),
+			// Any refund on the order, allocated to a row or not: the app's refunds route never allocates.
+			'refunded'               => fn() => ! empty( $row['refunds'] ) || $order->get_refunds(),
+			'provider_row'           => fn() => 'manual' !== ( $row['capture_mode'] ?? '' ) || 'app' !== ( $row['source'] ?? '' ) || ! empty( $row['provider'] ),
+			'method_invalid'         => fn() => null === $target || ! $target['pos_enabled'] || 'stored_value' === $target['kind'],
+			'same_method'            => fn() => $target['id'] === $row['method_id'],
+			// Never re-rounded: the money taken is the money moved. A step under one minor unit (0.05 on a 0-decimal store)
+			// never refuses: every stored amount is whole minor units, so already a multiple of it.
+			'off_rounding_increment' => fn() => null !== $increment && $step > 0 && 0 !== Money::minor( $row['amount'] ) % $step,
+		);
+		foreach ( $checks as $reason => $refused ) {
+			if ( $refused() ) {
+				$data = array(
+					'status' => 422,
+					'reason' => $reason,
+				);
+				if ( 'off_rounding_increment' === $reason ) {
+					$data += array(
+						'increment' => $increment,
+						'amount'    => $row['amount'],
+					);
+				}
+				return new WP_Error( 'wcpos_payment_not_correctable', __( 'This payment cannot be corrected.', 'woocommerce-pos' ), $data );
+			}
+		}
+		$plain     = null === $target['capture']['provider'] && in_array( 'manual', array_column( $target['capture']['modes'], 'mode' ), true );
+		$reference = mb_substr( sanitize_text_field( $reference ), 0, self::CORRECTION_REFERENCE_MAX );
+		$now       = gmdate( 'c' );
+		$leg       = array(
+			'source'          => 'app',
+			'order_id'        => $order->get_id(),
+			'provider'        => null,
+			'capture_mode'    => 'manual',
+			'currency'        => $row['currency'],
+			'status'          => 'captured',
+			'entry'           => 'tender_correction',
+			'register_id'     => $row['register_id'] ?? null,
+			'session_id'      => $row['session_id'] ?? null,
+			'store_id'        => $row['store_id'] ?? null,
+			'cashier_id'      => get_current_user_id(),
+			'created_at_gmt'  => $now,
+			'captured_at_gmt' => $now,
+		);
+		$back  = Money::format( -Money::minor( $row['amount'] ) );
+		$minus = array_merge(
+			$leg,
+			array(
+				'id'        => wp_generate_uuid4(),
+				'method_id' => $row['method_id'],
+				'kind'      => $row['kind'],
+				'amount'    => $back,
+				'tendered'  => $back,
+				'reverses'  => $row['id'],
+			)
+		);
+		$plus  = array_merge(
+			$leg,
+			array(
+				'id'        => wp_generate_uuid4(),
+				'method_id' => $target['id'],
+				'kind'      => $target['kind'],
+				'amount'    => $row['amount'],
+				'tendered'  => $row['amount'],
+				'corrects'  => $row['id'],
+			),
+			// The money was recorded by hand and no provider confirmed it; the mark is permanent.
+			$plain ? array() : array( 'unverified' => true ),
+			'' === $reference ? array() : array( 'reference' => $reference )
+		);
+		// One draft: both legs and the corrected row's link to R+ land in the same S1 or none does. The answer is R+; the
+		// entry stays on the target row. The link lets available_for_refund() answer 0 for the corrected row alone.
+		$this->write(
+			$order,
+			static function ( Ledger_Draft $draft ) use ( $minus, $plus ): array {
+				$draft->put( $minus );
+				$draft->put( $plus );
+				$draft->put( array_merge( (array) $draft->row( $minus['reverses'] ), array( 'corrected_by' => $plus['id'] ) ) );
+				return $plus;
+			},
+			self::MODE_AUTO,
+			$command
+		);
+		$this->refresh( $order );
+		$old = Descriptor_Builder::instance()->get( (string) $row['method_id'] );
+		$order->add_order_note(
+			'' === $reference
+				/* translators: 1: payment row uuid, 2: old payment method title, 3: new payment method title, 4: amount. */
+				? sprintf( __( 'WCPOS payment %1$s corrected: %2$s to %3$s (%4$s)', 'woocommerce-pos' ), $row['id'], $old ? $old['title'] : $row['method_id'], $target['title'], $row['amount'] )
+				/* translators: 1: payment row uuid, 2: old payment method title, 3: new payment method title, 4: amount, 5: reference the cashier gave. */
+				: sprintf( __( 'WCPOS payment %1$s corrected: %2$s to %3$s (%4$s), reference %5$s', 'woocommerce-pos' ), $row['id'], $old ? $old['title'] : $row['method_id'], $target['title'], $row['amount'], $reference )
+		);
+		Logger::log( sprintf( 'WCPOS payment %s on order #%d corrected from %s to %s (%s %s) by cashier #%d', $row['id'], $order->get_id(), $row['method_id'], $target['id'], $row['amount'], $row['currency'], get_current_user_id() ) );
+		/**
+		 * Fires after a captured payment's tender was corrected (#3647).
+		 *
+		 * @since 2.0.5
+		 * @hook wcpos_payment_corrected
+		 *
+		 * @param WC_Order $order The order.
+		 * @param array    $row   The corrected row.
+		 * @param array    $minus R-, the row's money out of its method.
+		 * @param array    $plus  R+, the same money on the target method.
+		 */
+		do_action( 'wcpos_payment_corrected', $order, $row, $minus, $plus );
+		return (array) $this->find( $order, $plus['id'] );
+	}
+
+	/**
+	 * The rows that say where the money is: the counting rows minus every R- and every row an R- reverses.
+	 *
+	 * @param array $rows Payment rows.
+	 */
+	public static function effective_rows( array $rows ): array {
+		$reversed = self::reversed_ids( $rows );
+		return array_values(
+			array_filter(
+				$rows,
+				static fn( $row ) => in_array( $row['status'] ?? '', self::COUNTING_STATUSES, true ) && empty( $row['reverses'] ) && ! in_array( (string) ( $row['id'] ?? '' ), $reversed, true )
+			)
+		);
+	}
+
+	/**
+	 * The R+ a correction of this row wrote, which is a correct command's answer.
+	 *
+	 * @param array  $rows Payment rows.
+	 * @param string $id   The corrected row's id.
+	 */
+	public static function correction_of( array $rows, string $id ): ?array {
+		foreach ( $rows as $row ) {
+			if ( 'captured' === ( $row['status'] ?? '' ) && (string) ( $row['corrects'] ?? '' ) === $id ) {
+				return $row;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The ids of rows a captured R- reverses.
+	 *
+	 * @param array $rows Payment rows.
+	 * @return string[]
+	 */
+	private static function reversed_ids( array $rows ): array {
+		$reversals = array_filter( $rows, static fn( $row ) => 'captured' === ( $row['status'] ?? '' ) && ! empty( $row['reverses'] ) );
+		return array_map( static fn( $row ) => (string) $row['reverses'], array_values( $reversals ) );
+	}
+
+	/**
 	 * Nothing is paying for the sale any more (no pending, authorized or captured row, and no money in motion:
 	 * a sent gateway attempt or its awaiting-customer stamp) and its stock was never reduced: the
 	 * prevent-overselling hold goes back to the shelf.
@@ -2023,6 +2268,10 @@ class Ledger {
 		$status = $row['status'] ?? '';
 		if ( in_array( $status, array( 'pending', 'authorized' ), true ) ) {
 			return true;
+		}
+		// Voiding one leg of a tender correction, or the row it reversed, would unbalance the order.
+		if ( 'tender_correction' === ( $row['entry'] ?? '' ) || in_array( (string) ( $row['id'] ?? '' ), self::reversed_ids( $this->read( $order ) ), true ) ) {
+			return false;
 		}
 		return 'captured' === $status
 			&& 'manual' === ( $row['capture_mode'] ?? '' )
@@ -2318,7 +2567,8 @@ class Ledger {
 		if ( $this->unconfirmed( $captured ) ) {
 			return false;
 		}
-		$uncounted = array_filter( $captured, static fn( $row ) => ! $history->counted( (string) $row['id'] ) );
+		// A correction's legs net to zero: they never complete a sale on their own.
+		$uncounted = array_filter( $captured, static fn( $row ) => ! $history->counted( (string) $row['id'] ) && 'tender_correction' !== ( $row['entry'] ?? '' ) );
 		return Command_Log::owing( $order, $rows ) || ( $uncounted && $this->signed_balance( $order, $rows ) <= 0 );
 	}
 
@@ -2450,10 +2700,23 @@ class Ledger {
 		$id = $order->get_id();
 		// A stamped sale a callback or wp-admin already moved to a paid status had its paid transition outside the ledger.
 		if ( ! Completion_Stamp::is_paid( $order ) ) {
-			$order->payment_complete();
+			$reached = array();
+			$witness = static function ( $order_id, $from, $to ) use ( $id, &$reached ) {
+				if ( (int) $order_id === $id ) {
+					$reached[] = (string) $to;
+				}
+			};
+			add_action( 'woocommerce_order_status_changed', $witness, 10, 3 );
+			try {
+				$order->payment_complete();
+			} finally {
+				remove_action( 'woocommerce_order_status_changed', $witness, 10 );
+			}
 			$order = $this->fresh( $id );
 			if ( ! self::paid_now( $order ) ) {
-				throw Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid transition was not persisted.' );
+				$error               = Ledger_Persistence_Exception::at( 'paid', 'WCPOS paid transition was not persisted.' );
+				$error->transitioned = (bool) array_intersect( $reached, Completion_Stamp::completed_statuses( $order ) );
+				throw $error;
 			}
 		}
 		$wire = json_decode( (string) wp_json_encode( array_map( array( __CLASS__, 'to_wire' ), $rows ) ), true );
@@ -2622,7 +2885,7 @@ class Ledger {
 	 * @param int $id Order id.
 	 * @throws Ledger_Persistence_Exception When the order cannot be read.
 	 */
-	private function fresh( int $id ): WC_Order {
+	public function fresh( int $id ): WC_Order {
 		clean_post_cache( $id );
 		if ( class_exists( \Automattic\WooCommerce\Caches\OrderCache::class ) ) {
 			wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
@@ -2697,18 +2960,20 @@ class Ledger {
 	 *
 	 * @param WC_Order $order      Order object, saved by the caller.
 	 * @param array    $normalized Normalized rows.
+	 * @throws Ledger_Persistence_Exception When the rows cannot be encoded.
 	 */
 	private function stage( WC_Order $order, array $normalized ): void {
 		$wire = array_map( array( __CLASS__, 'to_wire' ), $normalized );
-		$order->update_meta_data(
-			self::META_KEY,
-			wp_json_encode(
-				array(
-					'schema' => self::SCHEMA,
-					'payments' => $wire,
-				)
+		$json = wp_json_encode(
+			array(
+				'schema' => self::SCHEMA,
+				'payments' => $wire,
 			)
 		);
+		if ( false === $json || null === json_decode( $json, true ) ) {
+			throw Ledger_Persistence_Exception::at( 'rows', 'WCPOS payment ledger could not be encoded or read back.' );
+		}
+		$order->update_meta_data( self::META_KEY, $json );
 		$this->reindex( $order, $normalized );
 		$order->delete_meta_data( self::PAYMENT_ID_META_KEY );
 		$order->delete_meta_data( self::SESSION_META_KEY );
@@ -2726,7 +2991,7 @@ class Ledger {
 	/**
 	 * The sweep's index, `_wcpos_payment_live`, written last, from storage (the index never claims more than storage
 	 * holds): the rows still live or owed, the uncounted captured rows of a completion that is due but not stored
-	 * (`completion_due()`: the sweep's trailing write completes it), and the attempts the resolver still has to ask about.
+	 * (`completion_due()`: the sweep's trailing write completes it), voided device rows awaiting a late check, and the attempts the resolver still has to ask about.
 	 * Saved meta-only, and only when it differs, after a read-back confirmed what it is computed from; a write whose rows
 	 * did not land never reaches here, so the index keeps listing what it listed before. The index is the sweep's only way
 	 * back to this order, so a write that leaves something live must prove the index lists it: a read-back that does not
@@ -2743,7 +3008,7 @@ class Ledger {
 		$due  = $rows && $this->completion_due( $order, $rows );
 		foreach ( $rows as $row ) {
 			$debt = $due && 'captured' === ( $row['status'] ?? '' ) && ! Completion_History::of( $order )->counted( (string) $row['id'] );
-			if ( $debt || in_array( $row['status'] ?? '', array( 'pending', 'authorized' ), true ) || in_array( Command_Log::OWED, array_column( $row['commands'] ?? array(), 'phase' ), true ) ) {
+			if ( $debt || self::awaits_late_check( $row ) || in_array( $row['status'] ?? '', array( 'pending', 'authorized' ), true ) || in_array( Command_Log::OWED, array_column( $row['commands'] ?? array(), 'phase' ), true ) ) {
 				$want[] = strtolower( (string) $row['id'] );
 			}
 		}
@@ -2781,10 +3046,11 @@ class Ledger {
 	private function reindex( WC_Order $order, array $rows ): void {
 		$order->delete_meta_data( self::INDEX_META_KEY );
 		$indexed = array();
+		$reversed = self::reversed_ids( $rows ); // A tender correction's R- and the row it reverses are not where the money is.
 		foreach ( $rows as $row ) {
 			// A pushed row is client input: no method id, no index row — never a notice on the save hook.
 			$method = is_array( $row ) ? ( $row['method_id'] ?? null ) : null;
-			if ( ! is_string( $method ) || '' === $method || ! in_array( $row['status'] ?? '', self::LIVE_STATUSES, true ) ) {
+			if ( ! is_string( $method ) || '' === $method || ! in_array( $row['status'] ?? '', self::LIVE_STATUSES, true ) || ! empty( $row['reverses'] ) || in_array( (string) ( $row['id'] ?? '' ), $reversed, true ) ) {
 				continue;
 			}
 			if ( ! in_array( $method, $indexed, true ) ) {
@@ -2888,6 +3154,36 @@ class Ledger {
 	 */
 	public static function is_unanswered( array $row ): bool {
 		return 'pending' === ( $row['status'] ?? '' ) && empty( array_diff_key( (array) ( $row['provider_refs'] ?? array() ), array( 'reader' => true ) ) );
+	}
+
+	/**
+	 * A voided device payment still awaiting the provider's answer to the sweep: the reader can take
+	 * a late tap, and the provider may send no webhook.
+	 *
+	 * @param array $row Payment row.
+	 */
+	public static function awaits_late_check( array $row ): bool {
+		return 'voided' === ( $row['status'] ?? '' ) && 'device' === ( $row['capture_mode'] ?? '' ) && empty( $row['provider_refs']['late_checked'] );
+	}
+
+	/**
+	 * The stored capture refusal on a row, or null when absent or malformed.
+	 *
+	 * @param array $row Payment row.
+	 */
+	public static function capture_veto( array $row ): ?array {
+		$mark = $row[ self::CAPTURE_VETO_KEY ] ?? null;
+		return is_array( $mark ) && is_string( $mark['code'] ?? null ) && '' !== $mark['code'] && is_string( $mark['message'] ?? null ) ? $mark : null;
+	}
+
+	/**
+	 * A stored row no order push can remove: a closure-stamped leg, or an open row whose capture the store refused (monorepo#3904).
+	 *
+	 * @param array $row Stored row.
+	 */
+	private static function push_keeps_row( array $row ): bool {
+		return ! empty( $row['closure_id'] ) ||
+			( in_array( $row['status'] ?? null, array( 'pending', 'authorized' ), true ) && null !== self::capture_veto( $row ) );
 	}
 
 	/**

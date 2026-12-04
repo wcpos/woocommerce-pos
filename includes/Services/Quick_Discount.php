@@ -27,7 +27,7 @@ final class Quick_Discount {
 	/**
 	 * Intent indexed by normalized coupon code, never shared between writes.
 	 *
-	 * @var array<string, array{discount_type:string, amount:string}>
+	 * @var array<string, array{discount_type:string, amount:string, label?:string}>
 	 */
 	private $intents = array();
 
@@ -35,7 +35,7 @@ final class Quick_Discount {
 	 * Read and validate array or JSON intent, distinguishing absent from invalid.
 	 *
 	 * @param array $line Requested coupon line.
-	 * @return array{discount_type:string, amount:string}|null|\WP_Error
+	 * @return array{discount_type:string, amount:string, label?:string}|null|\WP_Error
 	 */
 	public static function intent_from_line( array $line ) {
 		$intent = null;
@@ -47,11 +47,16 @@ final class Quick_Discount {
 			$value = is_string( $value ) ? json_decode( $value, true ) : $value;
 			$type  = is_array( $value ) ? ( $value['discount_type'] ?? null ) : null;
 			$amount = is_array( $value ) ? ( $value['amount'] ?? null ) : null;
+			$label = is_array( $value ) ? ( $value['label'] ?? null ) : null;
+			if ( is_string( $label ) ) {
+				$label = sanitize_text_field( $label );
+			}
 			if ( ! in_array( $type, array( 'percent', 'fixed_cart' ), true )
 				|| ! is_string( $amount ) || ! preg_match( '/^(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/D', $amount )
 				|| ! is_finite( (float) $amount ) || (float) $amount <= 0
-				|| ( 'percent' === $type && (float) $amount > 100 ) ) {
-				return new \WP_Error( 'woocommerce_pos_rest_invalid_quick_discount', __( 'Quick discount requires a positive decimal amount and type percent (up to 100) or fixed_cart.', 'woocommerce-pos' ), array( 'status' => 400 ) );
+				|| ( 'percent' === $type && (float) $amount > 100 )
+				|| ( null !== $label && ( ! is_string( $label ) || mb_strlen( $label ) > 60 ) ) ) {
+				return new \WP_Error( 'woocommerce_pos_rest_invalid_quick_discount', __( 'Quick discount requires a positive decimal amount, type percent (up to 100) or fixed_cart, and an optional text label of up to 60 characters.', 'woocommerce-pos' ), array( 'status' => 400 ) );
 			}
 			// Canonicalize without rounding away percent precision or using locale.
 			$amount = ltrim( $amount, '0' );
@@ -60,6 +65,9 @@ final class Quick_Discount {
 				'discount_type' => $type,
 				'amount' => 0 === strpos( $amount, '.' ) ? '0' . $amount : $amount,
 			);
+			if ( null !== $label && '' !== $label ) {
+				$intent['label'] = $label;
+			}
 		}
 		return $intent;
 	}
@@ -68,7 +76,7 @@ final class Quick_Discount {
 	 * Read persisted intent; an ordinary or invalid historical item has none.
 	 *
 	 * @param \WC_Order_Item_Coupon $item Coupon item.
-	 * @return array{discount_type:string, amount:string}|null
+	 * @return array{discount_type:string, amount:string, label?:string}|null
 	 */
 	public static function intent_from_item( \WC_Order_Item_Coupon $item ): ?array {
 		$intent = self::intent_from_line(
@@ -145,7 +153,7 @@ final class Quick_Discount {
 	public function filter_data( $data, $code ) {
 		$intent = is_string( $code ) ? ( $this->intents[ self::normalize_code( $code ) ] ?? null ) : null;
 		return null === $intent ? $data : array_merge(
-			$intent,
+			array_intersect_key( $intent, array_flip( array( 'discount_type', 'amount' ) ) ),
 			array(
 				'individual_use' => false,
 				'exclude_sale_items' => false,

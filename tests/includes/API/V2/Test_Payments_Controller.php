@@ -843,6 +843,49 @@ class Test_Payments_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $register, $history[0]['register'] );
 	}
 
+	/** A status poll whose completing write throws answers the retryable 409, and the catch reads no undefined variable. */
+	public function test_a_status_poll_whose_paid_transition_is_refused_answers_the_retryable_conflict_without_a_php_warning(): void {
+		// Arrange.
+		\WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry::instance()->register( 'route_test', Route_Handler::class );
+		add_filter( 'wcpos_payment_method_capture_mode', static fn() => 'route_test' );
+		$order = $this->create_pos_order();
+		$leg   = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => 'pos_cash',
+			'capture_mode' => 'route_test',
+			'amount'       => '92.95',
+			'status'       => 'pending',
+			'register_id'  => 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+		);
+		Ledger_Seed::rows( $order, array( $leg ), false );
+		Route_Handler::$answer = array( 'status' => 'captured' );
+		$refuse                = static fn() => array();
+		add_filter( 'woocommerce_valid_order_statuses_for_payment_complete', $refuse, PHP_INT_MAX );
+		$warnings = array();
+		$request  = $this->wp_rest_get_request( $this->payment_path( $order, $leg['id'] ) . '/status' );
+
+		// Act.
+		set_error_handler(
+			static function ( int $errno, string $errstr ) use ( &$warnings ): bool {
+				$warnings[] = $errstr;
+				return true;
+			},
+			E_WARNING | E_NOTICE
+		);
+		try {
+			$response = $this->server->dispatch( $request );
+		} finally {
+			restore_error_handler();
+			remove_filter( 'woocommerce_valid_order_statuses_for_payment_complete', $refuse, PHP_INT_MAX );
+			Route_Handler::$answer = null;
+		}
+
+		// Assert.
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'woo_rxdb_sync_record_locked', $response->get_data()['code'] );
+		$this->assertSame( array(), $warnings );
+	}
+
 	/** When the new completion cannot be recorded, close is a retryable conflict, never the reopened one; its retry records it. */
 	public function test_close_whose_completion_cannot_be_recorded_is_retried_to_the_new_completion(): void {
 		// Arrange: a paid sale reopened (entry 1 marked); writes to the history will fail.
