@@ -3072,6 +3072,41 @@ class Test_Ledger extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 'Tip', $fees[0]->get_name() );
 	}
 
+	public function test_tip_on_an_uncounted_captured_leg_uses_the_stamp_after_tips_turn_off(): void {
+		// Arrange.
+		$order   = $this->create_pos_order();
+		$product = ProductHelper::create_simple_product();
+		$product->set_price( '92.95' );
+		$product->set_tax_status( 'none' );
+		$product->save();
+		$order->add_product( $product );
+		$order->calculate_totals( false );
+		Integrity_Handler::$tips = 'on_reader';
+		$ledger = Ledger::instance();
+		$row    = $ledger->record( $order, $this->payment( 'pos_card', '20.00' ) );
+		$this->assertNotWPError( $row );
+		$stored = $ledger->find( wc_get_order( $order->get_id() ), $row['id'] );
+		$this->assertSame( 'on_reader', $stored[ Ledger::TIPS_DECLARED_KEY ] );
+		$this->assertSame( 'captured', $stored['status'] );
+		$this->assertSame( '20.00', $stored['amount'] );
+		Integrity_Handler::$tips = 'none';
+
+		// Act.
+		$result = $ledger->apply_result( wc_get_order( $order->get_id() ), $row['id'], array( 'status' => 'captured', 'amount' => '27.05' ) );
+
+		// Assert.
+		$this->assertNotWPError( $result );
+		$saved  = wc_get_order( $order->get_id() );
+		$stored = $ledger->find( $saved, $row['id'] );
+		$fees   = array_values( $saved->get_fees() );
+		$this->assertSame( 'captured', $stored['status'] );
+		$this->assertSame( '27.05', $stored['amount'] );
+		$this->assertSame( '7.05', $stored['tip'] );
+		$this->assertCount( 1, $fees );
+		$this->assertSame( 'Tip', $fees[0]->get_name() );
+		$this->assertSame( '7.05', $fees[0]->get_total() );
+	}
+
 	/** @dataProvider live_tips_modes */
 	public function test_capture_of_a_row_without_a_tips_stamp_reads_the_live_descriptor( string $tips ): void {
 		// Arrange.
