@@ -49,8 +49,8 @@ class Test_Ledger_Field_Values extends WCPOS_REST_Unit_Test_Case {
 		parent::tearDown();
 	}
 
-	private function intent( array $context ) {
-		$input = array( 'method_id' => 'pos_card', 'amount' => '5.00' );
+	private function intent( array $context, array $input = array() ) {
+		$input = $input + array( 'method_id' => 'pos_card', 'amount' => '5.00' );
 		return Ledger::instance()->intent( $this->order, $this->payment_id, $input, $context );
 	}
 
@@ -134,11 +134,48 @@ class Test_Ledger_Field_Values extends WCPOS_REST_Unit_Test_Case {
 		$this->assert_mint_refused( $result );
 	}
 
+	public static function different_payment_readers(): array {
+		return array(
+			'context reader lacks the field' => array( 'tmr_moto', 'tmr_plain' ),
+			'payment reader differs' => array( 'tmr_plain', 'tmr_moto' ),
+		);
+	}
+
+	/** @dataProvider different_payment_readers */
+	public function test_intent_values_with_a_different_payment_reader_are_refused( string $payment_reader, string $context_reader ): void {
+		$input = array( 'provider_refs' => array( 'reader' => $payment_reader ) );
+		$context = array( 'reader' => $context_reader, 'values' => array( 'moto' => true ) );
+
+		$result = $this->intent( $context, $input );
+
+		$this->assert_mint_refused( $result );
+	}
+
+	public function test_intent_values_with_only_a_payment_reader_are_refused(): void {
+		$input = array( 'provider_refs' => array( 'reader' => 'tmr_moto' ) );
+
+		$result = $this->intent( array( 'values' => array( 'moto' => true ) ), $input );
+
+		$this->assert_mint_refused( $result );
+	}
+
+	public function test_intent_values_with_a_matching_payment_reader_are_stored(): void {
+		$input = array( 'provider_refs' => array( 'reader' => 'tmr_moto' ) );
+		$context = array( 'reader' => 'tmr_moto', 'values' => array( 'moto' => true ) );
+
+		$result = $this->intent( $context, $input );
+
+		$this->assertIsArray( $result );
+		$row = $this->stored_rows()[0];
+		$this->assertSame( array( 'moto' => true ), $row['field_values'] );
+		$this->assertSame( 'tmr_moto', $row['provider_refs']['reader'] );
+	}
+
 	public function test_resume_without_values_keeps_the_stored_values(): void {
 		$values = array( 'moto' => true );
 		$this->assertIsArray( $this->intent( array( 'reader' => 'tmr_moto', 'values' => $values ) ) );
 
-		$result = $this->intent( array() );
+		$result = $this->intent( array( 'reader' => 'tmr_moto' ) );
 
 		$this->assertIsArray( $result );
 		$this->assertSame( $values, $this->stored_rows()[0]['field_values'] );
@@ -189,6 +226,53 @@ class Test_Ledger_Field_Values extends WCPOS_REST_Unit_Test_Case {
 		$this->assertCount( 1, Field_Values_Server_Handler::$rows );
 	}
 
+	public function test_resume_without_a_reader_is_refused(): void {
+		$this->assertIsArray( $this->intent( array( 'reader' => 'tmr_moto', 'values' => array( 'moto' => true ) ) ) );
+		$before = $this->stored_rows();
+
+		$result = $this->intent( array() );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'wcpos_reader_conflict', $result->get_error_code() );
+		$this->assertSame( 409, $result->get_error_data()['status'] );
+		$this->assertSame( $before, $this->stored_rows() );
+		$this->assertCount( 1, Field_Values_Server_Handler::$rows );
+	}
+
+	public function test_resume_with_a_matching_payment_reader_and_another_context_reader_is_refused(): void {
+		$this->assertIsArray( $this->intent( array( 'reader' => 'tmr_moto', 'values' => array( 'moto' => true ) ) ) );
+		$before = $this->stored_rows();
+		$input = array( 'provider_refs' => array( 'reader' => 'tmr_moto' ) );
+
+		$result = $this->intent( array( 'reader' => 'tmr_plain' ), $input );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'wcpos_reader_conflict', $result->get_error_code() );
+		$this->assertSame( 409, $result->get_error_data()['status'] );
+		$this->assertSame( $before, $this->stored_rows() );
+		$this->assertCount( 1, Field_Values_Server_Handler::$rows );
+	}
+
+	public function test_resume_without_a_reader_on_a_row_without_values_goes_on(): void {
+		$this->assertIsArray( $this->intent( array( 'reader' => 'tmr_moto' ) ) );
+
+		$result = $this->intent( array() );
+
+		$this->assertIsArray( $result );
+		$this->assertCount( 2, Field_Values_Server_Handler::$rows );
+	}
+
+	public function test_resume_with_empty_values_keeps_the_stored_values(): void {
+		$values = array( 'moto' => true );
+		$this->assertIsArray( $this->intent( array( 'reader' => 'tmr_moto', 'values' => $values ) ) );
+
+		$result = $this->intent( array( 'reader' => 'tmr_moto', 'values' => array() ) );
+
+		$this->assertIsArray( $result );
+		$this->assertSame( $values, $this->stored_rows()[0]['field_values'] );
+		$this->assertSame( $values, Field_Values_Server_Handler::$rows[1]['field_values'] );
+	}
+
 	public function test_order_save_keeps_stored_field_values(): void {
 		$values = array( 'moto' => true );
 		$this->assertIsArray( $this->intent( array( 'reader' => 'tmr_moto', 'values' => $values ) ) );
@@ -200,6 +284,18 @@ class Test_Ledger_Field_Values extends WCPOS_REST_Unit_Test_Case {
 		$order->save();
 
 		$this->assertSame( $values, $this->stored_rows()[0]['field_values'] );
+	}
+
+	public function test_order_save_cannot_add_field_values_to_a_stored_row(): void {
+		$this->assertIsArray( $this->intent( array( 'reader' => 'tmr_moto' ) ) );
+		$order = wc_get_order( $this->order->get_id() );
+		$rows = Ledger::instance()->read( $order );
+		$rows[0]['field_values'] = array( 'moto' => true );
+
+		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => Ledger::SCHEMA, 'payments' => $rows ) ) );
+		$order->save();
+
+		$this->assertArrayNotHasKey( 'field_values', $this->stored_rows()[0] );
 	}
 
 	public function test_order_create_drops_forged_field_values(): void {

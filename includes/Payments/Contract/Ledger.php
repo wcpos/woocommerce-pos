@@ -823,8 +823,8 @@ class Ledger {
 				return new WP_Error( 'wcpos_field_values_conflict', __( 'This payment was started with different payment options.', 'woocommerce-pos' ), array( 'status' => 409 ) );
 			}
 			if ( ! empty( $row[ self::FIELD_VALUES_KEY ] ) ) {
-				$requested = $this->reader_ref( $input, $context )['reader'] ?? null;
-				if ( null !== $requested && ( $row['provider_refs']['reader'] ?? null ) !== $requested ) {
+				$requested = self::context_reader( $context );
+				if ( null === $requested || ( $row['provider_refs']['reader'] ?? null ) !== $requested ) {
 					return new WP_Error( 'wcpos_reader_conflict', __( 'This payment was started on a different reader.', 'woocommerce-pos' ), array( 'status' => 409 ) );
 				}
 			}
@@ -3157,8 +3157,8 @@ class Ledger {
 		if ( array_diff( array_keys( $values ), array_column( $components, 'id' ) ) || array_filter( $values, 'is_bool' ) !== $values ) {
 			return $invalid();
 		}
-		$reader = $this->reader_ref( $input, $context )['reader'] ?? null;
-		if ( null === $reader ) {
+		$reader = self::context_reader( $context );
+		if ( null === $reader || ( isset( $input['provider_refs']['reader'] ) && $reader !== $input['provider_refs']['reader'] ) ) {
 			return $invalid();
 		}
 		$enabled = self::true_values( $values );
@@ -3168,6 +3168,17 @@ class Ledger {
 			}
 		}
 		return $invalid();
+	}
+
+	/**
+	 * The reader the app names in the handler context: the one the provider charges on.
+	 *
+	 * @param array $context Provider context.
+	 * @return string|null The sanitized reader id, or null when absent or not a non-empty string.
+	 */
+	private static function context_reader( array $context ): ?string {
+		$reader = is_string( $context['reader'] ?? null ) ? sanitize_text_field( $context['reader'] ) : '';
+		return '' !== $reader ? $reader : null;
 	}
 
 	/**
