@@ -662,6 +662,7 @@ final class Session_Figures {
 	public static function late_legs( \WC_Order $order, array $closure ): array {
 		// A caller can still hold the object loaded before the closure stamped it.
 		$order = clone $order;
+		Order_Meta_Store::forget_datastore_cache( $order->get_id() );
 		$order->read_meta_data( true );
 		return array_values(
 			array_filter(
