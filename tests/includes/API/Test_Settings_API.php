@@ -819,33 +819,37 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 	 * Test updating access settings.
 	 */
 	public function test_update_access_settings(): void {
-		$response = $this->post_settings(
-			'/wcpos/v1/settings/access',
-			array(
-				'administrator' => array(
-					'capabilities' => array(
-						'wcpos' => array(
-							'access_woocommerce_pos' => false,
+		try {
+			$response = $this->post_settings(
+				'/wcpos/v1/settings/access',
+				array(
+					'shop_manager' => array(
+						'capabilities' => array(
+							'wcpos' => array(
+								'access_woocommerce_pos' => false,
+							),
 						),
 					),
-				),
-			)
-		);
-		$this->assertFalse( $response->get_data()['administrator']['capabilities']['wcpos']['access_woocommerce_pos'] );
+				)
+			);
+			$this->assertFalse( $response->get_data()['shop_manager']['capabilities']['wcpos']['access_woocommerce_pos'] );
 
-		$response = $this->post_settings(
-			'/wcpos/v1/settings/access',
-			array(
-				'administrator' => array(
-					'capabilities' => array(
-						'wcpos' => array(
-							'access_woocommerce_pos' => true,
+			$response = $this->post_settings(
+				'/wcpos/v1/settings/access',
+				array(
+					'shop_manager' => array(
+						'capabilities' => array(
+							'wcpos' => array(
+								'access_woocommerce_pos' => true,
+							),
 						),
 					),
-				),
-			)
-		);
-		$this->assertTrue( $response->get_data()['administrator']['capabilities']['wcpos']['access_woocommerce_pos'] );
+				)
+			);
+			$this->assertTrue( $response->get_data()['shop_manager']['capabilities']['wcpos']['access_woocommerce_pos'] );
+		} finally {
+			get_role( 'shop_manager' )->add_cap( 'access_woocommerce_pos' );
+		}
 	}
 
 	/**
@@ -856,16 +860,16 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 			$response = $this->post_settings(
 				'/wcpos/v1/settings/access',
 				array(
-					'administrator' => array(
+					'shop_manager' => array(
 						'capabilities' => array(
 							'wcpos' => array( 'access_woocommerce_pos' => 'false' ),
 						),
 					),
 				)
 			);
-			$this->assertFalse( $response->get_data()['administrator']['capabilities']['wcpos']['access_woocommerce_pos'] );
+			$this->assertFalse( $response->get_data()['shop_manager']['capabilities']['wcpos']['access_woocommerce_pos'] );
 		} finally {
-			get_role( 'administrator' )->add_cap( 'access_woocommerce_pos' );
+			get_role( 'shop_manager' )->add_cap( 'access_woocommerce_pos' );
 		}
 	}
 
