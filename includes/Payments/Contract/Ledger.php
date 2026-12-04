@@ -399,6 +399,15 @@ class Ledger {
 				unset( $row[ self::FIELD_VALUES_KEY ] );
 				if ( isset( $previous[ self::FIELD_VALUES_KEY ] ) ) {
 					$row[ self::FIELD_VALUES_KEY ] = $previous[ self::FIELD_VALUES_KEY ];
+					// Field values were validated for the stored reader, so a push cannot move them to another one.
+					$refs = $row['provider_refs'] ?? array();
+					$refs = is_array( $refs ) || is_object( $refs ) ? (array) $refs : array();
+					if ( isset( $previous['provider_refs']['reader'] ) ) {
+						$refs['reader'] = $previous['provider_refs']['reader'];
+					} else {
+						unset( $refs['reader'] );
+					}
+					$row['provider_refs'] = $refs;
 				}
 				$row['refunded_amount'] = $previous['refunded_amount'] ?? '0';
 				if ( array_key_exists( 'refunds', $row ) || isset( $previous['refunds'] ) ) {

@@ -298,6 +298,76 @@ class Test_Ledger_Field_Values extends WCPOS_REST_Unit_Test_Case {
 		$this->assertArrayNotHasKey( 'field_values', $this->stored_rows()[0] );
 	}
 
+	/**
+	 * @dataProvider reader_pushes
+	 */
+	public function test_order_save_keeps_the_stored_reader_of_a_row_with_field_values( string $push ): void {
+		$values = array( 'moto' => true );
+		$this->assertIsArray( $this->intent( array( 'reader' => 'tmr_moto', 'values' => $values ) ) );
+		$order = wc_get_order( $this->order->get_id() );
+		$rows = Ledger::instance()->read( $order );
+
+		switch ( $push ) {
+			case 'reader rewritten':
+				$rows[0]['provider_refs']['reader'] = 'tmr_plain';
+				break;
+			case 'reader dropped':
+				unset( $rows[0]['provider_refs']['reader'] );
+				break;
+			case 'refs removed':
+				unset( $rows[0]['provider_refs'] );
+				break;
+		}
+		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => Ledger::SCHEMA, 'payments' => $rows ) ) );
+		$order->save();
+
+		$this->assertSame( 'tmr_moto', $this->stored_rows()[0]['provider_refs']['reader'] );
+		$this->assertSame( $values, $this->stored_rows()[0]['field_values'] );
+	}
+
+	public static function reader_pushes(): array {
+		return array(
+			'reader rewritten' => array( 'reader rewritten' ),
+			'reader dropped'   => array( 'reader dropped' ),
+			'refs removed'     => array( 'refs removed' ),
+		);
+	}
+
+	public function test_resume_after_a_reader_rewrite_is_checked_against_the_stored_reader(): void {
+		$this->assertIsArray( $this->intent( array( 'reader' => 'tmr_moto', 'values' => array( 'moto' => true ) ) ) );
+		$order = wc_get_order( $this->order->get_id() );
+		$rows = Ledger::instance()->read( $order );
+		$rows[0]['provider_refs']['reader'] = 'tmr_plain';
+		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => Ledger::SCHEMA, 'payments' => $rows ) ) );
+		$order->save();
+		$before = $this->stored_rows();
+
+		$result = $this->intent( array( 'reader' => 'tmr_plain' ) );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'wcpos_reader_conflict', $result->get_error_code() );
+		$this->assertSame( 409, $result->get_error_data()['status'] );
+		$this->assertSame( $before, $this->stored_rows() );
+		$this->assertCount( 1, Field_Values_Server_Handler::$rows );
+
+		$result = $this->intent( array( 'reader' => 'tmr_moto' ) );
+
+		$this->assertIsArray( $result );
+		$this->assertSame( 'tmr_moto', Field_Values_Server_Handler::$rows[1]['provider_refs']['reader'] );
+	}
+
+	public function test_order_save_on_a_row_without_field_values_takes_the_pushed_reader(): void {
+		$this->assertIsArray( $this->intent( array( 'reader' => 'tmr_moto' ) ) );
+		$order = wc_get_order( $this->order->get_id() );
+		$rows = Ledger::instance()->read( $order );
+
+		$rows[0]['provider_refs']['reader'] = 'tmr_plain';
+		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => Ledger::SCHEMA, 'payments' => $rows ) ) );
+		$order->save();
+
+		$this->assertSame( 'tmr_plain', $this->stored_rows()[0]['provider_refs']['reader'] );
+	}
+
 	public function test_order_create_drops_forged_field_values(): void {
 		foreach ( array( true, false ) as $typed ) {
 			$order = new \WC_Order();
