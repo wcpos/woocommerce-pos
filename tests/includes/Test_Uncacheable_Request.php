@@ -8,12 +8,65 @@
 namespace WCPOS\WooCommercePOS\Tests;
 
 use WP_UnitTestCase;
+use function WCPOS\WooCommercePOS\woocommerce_pos_current_request_is_uncacheable;
 use function WCPOS\WooCommercePOS\woocommerce_pos_is_uncacheable_request;
 
 /**
  * Test the paths that must bypass page caching.
  */
 class Test_Uncacheable_Request extends WP_UnitTestCase {
+
+	/**
+	 * REQUEST_URI before the test, or null when it was unset.
+	 *
+	 * @var string|null
+	 */
+	private $original_request_uri;
+
+	/**
+	 * Remember the request URI the test overrides.
+	 */
+	public function setUp(): void {
+		parent::setUp();
+		$this->original_request_uri = $_SERVER['REQUEST_URI'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- saved verbatim to restore in tearDown.
+	}
+
+	/**
+	 * Restore the request URI and the home URL.
+	 */
+	public function tearDown(): void {
+		if ( null === $this->original_request_uri ) {
+			unset( $_SERVER['REQUEST_URI'] );
+		} else {
+			$_SERVER['REQUEST_URI'] = $this->original_request_uri;
+		}
+		remove_filter( 'option_home', array( $this, 'encoded_home_url' ) );
+		parent::tearDown();
+	}
+
+	/**
+	 * Home URL of a subdirectory install with a percent-encoded path.
+	 *
+	 * @return string
+	 */
+	public function encoded_home_url(): string {
+		return 'http://example.org/caf%C3%A9';
+	}
+
+	/**
+	 * The hook reads the raw request URI, so an encoded request under an encoded home path bypasses caching.
+	 */
+	public function test_current_request_under_encoded_home_path_is_uncacheable(): void {
+		// Arrange.
+		$_SERVER['REQUEST_URI'] = '/caf%C3%A9/wcpos-auth/';
+		add_filter( 'option_home', array( $this, 'encoded_home_url' ) );
+
+		// Act.
+		$actual = woocommerce_pos_current_request_is_uncacheable();
+
+		// Assert.
+		$this->assertTrue( $actual );
+	}
 
 	/**
 	 * Request paths determine whether page caching must be disabled.

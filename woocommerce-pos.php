@@ -209,19 +209,28 @@ function woocommerce_pos_is_uncacheable_request( string $request_uri, string $ho
 	return 1 === preg_match( '#^(wcpos-auth|wcpos-checkout)(/|$)#i', trim( $path, '/' ) );
 }
 
+/**
+ * Check whether the current request must bypass page caching.
+ *
+ * @return bool
+ */
+function woocommerce_pos_current_request_is_uncacheable(): bool {
+	if ( ! isset( $_SERVER['REQUEST_URI'] ) ) {
+		return false;
+	}
+
+	// Not sanitised: sanitize_text_field() strips percent-encoded octets, so an encoded home path would never match.
+	$request_uri = (string) wp_unslash( $_SERVER['REQUEST_URI'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- matched against a fixed pattern only, never output or stored.
+
+	return woocommerce_pos_is_uncacheable_request( $request_uri, (string) wp_parse_url( home_url(), PHP_URL_PATH ) );
+}
+
 // Caching can cause all sorts of issues with the POS, so we attempt to disable caching for POS templates.
 add_action(
 	'plugins_loaded',
 	function (): void {
-		// Check request URI as early as possible.
-		if ( ! isset( $_SERVER['REQUEST_URI'] ) ) {
-			return;
-		}
-
 		// The auth page renders a per-request CSRF state and must never be served from a page cache.
-		// Not sanitised: sanitize_text_field() strips percent-encoded octets, so an encoded home path would never match.
-		$request_uri = (string) wp_unslash( $_SERVER['REQUEST_URI'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- matched against a fixed pattern only, never output or stored.
-		if ( woocommerce_pos_is_uncacheable_request( $request_uri, (string) wp_parse_url( home_url(), PHP_URL_PATH ) ) ) {
+		if ( woocommerce_pos_current_request_is_uncacheable() ) {
 			// 1) Hard kill all LSCache features (cache + optimisation).
 			if ( ! \defined( 'LITESPEED_DISABLE_ALL' ) ) {
 				\define( 'LITESPEED_DISABLE_ALL', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- third-party constant.
