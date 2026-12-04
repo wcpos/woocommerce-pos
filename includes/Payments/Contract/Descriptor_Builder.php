@@ -17,6 +17,12 @@ use WCPOS\WooCommercePOS\Services\Settings\Payment_Gateways_Section;
 /** Builds the v1 payment method contract from registered gateways. */
 class Descriptor_Builder {
 	/**
+	 * Payments contract version this plugin speaks. Extensions check it with defined() before declaring 1.4 features:
+	 * the WCPOS Stripe Terminal gateway gates its reader-scoped MOTO field on it. 1.4 adds reader-scoped components and readers[].fields.
+	 */
+	public const CONTRACT = '1.4';
+
+	/**
 	 * Shared instance.
 	 *
 	 * @var self|null
@@ -58,7 +64,7 @@ class Descriptor_Builder {
 
 		return array(
 			'schema' => 1,
-			'contract' => '1.3',
+			'contract' => self::CONTRACT,
 			'methods' => $methods,
 			'default_method' => isset( $settings['default_gateway'] ) && \is_string( $settings['default_gateway'] ) ? $settings['default_gateway'] : null,
 		);
@@ -251,10 +257,39 @@ class Descriptor_Builder {
 			'provider_data' => empty( $provider_data ) ? new \stdClass() : $provider_data,
 		);
 		$fields = Declared_Fields::for_gateway( $gateway );
+		$bare = array_column( $modes, 'mode' );
+		$reader_components = array_filter( $fields['components'] ?? array(), static fn( $component ) => 'reader' === ( $component['scope'] ?? null ) );
+		if ( $reader_components && ( ! in_array( 'server', $bare, true ) || in_array( 'gateway', $bare, true ) ) ) {
+			$fields['components'] = array_values( array_diff_key( $fields['components'], $reader_components ) );
+			$reader_components = array();
+			Logger::log( sprintf( 'Stripped reader-scoped WCPOS field components for gateway "%s": they need a server mode and no gateway mode.', $gateway->id ) );
+		}
+		$reader_ids = array_column( $reader_components, 'id' );
+		$descriptor['capture']['hardware'] = self::reader_fields( $descriptor['capture']['hardware'], $reader_ids );
+		foreach ( $modes as $index => $entry ) {
+			$descriptor['capture']['modes'][ $index ]['hardware'] = self::reader_fields( $entry['hardware'], $reader_ids );
+		}
 		if ( null !== $fields ) {
 			$descriptor['fields'] = $fields;
 		}
 		return $descriptor;
+	}
+
+	private static function reader_fields( $hardware, array $reader_ids ) {
+		if ( ! is_array( $hardware ) || ! is_array( $hardware['readers'] ?? null ) ) {
+			return $hardware;
+		}
+		foreach ( $hardware['readers'] as $index => $item ) {
+			if ( is_array( $item ) && array_key_exists( 'fields', $item ) ) {
+				$fields = array_values( array_intersect( array_filter( (array) $item['fields'], 'is_string' ), $reader_ids ) );
+				if ( $fields ) {
+					$hardware['readers'][ $index ]['fields'] = $fields;
+				} else {
+					unset( $hardware['readers'][ $index ]['fields'] );
+				}
+			}
+		}
+		return $hardware;
 	}
 
 	/**

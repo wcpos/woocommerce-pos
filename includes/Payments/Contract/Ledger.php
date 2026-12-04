@@ -22,6 +22,8 @@ class Ledger {
 	public const META_KEY = '_wcpos_payments';
 	/** Row field: the store's stored refusal of a capture (code, message, at, optional detail). Server-owned. */
 	public const CAPTURE_VETO_KEY = 'capture_veto';
+	/** Reader-scoped values validated at mint; server-owned like capture_veto, never in provider_refs because is_unanswered() treats other refs as answers. */
+	public const FIELD_VALUES_KEY = 'field_values';
 	public const INDEX_META_KEY = '_wcpos_payment_method';
 	public const PAYMENT_ID_META_KEY = '_wcpos_payment_id';
 	/**
@@ -291,7 +293,7 @@ class Ledger {
 			$value['payments'] = $this->unique_rows( $value['payments'], 0, $warned );
 			foreach ( $value['payments'] as &$row ) {
 				// Server-owned history, command entries and refund allocations cannot arrive with a new order.
-				unset( $row['closure_id'], $row['updated_at_gmt'], $row[ self::CAPTURE_VETO_KEY ] );
+				unset( $row['closure_id'], $row['updated_at_gmt'], $row[ self::CAPTURE_VETO_KEY ], $row[ self::FIELD_VALUES_KEY ] );
 				foreach ( array( 'seen_events', 'events', 'commands' ) as $field ) {
 					if ( array_key_exists( $field, $row ) ) {
 						$row[ $field ] = array();
@@ -393,6 +395,10 @@ class Ledger {
 				unset( $row[ self::CAPTURE_VETO_KEY ] );
 				if ( isset( $previous[ self::CAPTURE_VETO_KEY ] ) ) {
 					$row[ self::CAPTURE_VETO_KEY ] = $previous[ self::CAPTURE_VETO_KEY ];
+				}
+				unset( $row[ self::FIELD_VALUES_KEY ] );
+				if ( isset( $previous[ self::FIELD_VALUES_KEY ] ) ) {
+					$row[ self::FIELD_VALUES_KEY ] = $previous[ self::FIELD_VALUES_KEY ];
 				}
 				$row['refunded_amount'] = $previous['refunded_amount'] ?? '0';
 				if ( array_key_exists( 'refunds', $row ) || isset( $previous['refunds'] ) ) {
@@ -799,6 +805,10 @@ class Ledger {
 		if ( is_wp_error( $descriptor ) ) {
 			return $descriptor;
 		}
+		$values = $this->context_values( $context );
+		if ( is_wp_error( $values ) ) {
+			return $values;
+		}
 		$rows = $this->read( $order );
 		$row = $this->find_in_rows( $rows, strtolower( $id ) );
 		if ( $row ) {
@@ -808,6 +818,15 @@ class Ledger {
 					__( 'This payment was started on a different reader connection.', 'woocommerce-pos' ),
 					array( 'status' => 409 )
 				);
+			}
+			if ( null !== $values && self::true_values( $values ) !== self::true_values( (array) ( $row[ self::FIELD_VALUES_KEY ] ?? array() ) ) ) {
+				return new WP_Error( 'wcpos_field_values_conflict', __( 'This payment was started with different payment options.', 'woocommerce-pos' ), array( 'status' => 409 ) );
+			}
+			if ( ! empty( $row[ self::FIELD_VALUES_KEY ] ) ) {
+				$requested = $this->reader_ref( $input, $context )['reader'] ?? null;
+				if ( null !== $requested && $requested !== ( $row['provider_refs']['reader'] ?? null ) ) {
+					return new WP_Error( 'wcpos_reader_conflict', __( 'This payment was started on a different reader.', 'woocommerce-pos' ), array( 'status' => 409 ) );
+				}
 			}
 			$replayed = $this->replay( $order, $row, $input, $amount, $currency );
 			if ( is_wp_error( $replayed ) ) {
@@ -866,6 +885,12 @@ class Ledger {
 		if ( is_wp_error( $capture ) ) {
 			return $capture;
 		}
+		if ( null !== $values ) {
+			$values = $this->validate_field_values( $values, $descriptor, $capture, $input, $context );
+			if ( is_wp_error( $values ) ) {
+				return $values;
+			}
+		}
 		// Only a NEW leg needs the method enabled: a replay or resume above answers what already started.
 		if ( ! $descriptor['pos_enabled'] ) {
 			return new WP_Error( 'wcpos_payment_method_disabled', __( 'Payment method is disabled.', 'woocommerce-pos' ), array( 'status' => 403 ) );
@@ -921,7 +946,7 @@ class Ledger {
 				'session_id' => $input['session_id'] ?? null,
 				'cashier_id' => (int) ( $context['cashier_id'] ?? get_current_user_id() ),
 				'store_id' => isset( $context['store_id'] ) ? (int) $context['store_id'] : null,
-			)
+			) + ( $values ? array( self::FIELD_VALUES_KEY => $values ) : array() )
 		);
 		// Persist before contacting the provider: a lost answer must not erase the leg.
 		$this->write( $order, static fn( Ledger_Draft $draft ) => $draft->put( $row ), self::MODE_HOLD, $command );
@@ -3085,6 +3110,42 @@ class Ledger {
 	public static function to_answer( array $row ): array {
 		unset( $row['commands'] );
 		return self::to_wire( $row );
+	}
+
+	private function context_values( array $context ) {
+		$values = $context['values'] ?? null;
+		if ( null === $values || array() === $values ) {
+			return null;
+		}
+		return is_array( $values ) ? $values : $this->invalid( __( 'Payment field values must be an object.', 'woocommerce-pos' ) );
+	}
+
+	private static function true_values( array $values ): array {
+		$enabled = array_filter( $values, static fn( $value ) => true === $value );
+		ksort( $enabled );
+		return $enabled;
+	}
+
+	private function validate_field_values( array $values, array $descriptor, array $capture, array $input, array $context ) {
+		$invalid = static fn() => new WP_Error( 'wcpos_invalid_field_values', __( 'This reader cannot take the requested payment options.', 'woocommerce-pos' ), array( 'status' => 400 ) );
+		if ( 'server' !== ( $capture['mode'] ?? null ) ) {
+			return $invalid();
+		}
+		$components = array_filter( $descriptor['fields']['components'] ?? array(), static fn( $component ) => 'reader' === ( $component['scope'] ?? null ) );
+		if ( array_diff( array_keys( $values ), array_column( $components, 'id' ) ) || array_filter( $values, 'is_bool' ) !== $values ) {
+			return $invalid();
+		}
+		$reader = $this->reader_ref( $input, $context )['reader'] ?? null;
+		if ( null === $reader ) {
+			return $invalid();
+		}
+		$enabled = self::true_values( $values );
+		foreach ( $capture['hardware']['readers'] ?? array() as $item ) {
+			if ( is_array( $item ) && $reader === ( $item['id'] ?? null ) && ! array_diff( array_keys( $enabled ), (array) ( $item['fields'] ?? array() ) ) ) {
+				return $enabled;
+			}
+		}
+		return $invalid();
 	}
 
 	/**
