@@ -96,6 +96,7 @@ final class Receipt_Print_Counter {
 			throw new Print_Counter_Busy_Exception( 'The receipt print counter is busy for this order.' );
 		}
 		try {
+			Order_Meta_Store::forget_datastore_cache( $order->get_id() );
 			$order->read_meta_data( true );
 			return $work( (int) $order->get_meta( '_wcpos_receipt_print_count' ) + 1 );
 		} finally {
