@@ -4,7 +4,7 @@ Tags: ecommerce, point-of-sale, pos, inventory, woocommerce
 Requires at least: 5.6
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.0.7
+Stable tag: 2.0.8
 License: GPL-3.0
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
 
@@ -299,6 +299,15 @@ Full details are in the [privacy policy](https://wcpos.com/privacy).
 
 Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/releases).
 
+= 2.0.8 - 2026/12/04 =
+
+Sales with a custom item save again on WooCommerce 11.4, and a cash payment is no longer reported as failed when it was saved.
+
+* Sales with a custom item (a line with no product) save again on WooCommerce 11.4, which refused them.
+* A till is no longer told a cash payment failed when another plugin puts the paid order on hold; the payment was saved.
+* Changing stock at the till (Pro) no longer undoes sales made since the till read it; the change is applied to the current stock.
+* New: a card reader payment cancelled at the till is checked again with the provider later, and a charge made anyway gets an order note (Pro).
+
 = 2.0.7 - 2026/11/29 =
 
 Extensions can now stop a payment before the till takes it, and a stopped card payment stays stopped on every till until it is cancelled.
@@ -337,14 +346,6 @@ Receipts show tax as the order was charged, and the Plugins screen shows the upg
 * Receipts show each item's tax with the name and rate the order was charged, even after the tax rate is renamed (WooCommerce Tax does this).
 * The orange "Important" upgrade notice on the Plugins screen shows formatted text instead of raw HTML tags.
 
-= 2.0.3 - 2026/11/13 =
-
-Sales no longer fail because of other plugins' hidden order data, and the online shop loads faster on stores with many POS Only products.
-
-* Sales no longer fail with "Checkout failed" when another plugin keeps updating its own hidden data on an order.
-* A till no longer overwrites another plugin's hidden order data, such as a tracking number, with an older copy.
-* Product lists in the online shop load faster on stores with tens of thousands of POS Only products.
-
 = 2.0.0 - 2026/11/09 =
 
 WCPOS 2.0 gives the POS its own checkout, with cash, split payments and card readers (Pro) at the till, and the till keeps taking cash when the connection drops.
@@ -367,5 +368,5 @@ For testers coming from the 2.0 beta 3: a sale, refund or payment change saved w
 
 == Upgrade Notice ==
 
-= 2.0.7 =
+= 2.0.8 =
 Coming from 1.11? WCPOS 2.0 is a major update with a new interface: update when you have time, not during a busy shift. Sync every till first: unsent 1.11 sales do not carry over. The app must be on 2.0 too, and 2.0 needs WooCommerce 9.0 or later. https://docs.wcpos.com/getting-started/whats-new
