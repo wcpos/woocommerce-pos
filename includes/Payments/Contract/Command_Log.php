@@ -24,7 +24,7 @@ use WP_Error;
  */
 final class Command_Log {
 	/** Commands kept on the row they act on. */
-	public const ROW_KINDS = array( 'intent', 'capture', 'void', 'refund' );
+	public const ROW_KINDS = array( 'intent', 'capture', 'void', 'refund', 'correct' );
 	/** Commands kept on the order, because they may complete with no row. */
 	public const ORDER_KINDS = array( 'submit', 'cancel', 'close' );
 	/** The order-level map, in `Pos_Order_Audit::SERVER_MONEY_META_KEYS` so a push cannot write it. */
@@ -87,10 +87,11 @@ final class Command_Log {
 	 * @param WC_Order      $order   Order, read under the lock.
 	 * @param Money_Command $command The command.
 	 * @param callable      $work    fn( Money_Command ): the handler's answer.
+	 * @param callable|null $gate    fn( Money_Command ): ?WP_Error, run after the replay and stale checks and before the work; a WP_Error it returns is the answer, and the command log stores nothing (Payment_Veto marks a refused capture's row).
 	 * @return mixed A refusal, a replay, or the work's answer.
 	 * @throws Ledger_Persistence_Exception When an entry does not reach storage: the retry replays.
 	 */
-	public static function run( WC_Order $order, Money_Command $command, callable $work ) {
+	public static function run( WC_Order $order, Money_Command $command, callable $work, ?callable $gate = null ) {
 		$ledger = Ledger::instance();
 		$stored = self::find( $order, $ledger->read( $order ), $command->id() );
 		if ( null !== $stored && $stored['fp'] !== $command->fp() ) {
@@ -110,6 +111,12 @@ final class Command_Log {
 		$stale = self::outdated( $order, $command->revision() );
 		if ( null !== $stale ) {
 			return $stale;
+		}
+		if ( null !== $gate ) {
+			$veto = $gate( $command );
+			if ( is_wp_error( $veto ) ) {
+				return $veto;
+			}
 		}
 		$answer = $work( $command );
 		if ( ! is_wp_error( $answer ) ) {
@@ -219,6 +226,12 @@ final class Command_Log {
 					'payment' => $payment,
 					'order'   => $summary,
 					'handoff' => new \stdClass(),
+				);
+			case 'correct':
+				// The entry rides the corrected row; the first answer was R+, found by its correction link.
+				return array(
+					'payment' => Ledger::to_answer( (array) Ledger::correction_of( $ledger->read( $order ), (string) $entry['payment_id'] ) ),
+					'order'   => $summary,
 				);
 			case 'refund':
 				return array( 'payment' => $payment );
