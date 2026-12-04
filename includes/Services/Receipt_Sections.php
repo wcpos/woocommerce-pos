@@ -88,14 +88,16 @@ final class Receipt_Sections {
 	 * @param string $discount_type Coupon type.
 	 * @param array  $total Incl/excl amounts.
 	 * @param bool   $display_incl Whether bare amounts include tax.
+	 * @param string $cashier_label Cashier-provided display label, including percentage if applicable.
 	 * @return array
 	 */
-	public static function discount( string $label, string $code, string $discount_type, array $total, bool $display_incl ): array {
+	public static function discount( string $label, string $code, string $discount_type, array $total, bool $display_incl, string $cashier_label = '' ): array {
 		return array_merge(
 			array(
 				'label' => $label,
 				'code' => $code,
 				'discount_type' => $discount_type,
+				'cashier_label' => $cashier_label,
 			),
 			self::triple( 'total', $total, $display_incl )
 		);

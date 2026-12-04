@@ -160,8 +160,8 @@ Note: Logicless output passes through wp_kses_post, which strips
 			{{#discounts}}
 			<tr>
 				<td style="padding: 10px 6px; border-bottom: 1px solid #f3f4f6; vertical-align: top;">
-					<div style="font-weight: 600;">{{i18n.discount}}{{#label}} &middot; {{label}}{{/label}}</div>
-					{{#code}}<div style="color: #6b7280; font-size: 11px;">{{i18n.reference}}: {{code}}</div>{{/code}}
+					<div style="font-weight: 600;">{{#cashier_label}}{{cashier_label}}{{/cashier_label}}{{^cashier_label}}{{i18n.discount}}{{#label}} &middot; {{label}}{{/label}}{{/cashier_label}}</div>
+					{{^cashier_label}}{{#code}}<div style="color: #6b7280; font-size: 11px;">{{i18n.reference}}: {{code}}</div>{{/code}}{{/cashier_label}}
 				</td>
 				<td style="padding: 10px 6px; border-bottom: 1px solid #f3f4f6; vertical-align: top; color: #6b7280;">&mdash;</td>
 				<td style="padding: 10px 6px; border-bottom: 1px solid #f3f4f6; vertical-align: top; text-align: right; color: #6b7280;">&mdash;</td>
