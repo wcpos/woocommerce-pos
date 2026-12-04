@@ -340,6 +340,8 @@ class Test_Ledger_Field_Values extends WCPOS_REST_Unit_Test_Case {
 		$rows[0]['provider_refs']['reader'] = 'tmr_plain';
 		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => Ledger::SCHEMA, 'payments' => $rows ) ) );
 		$order->save();
+		// Resume through the saved order, not the stale copy from setUp.
+		$this->order = $order;
 		$before = $this->stored_rows();
 
 		$result = $this->intent( array( 'reader' => 'tmr_plain' ) );
