@@ -37,16 +37,6 @@ function woocommerce_pos_uninstall_configuration_table_suffixes(): array {
 	return array(
 		'wcpos_fiscal_records',
 		'wcpos_register_sessions',
-		// Legacy: closures live on session rows since sync schema 10, movements since schema 11,
-		// and the register in the wcpos_register option since schema 12. A dev build that never
-		// reached the upgrade still holds these tables, or a renamed copy when a fold stopped
-		// between the rename and the drop.
-		'wcpos_closures',
-		'wcpos_closures_folded',
-		'wcpos_cash_movements',
-		'wcpos_cash_movements_folded',
-		'wcpos_registers',
-		'wcpos_registers_folded',
 	);
 }
 
