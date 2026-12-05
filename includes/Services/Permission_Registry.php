@@ -104,6 +104,46 @@ final class Permission_Registry {
 				'introduced' => '2.2.0',
 				'split_from' => null,
 			),
+			array(
+				'capability' => 'view_woocommerce_pos_settings',
+				'row'        => 'pos_settings',
+				'group'      => 'pages',
+				'kind'       => 'page',
+				'tier'       => 'store',
+				'defaults'   => $all,
+				'introduced' => '2.2.0',
+				'split_from' => null,
+			),
+			array(
+				'capability' => 'view_woocommerce_pos_health',
+				'row'        => 'health',
+				'group'      => 'pages',
+				'kind'       => 'page',
+				'tier'       => 'store',
+				'defaults'   => $all,
+				'introduced' => '2.2.0',
+				'split_from' => null,
+			),
+			array(
+				'capability' => 'view_woocommerce_pos_orders_page',
+				'row'        => 'orders_page',
+				'group'      => 'pages',
+				'kind'       => 'page',
+				'tier'       => 'till',
+				'defaults'   => $all,
+				'introduced' => '2.2.0',
+				'split_from' => null,
+			),
+			array(
+				'capability' => 'view_woocommerce_pos_customers_page',
+				'row'        => 'customers_page',
+				'group'      => 'pages',
+				'kind'       => 'page',
+				'tier'       => 'till',
+				'defaults'   => $all,
+				'introduced' => '2.2.0',
+				'split_from' => null,
+			),
 		);
 		array_splice( $entries, $after_wcpos, 0, $data );
 		return array_merge( $entries, self::$test_entries );
@@ -179,6 +219,10 @@ final class Permission_Registry {
 			'manage_cash'       => __( 'Open and close the register, cash in and out', 'woocommerce-pos' ),
 			'approve_variance'  => __( 'Approve a variance or recount', 'woocommerce-pos' ),
 			'reports'           => __( 'Reports', 'woocommerce-pos' ),
+			'pos_settings'      => __( 'POS settings', 'woocommerce-pos' ),
+			'health'            => __( 'Store health and logs', 'woocommerce-pos' ),
+			'orders_page'       => __( 'Orders', 'woocommerce-pos' ),
+			'customers_page'    => __( 'Customers', 'woocommerce-pos' ),
 		);
 		$rows = array();
 		foreach ( $labels as $id => $label ) {
@@ -189,6 +233,10 @@ final class Permission_Registry {
 		}
 		/* translators: Shown under a permission on the Access screen. */
 		$rows['view_costs']['note'] = __( "When off: your store stops sending cost, profit and margin to this role's tills.", 'woocommerce-pos' );
+		/* translators: Shown under a permission on the Access screen. */
+		$rows['orders_page']['note'] = __( "The till keeps the data. For a real limit, switch off See other cashiers' sales.", 'woocommerce-pos' );
+		/* translators: Shown under a permission on the Access screen. */
+		$rows['customers_page']['note'] = __( 'The till keeps the data. To withhold contact details, switch off See customer contact details.', 'woocommerce-pos' );
 		return $rows;
 	}
 

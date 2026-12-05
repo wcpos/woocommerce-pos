@@ -48,6 +48,10 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 				'manage_woocommerce_pos_closures',
 				'reassign_woocommerce_pos_sales',
 				'view_woocommerce_pos_costs',
+				'view_woocommerce_pos_settings',
+				'view_woocommerce_pos_health',
+				'view_woocommerce_pos_orders_page',
+				'view_woocommerce_pos_customers_page',
 			),
 			'wc' => array(
 				$customer_create_cap,
@@ -125,6 +129,10 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 			'edit_others_shop_coupons'     => true,
 			'manage_product_terms'         => true,
 			'view_woocommerce_pos_costs'   => true,
+			'view_woocommerce_pos_settings'       => true,
+			'view_woocommerce_pos_health'         => true,
+			'view_woocommerce_pos_orders_page'    => true,
+			'view_woocommerce_pos_customers_page' => true,
 		);
 
 		$expected = array(
@@ -150,6 +158,10 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 				'edit_private_wcpos_stores',
 				'edit_published_wcpos_stores',
 				'view_woocommerce_pos_costs',
+				'view_woocommerce_pos_settings',
+				'view_woocommerce_pos_health',
+				'view_woocommerce_pos_orders_page',
+				'view_woocommerce_pos_customers_page',
 			),
 			'shop_manager'  => array(
 				'manage_woocommerce_pos',
@@ -159,6 +171,10 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 				'manage_woocommerce_pos_closures',
 				'reassign_woocommerce_pos_sales',
 				'view_woocommerce_pos_costs',
+				'view_woocommerce_pos_settings',
+				'view_woocommerce_pos_health',
+				'view_woocommerce_pos_orders_page',
+				'view_woocommerce_pos_customers_page',
 			),
 		);
 		$actual = Activator::role_capability_definition();
@@ -222,6 +238,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 			'use_pos', 'manage_settings', 'reassign_sales', 'add_customer', 'edit_customer',
 			'edit_products', 'delete_products', 'view_costs', 'manage_coupons', 'delete_coupons',
 			'manage_categories', 'manage_cash', 'approve_variance', 'reports',
+			'pos_settings', 'health', 'orders_page', 'customers_page',
 		);
 
 		$table = Permission_Registry::access_screen();
@@ -281,6 +298,36 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 		$this->assertSame( '2.2.0', $entry['introduced'] );
 		$this->assertNull( $entry['split_from'] );
 		$this->assertSame( 'See cost, profit and margin', Permission_Registry::rows()['view_costs']['label'] );
+	}
+
+	/** Page permissions expose their enforcement tier and limitations on the Access screen. */
+	public function test_page_permissions_are_page_rows_introduced_in_two_point_two(): void {
+		$expected = array(
+			'view_woocommerce_pos_settings'       => array( 'pos_settings', 'store', 'POS settings' ),
+			'view_woocommerce_pos_health'         => array( 'health', 'store', 'Store health and logs' ),
+			'view_woocommerce_pos_orders_page'    => array( 'orders_page', 'till', 'Orders' ),
+			'view_woocommerce_pos_customers_page' => array( 'customers_page', 'till', 'Customers' ),
+		);
+
+		$entries = array_column( Permission_Registry::entries(), null, 'capability' );
+		$rows    = array_column( Permission_Registry::access_screen()['rows'], null, 'id' );
+
+		foreach ( $expected as $capability => list( $row, $tier, $label ) ) {
+			$entry = $entries[ $capability ];
+			$this->assertSame( $row, $entry['row'] );
+			$this->assertSame( 'pages', $entry['group'] );
+			$this->assertSame( 'page', $entry['kind'] );
+			$this->assertSame( $tier, $entry['tier'] );
+			$this->assertSame( array( 'administrator', 'shop_manager', 'cashier' ), $entry['defaults'] );
+			$this->assertSame( '2.2.0', $entry['introduced'] );
+			$this->assertSame( null, $entry['split_from'] );
+			$this->assertSame( $label, $rows[ $row ]['label'] );
+		}
+		$this->assertSame( null, $rows['pos_settings']['note'] );
+		$this->assertSame( null, $rows['health']['note'] );
+		$this->assertSame( "The till keeps the data. For a real limit, switch off See other cashiers' sales.", $rows['orders_page']['note'] );
+		$this->assertSame( 'The till keeps the data. To withhold contact details, switch off See customer contact details.', $rows['customers_page']['note'] );
+		$this->assertSame( 'till', $rows['orders_page']['tier'] );
 	}
 
 	/** A capability exposed by an extension is served when the cashier holds it. */

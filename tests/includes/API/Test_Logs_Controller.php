@@ -28,6 +28,7 @@ class Test_Logs_Controller extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function tearDown(): void {
 		global $wpdb;
+		unset( $_SERVER['HTTP_AUTHORIZATION'] );
 		$wpdb->query( "DELETE FROM {$wpdb->prefix}woocommerce_log WHERE source = 'woocommerce-pos'" );
 		delete_user_meta( get_current_user_id(), '_wcpos_logs_last_viewed' );
 		$this->clean_log_files();
@@ -98,6 +99,54 @@ class Test_Logs_Controller extends WCPOS_REST_Unit_Test_Case {
 		$response = $this->server->dispatch( $request );
 
 		$this->assertEquals( 401, $response->get_status() );
+	}
+
+	/** The WP Admin Logs screen keeps its cookie-authenticated access. */
+	public function test_get_logs_cookie_request_without_health_capability_still_allowed(): void {
+		unset( $_SERVER['HTTP_AUTHORIZATION'] );
+		$role = get_role( 'administrator' );
+		$role->remove_cap( 'view_woocommerce_pos_health' );
+		try {
+			wp_get_current_user()->get_role_caps();
+			$this->assertSame( false, current_user_can( 'view_woocommerce_pos_health' ) );
+
+			$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/logs' ) );
+
+			$this->assertSame( 200, $response->get_status() );
+		} finally {
+			$role->add_cap( 'view_woocommerce_pos_health' );
+			wp_get_current_user()->get_role_caps();
+		}
+	}
+
+	/** Managing the POS is not enough to read logs from the POS app. */
+	public function test_get_logs_token_request_without_health_capability_returns_forbidden(): void {
+		$user_id = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		$user    = get_user_by( 'id', $user_id );
+		$user->add_cap( 'access_woocommerce_pos' );
+		$user->add_cap( 'manage_woocommerce_pos' );
+		wp_set_current_user( $user_id );
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer aaa.bbb.ccc';
+
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/logs' ) );
+
+		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( 'rest_forbidden', $response->get_data()['code'] );
+	}
+
+	/** The POS app can read logs with management and health permissions. */
+	public function test_get_logs_token_request_with_health_capability_allowed(): void {
+		$user_id = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		$user    = get_user_by( 'id', $user_id );
+		$user->add_cap( 'access_woocommerce_pos' );
+		$user->add_cap( 'manage_woocommerce_pos' );
+		$user->add_cap( 'view_woocommerce_pos_health' );
+		wp_set_current_user( $user_id );
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer aaa.bbb.ccc';
+
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/logs' ) );
+
+		$this->assertSame( 200, $response->get_status() );
 	}
 
 	/**

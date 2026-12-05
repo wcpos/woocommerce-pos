@@ -425,6 +425,28 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertTrue( get_role( 'shop_manager' )->has_cap( 'view_woocommerce_pos_costs' ) );
 	}
 
+	/** Upgrading a 2.1 site grants and records the four page permissions. */
+	public function test_version_upgrade_grants_page_permissions_to_pos_roles(): void {
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		$capabilities = array(
+			'view_woocommerce_pos_settings',
+			'view_woocommerce_pos_health',
+			'view_woocommerce_pos_orders_page',
+			'view_woocommerce_pos_customers_page',
+		);
+
+		$activator->single_activate( false, false );
+
+		$marker = get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'];
+		foreach ( $capabilities as $capability ) {
+			foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
+				$this->assertSame( true, get_role( $role )->has_cap( $capability ), $role . ': ' . $capability );
+			}
+			$this->assertSame( '2.2.0', $marker[ $capability ] );
+		}
+	}
+
 	/** A grant whose marker could not be written is skipped, so a later removal sticks. */
 	public function test_failed_marker_write_cannot_regrant_removed_capability(): void {
 		$activator = new Activator();
@@ -503,19 +525,22 @@ class Test_Activator extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A 2.1 site: roles synced, the marker recording every 2.0.0 capability, no cost grant yet.
+	 * A 2.1 site: roles synced, with no grants or markers yet for the 2.2.0 capabilities.
 	 *
 	 * @param Activator $activator Activator.
 	 */
 	private function arrange_two_point_one_install( Activator $activator ): void {
 		$activator->single_activate( false );
-		foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
-			get_role( $role )->remove_cap( 'view_woocommerce_pos_costs' );
-		}
 		$synced = get_option( self::ROLE_CAPS_SYNCED_OPTION );
-		unset( $synced['_introduced']['view_woocommerce_pos_costs'] );
+		$new_caps = array_keys( $synced['_introduced'], '2.2.0', true );
+		foreach ( $new_caps as $capability ) {
+			unset( $synced['_introduced'][ $capability ] );
+		}
 		foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
-			$synced[ $role ] = array_values( array_diff( $synced[ $role ], array( 'view_woocommerce_pos_costs' ) ) );
+			foreach ( $new_caps as $capability ) {
+				get_role( $role )->remove_cap( $capability );
+			}
+			$synced[ $role ] = array_values( array_diff( $synced[ $role ], $new_caps ) );
 		}
 		update_option( self::ROLE_CAPS_SYNCED_OPTION, $synced );
 		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
