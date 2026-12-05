@@ -339,7 +339,7 @@ class Activator {
 		foreach ( $folds as $label => $legacy ) {
 			try {
 				$recreated = self::legacy_table_exists( $legacy, $label );
-			} catch ( \RuntimeException $error ) {
+			} catch ( \Throwable $error ) { // An \Error from a query hook is no proof of absence either.
 				$recreated = $error;
 			}
 			if ( false === $recreated ) {
@@ -1213,7 +1213,8 @@ class Activator {
 						'WCPOS database upgrade failed: ' . $error->getMessage(),
 						array(
 							'exception' => \get_class( $error ),
-							'file'      => $error->getFile() . ':' . $error->getLine(),
+							// Relative to the WordPress root: names the plugin without the server's layout.
+							'file'      => str_replace( wp_normalize_path( ABSPATH ), '', wp_normalize_path( $error->getFile() ) ) . ':' . $error->getLine(),
 						)
 					);
 				} finally {
@@ -1225,6 +1226,7 @@ class Activator {
 				try {
 					if ( $locked_sync_needs_upgrade && Sync_Api::SCHEMA_VERSION === get_option( Sync_Api::SCHEMA_OPTION, null ) ) {
 						( new Sync_Journal() )->register_hooks();
+						( new Sync\Visibility_Observer() )->register_hooks();
 						( new Integrity_Digest() )->register_hooks();
 					}
 				} catch ( \Throwable $error ) {

@@ -1258,6 +1258,38 @@ class Test_Activator extends WP_UnitTestCase {
 		}
 	}
 
+	/** An \Error from the legacy-table probe after the latch write restores the old latch too. */
+	public function test_closure_fold_probe_error_after_latch_write_restores_latch(): void {
+		// Arrange.
+		$fixture = $this->arrange_schema_nine_with_legacy_closures();
+		$latched = false;
+		$break   = static function ( $sql ) use ( $fixture, &$latched ) {
+			$latched = $latched || self::writes_latest_schema_latch( $sql );
+			if ( $latched && false !== strpos( $sql, "SHOW TABLES LIKE '" . $GLOBALS['wpdb']->esc_like( $fixture['legacy'] ) . "'" ) ) {
+				throw new \Error( 'Simulated third-party fatal' );
+			}
+			return $sql;
+		};
+		add_filter( 'query', $break );
+		try {
+			// Act.
+			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, '9' );
+			try {
+				( new Activator() )->install_sync_schema();
+				$this->fail( 'Expected the probe \Error to reach the caller.' );
+			} catch ( \Error $error ) {
+				$this->assertSame( 'Simulated third-party fatal', $error->getMessage() );
+			}
+
+			// Assert.
+			$this->assertTrue( $latched );
+			$this->assertSame( '9', get_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION ) );
+		} finally {
+			remove_filter( 'query', $break );
+			$this->restore_closure_schema( $fixture );
+		}
+	}
+
 	/** A failed legacy-table probe after the latch write is not absence: the old latch is restored. */
 	public function test_closure_fold_failed_probe_after_latch_write_restores_latch(): void {
 		// Arrange.

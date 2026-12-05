@@ -570,6 +570,50 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 	}
 
 	/**
+	 * Hiding a record in the request that ran the schema upgrade still tombstones it: Init skipped the
+	 * visibility observer on the old latch, so the upgrade registers it with the journal and digest.
+	 */
+	public function test_version_check_registers_visibility_observer_after_sync_schema_upgrade(): void {
+		$original_observers = $this->detach_sync_observers();
+
+		try {
+			update_option( 'woocommerce_pos_db_version', \WCPOS\WooCommercePOS\VERSION );
+			update_option( Api::SCHEMA_OPTION, '4', false );
+			delete_option( 'woocommerce_pos_db_upgrade_lock.lock' );
+			remove_all_actions( 'woocommerce_init' );
+			$product_id = ProductHelper::create_simple_product()->get_id();
+			update_option( 'woocommerce_pos_settings_general', array( 'pos_only_products' => true ), false );
+
+			$activator     = new Activator();
+			$reflection    = new \ReflectionClass( $activator );
+			$version_check = $reflection->getMethod( 'version_check' );
+			$version_check->setAccessible( true );
+			$version_check->invoke( $activator );
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+			$journal = new Sync_Journal();
+			$cursor  = $journal->head_sequence();
+
+			\WCPOS\WooCommercePOS\Services\Settings::instance()->update_visibility_settings(
+				array(
+					'post_type'  => 'products',
+					'visibility' => 'online_only',
+					'ids'        => array( $product_id ),
+				)
+			);
+
+			$rows = $journal->page( array( 'product' ), $cursor, 100 )['rows'];
+			$this->assertSame( array( array( $product_id, 1 ) ), array_map( static fn( array $row ): array => array( (int) $row['object_id'], (int) $row['deleted'] ), $rows ) );
+		} finally {
+			$this->detach_sync_observers();
+			delete_option( \WCPOS\WooCommercePOS\Sync\Pos_Visibility::OPTION );
+			delete_option( 'woocommerce_pos_settings_general' );
+			foreach ( $original_observers as $observer ) {
+				add_filter( $observer['hook'], $observer['callback'], $observer['priority'], $observer['accepted_args'] );
+			}
+		}
+	}
+
+	/**
 	 * The schema upgrade clears the retired legacy purge cron — its class is
 	 * gone, so a surviving recurring event would fire an unhandled hook forever.
 	 */
@@ -596,7 +640,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			foreach ( $hook->callbacks as $priority => $callbacks ) {
 				foreach ( $callbacks as $callback ) {
 					$function = $callback['function'];
-					if ( ! \is_array( $function ) || ! isset( $function[0] ) || ( ! $function[0] instanceof Sync_Journal && ! $function[0] instanceof Integrity_Digest ) ) {
+					if ( ! \is_array( $function ) || ! isset( $function[0] ) || ( ! $function[0] instanceof Sync_Journal && ! $function[0] instanceof Integrity_Digest && ! $function[0] instanceof \WCPOS\WooCommercePOS\Sync\Visibility_Observer ) ) {
 						continue;
 					}
 
