@@ -272,6 +272,47 @@ class Test_Order_Meta_Store extends WC_Unit_Test_Case {
 		$this->assertSame( array( 'Late fee' ), array_values( array_map( fn( $item ) => $item->get_name(), $fresh->get_items( 'fee' ) ) ) );
 	}
 
+	/** A fresh read sees line totals another request changed on items this request already read. */
+	public function test_fresh_reads_item_totals_changed_after_the_items_were_read(): void {
+		// Arrange.
+		global $wpdb;
+		$order = wc_create_order();
+		$fee   = new \WC_Order_Item_Fee();
+		$fee->set_name( 'Fee' );
+		$fee->set_total( '10' );
+		$order->add_item( $fee );
+		$line = new \WC_Order_Item_Product();
+		$line->set_name( 'Line' );
+		$line->set_quantity( 1 );
+		$line->set_subtotal( '20' );
+		$line->set_total( '20' );
+		$order->add_item( $line );
+		$order->save();
+		$id   = $order->get_id();
+		$read = wc_get_order( $id );
+		$this->assertSame( array( '10', '20' ), $this->totals( $read ), 'Precondition: this request has read the items.' );
+		$changed = array(
+			$fee->get_id()  => '25',
+			$line->get_id() => '30',
+		);
+		foreach ( $changed as $item_id => $total ) {
+			$wpdb->update(
+				$wpdb->prefix . 'woocommerce_order_itemmeta',
+				array( 'meta_value' => $total ), // phpcs:ignore WordPress.DB.SlowDBQuery -- Test fixture.
+				array(
+					'order_item_id' => $item_id,
+					'meta_key'      => '_line_total', // phpcs:ignore WordPress.DB.SlowDBQuery -- Test fixture.
+				)
+			);
+		}
+
+		// Act.
+		$fresh = Order_Meta_Store::fresh( $id );
+
+		// Assert.
+		$this->assertSame( array( '25', '30' ), $this->totals( $fresh ) );
+	}
+
 	/** A fresh read of a refund id is the refund. */
 	public function test_fresh_refund_id_is_the_refund(): void {
 		// Arrange.
@@ -334,6 +375,15 @@ class Test_Order_Meta_Store extends WC_Unit_Test_Case {
 		} finally {
 			remove_filter( 'pre_option_' . CustomOrdersTableController::HPOS_DATASTORE_CACHING_ENABLED_OPTION, $on );
 		}
+	}
+
+	/**
+	 * The order's fee total and line-item total, as strings.
+	 *
+	 * @param \WC_Abstract_Order $order Order.
+	 */
+	private function totals( \WC_Abstract_Order $order ): array {
+		return array( (string) current( $order->get_items( 'fee' ) )->get_total(), (string) current( $order->get_items() )->get_total() );
 	}
 
 	/**

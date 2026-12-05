@@ -584,7 +584,9 @@ class Gateway_Submission {
 				Ledger::MODE_HOLD
 			);
 		} catch ( Ledger_Persistence_Exception $error ) {
-			$stored = self::reread( $order );
+			$stored = wc_get_order( $order->get_id() );
+			$stored = $stored instanceof WC_Order ? $stored : $order;
+			Order_Meta_Store::reread_meta( $stored ); // The attempt and command entries are meta.
 			$state = Attempts::of( $stored )->get( (string) $attempt_id )['fate'] ?? null;
 			$fated = null === $attempt_id || $fate === $state;
 			$gone  = null === $command_id || null === Command_Log::find( $stored, array(), $command_id );

@@ -119,8 +119,9 @@ final class Command_Log {
 			}
 		}
 		$answer = $work( $command );
-		$fresh  = is_wp_error( $answer ) ? null : \WCPOS\WooCommercePOS\Services\Order_Meta_Store::fresh( $order->get_id() );
+		$fresh  = is_wp_error( $answer ) ? null : wc_get_order( $order->get_id() );
 		if ( $fresh instanceof WC_Order ) {
+			\WCPOS\WooCommercePOS\Services\Order_Meta_Store::reread_meta( $fresh ); // Entries are meta; the write re-reads the order.
 			if ( $command->fp() !== ( self::find( $fresh, $ledger->read( $fresh ), $command->id() )['fp'] ?? null ) ) {
 				$data = $answer instanceof \WP_REST_Response ? $answer->get_data() : $answer;
 				$ledger->write( $fresh, static fn() => $data, Ledger::MODE_HOLD, $command );

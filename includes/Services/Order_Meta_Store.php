@@ -70,16 +70,35 @@ final class Order_Meta_Store {
 	}
 
 	/**
-	 * Drop every copy of one order or refund this request holds: posts and post meta, the WC_Data meta cache, the
-	 * order items, WooCommerce's OrderCache and the HPOS data-store row and meta. The next load reads storage.
+	 * Drop every copy of one order or refund this request holds: forget_meta(), plus posts, the order's item list and
+	 * each item's row and meta. The next load reads storage. Cleaning the post cache bumps the posts `last_changed` key.
 	 *
 	 * @param int $id Order or refund id.
 	 */
 	public static function forget( int $id ): void {
-		// WC_Data caches raw metadata separately from posts and OrderCache, even on posts storage.
-		wp_cache_delete( \WC_Order::generate_meta_cache_key( $id, 'orders' ), 'orders' );
+		global $wpdb;
+		self::forget_meta( $id );
 		clean_post_cache( $id );
 		wp_cache_delete( 'order-items-' . $id, 'orders' );
+		// Item totals are item meta, cached per item; the ids come from storage, since the list cache is gone.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Ids to evict, read uncached on purpose.
+		foreach ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT order_item_id FROM {$wpdb->prefix}woocommerce_order_items WHERE order_id = %d", $id ) ) as $item_id ) {
+			wp_cache_delete( 'item-' . $item_id, 'order-items' );
+			wp_cache_delete( (int) $item_id, 'order_item_meta' );
+			wp_cache_delete( \WC_Order_Item::generate_meta_cache_key( (int) $item_id, 'order-items' ), 'order-items' );
+		}
+	}
+
+	/**
+	 * Drop this request's copies of one order's or refund's meta only: the WC_Data meta cache, post meta, WooCommerce's
+	 * OrderCache and the HPOS data-store caches. For a caller that changed or reads meta alone; posts caches stay.
+	 *
+	 * @param int $id Order or refund id.
+	 */
+	public static function forget_meta( int $id ): void {
+		// WC_Data caches raw metadata separately from posts and OrderCache, even on posts storage.
+		wp_cache_delete( \WC_Order::generate_meta_cache_key( $id, 'orders' ), 'orders' );
+		wp_cache_delete( $id, 'post_meta' );
 		if ( function_exists( 'wc_get_container' ) && class_exists( \Automattic\WooCommerce\Caches\OrderCache::class ) ) {
 			wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
 		}

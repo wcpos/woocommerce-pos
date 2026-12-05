@@ -155,7 +155,7 @@ final class Receipt_Snapshot_Cleanup {
 		}
 		$order_ids = array_map( 'intval', array_unique( wp_list_pluck( $rows, 'order_id' ) ) );
 		foreach ( $order_ids as $order_id ) {
-			Order_Meta_Store::forget( $order_id );
+			Order_Meta_Store::forget_meta( $order_id );
 		}
 		return count( $rows );
 	}

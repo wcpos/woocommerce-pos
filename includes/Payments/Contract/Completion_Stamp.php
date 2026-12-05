@@ -80,14 +80,11 @@ final class Completion_Stamp {
 		Ledger::defer(
 			$order_id,
 			static function () use ( $order_id, $order_pay ): void {
-				// Meta from storage, but status and total stay this request's copy: the mint is what the gateway took when the
-				// sale was marked paid, whatever another request changed since. Not Order_Meta_Store::fresh(); see
-				// Test_Completion_Stamp::test_deferred_gateway_completion_mints_what_the_gateway_took_after_another_request_changed_the_order.
-				$order = wc_get_order( $order_id );
-				if ( $order instanceof WC_Order ) {
-					Order_Meta_Store::reread_meta( $order );
-				}
-				if ( $order instanceof WC_Order && null === Completion_History::of( $order )->standing() ) {
+				// Not Order_Meta_Store::fresh(): status and total stay this request's copy, because the mint is what the gateway
+				// took when the sale was marked paid (Test_Completion_Stamp::
+				// test_deferred_gateway_completion_mints_what_the_gateway_took_after_another_request_changed_the_order).
+				$order = self::fresh( $order_id );
+				if ( $order && null === Completion_History::of( $order )->standing() ) {
 					Attempts::reconcile( $order, 'paid' );
 					Ledger::instance()->write(
 						$order_id,
@@ -304,6 +301,23 @@ final class Completion_Stamp {
 			}
 		}
 		return $ids;
+	}
+
+	/**
+	 * The order with its meta (the completion history) re-read from storage. WooCommerce's HPOS data-store caches for
+	 * the order are dropped first, so the forced meta read is not served from them when that caching is on. Other
+	 * order fields can still come from this request's order cache.
+	 *
+	 * @param int $id Order ID.
+	 */
+	private static function fresh( int $id ): ?WC_Order {
+		\WCPOS\WooCommercePOS\Services\Order_Meta_Store::forget_datastore_cache( $id );
+		$order = wc_get_order( $id );
+		if ( ! $order instanceof WC_Order ) {
+			return null;
+		}
+		$order->read_meta_data( true );
+		return $order;
 	}
 
 	/**
