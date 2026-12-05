@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-05T15:42:25+00:00\n"
+"POT-Creation-Date: 2026-12-05T16:59:56+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -283,7 +283,7 @@ msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
 #. translators: Checkout/payment form error message title.
-#: includes/Admin/Settings.php:60
+#: includes/Admin/Settings.php:61
 #: includes/Form_Handler.php:61
 #: includes/Form_Handler.php:73
 #: includes/Form_Handler.php:136
@@ -296,7 +296,7 @@ msgstr ""
 msgid "Error"
 msgstr ""
 
-#: includes/Admin/Settings.php:61
+#: includes/Admin/Settings.php:62
 msgid "Settings failed to load, please contact support"
 msgstr ""
 
@@ -1299,6 +1299,7 @@ msgstr ""
 #. translators: POS payment gateway label shown during checkout.
 #. translators: Sample receipt label or value used in receipt template previews.
 #: includes/Gateways/Cash.php:28
+#: includes/Services/Permission_Registry.php:156
 #: includes/Services/Preview_Receipt_Builder.php:817
 #: includes/Services/Receipt_I18n_Labels.php:60
 msgid "Cash"
@@ -2051,60 +2052,89 @@ msgstr ""
 msgid "Cash payment received — amount tendered: %1$s, change given: %2$s."
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:144
-msgid "Use the POS"
-msgstr ""
-
-#: includes/Services/Permission_Registry.php:145
-msgid "Manage POS settings in WP Admin"
-msgstr ""
-
-#: includes/Services/Permission_Registry.php:146
-msgid "Open and close the register, cash in and out"
-msgstr ""
-
-#: includes/Services/Permission_Registry.php:147
-msgid "Reports"
-msgstr ""
-
-#: includes/Services/Permission_Registry.php:148
-msgid "Approve a variance or recount"
-msgstr ""
-
-#: includes/Services/Permission_Registry.php:149
-msgid "Reassign a sale's cashier"
-msgstr ""
-
-#: includes/Services/Permission_Registry.php:150
-msgid "See cost, profit and margin"
-msgstr ""
-
 #: includes/Services/Permission_Registry.php:151
-msgid "Add a customer"
+msgid "Using the POS"
 msgstr ""
 
 #: includes/Services/Permission_Registry.php:152
-msgid "Edit products"
+msgid "Selling"
 msgstr ""
 
 #: includes/Services/Permission_Registry.php:153
-msgid "Delete products"
+msgid "After the sale"
 msgstr ""
 
 #: includes/Services/Permission_Registry.php:154
-msgid "Edit a customer"
+msgid "Customers"
 msgstr ""
 
 #: includes/Services/Permission_Registry.php:155
-msgid "Manage categories"
-msgstr ""
-
-#: includes/Services/Permission_Registry.php:156
-msgid "Manage coupons"
+msgid "Products"
 msgstr ""
 
 #: includes/Services/Permission_Registry.php:157
+msgid "Pages"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:168
+msgid "Use the POS"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:169
+msgid "Manage POS settings in WP Admin"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:170
+msgid "Reassign a sale's cashier"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:171
+msgid "Add a customer"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:172
+msgid "Edit a customer"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:173
+msgid "Edit products"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:174
+msgid "Delete products"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:175
+msgid "See cost, profit and margin"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:176
+msgid "Manage coupons"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:177
 msgid "Delete coupons"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:178
+msgid "Manage categories"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:179
+msgid "Open and close the register, cash in and out"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:180
+msgid "Approve a variance or recount"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:181
+msgid "Reports"
+msgstr ""
+
+#. translators: Shown under a permission on the Access screen.
+#: includes/Services/Permission_Registry.php:191
+msgid "When off: your store stops sending cost, profit and margin to this role's tills."
 msgstr ""
 
 #: includes/Services/Permission_Rules.php:536
