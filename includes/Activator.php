@@ -1222,9 +1222,14 @@ class Activator {
 				}
 				// Init read the old schema latch and skipped the observers; once the latch is current, the
 				// rest of this request is journaled, even when a later upgrade step failed.
-				if ( $locked_sync_needs_upgrade && Sync_Api::SCHEMA_VERSION === get_option( Sync_Api::SCHEMA_OPTION, null ) ) {
-					( new Sync_Journal() )->register_hooks();
-					( new Integrity_Digest() )->register_hooks();
+				try {
+					if ( $locked_sync_needs_upgrade && Sync_Api::SCHEMA_VERSION === get_option( Sync_Api::SCHEMA_OPTION, null ) ) {
+						( new Sync_Journal() )->register_hooks();
+						( new Integrity_Digest() )->register_hooks();
+					}
+				} catch ( \Throwable $error ) {
+					// The same third-party hook can throw again on this read; never fatal the request for it.
+					Logger::error( 'WCPOS sync observers not registered after the upgrade: ' . $error->getMessage(), array( 'exception' => \get_class( $error ) ) );
 				}
 			}
 		);

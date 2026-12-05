@@ -525,6 +525,51 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 	}
 
 	/**
+	 * A schema-latch read that keeps throwing \Error fails the sync upgrade and the observer check after
+	 * it; both are logged and the request carries on with the lock released.
+	 */
+	public function test_version_check_schema_read_that_keeps_throwing_is_logged_not_fatal(): void {
+		update_option( 'woocommerce_pos_db_version', \WCPOS\WooCommercePOS\VERSION );
+		update_option( Api::SCHEMA_OPTION, '4', false );
+		delete_option( 'woocommerce_pos_db_upgrade_lock.lock' );
+		remove_all_actions( 'woocommerce_init' );
+		$throw_error = static function () {
+			throw new \Error( 'Simulated third-party fatal' );
+		};
+		$arm         = static function () use ( $throw_error ): void {
+			add_filter( 'pre_option_' . Api::SCHEMA_OPTION, $throw_error );
+		};
+		$logged      = array();
+		$capture_log = static function ( bool $enabled, string $message ) use ( &$logged ): bool {
+			$logged[] = $message;
+			return $enabled;
+		};
+		\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		add_filter( 'wcpos_logging', $capture_log, 10, 2 );
+
+		try {
+			$activator     = new Activator();
+			$reflection    = new \ReflectionClass( $activator );
+			$version_check = $reflection->getMethod( 'version_check' );
+			$version_check->setAccessible( true );
+			$version_check->invoke( $activator );
+			// Armed after version_check() read the latch, so every read inside the deferred upgrade throws.
+			add_action( 'woocommerce_init', $arm, 9 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+		} finally {
+			remove_filter( 'pre_option_' . Api::SCHEMA_OPTION, $throw_error );
+			remove_filter( 'wcpos_logging', $capture_log, 10 );
+			\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		}
+
+		$this->assertSame( '4', get_option( Api::SCHEMA_OPTION, null ) );
+		$this->assertFalse( get_option( 'woocommerce_pos_db_upgrade_lock.lock', false ) );
+		$this->assertCount( 1, array_filter( $logged, static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS database upgrade failed: Simulated third-party fatal' ) ) );
+		$this->assertCount( 1, array_filter( $logged, static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS sync observers not registered after the upgrade: Simulated third-party fatal' ) ) );
+	}
+
+	/**
 	 * The schema upgrade clears the retired legacy purge cron — its class is
 	 * gone, so a surviving recurring event would fire an unhandled hook forever.
 	 */
