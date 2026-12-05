@@ -1198,17 +1198,14 @@ class Activator {
 					if ( $locked_plugin_needs_upgrade ) {
 						( new Lifecycle_Events() )->record_upgrade( $locked_old, VERSION );
 					}
-					if ( $locked_sync_needs_upgrade && Sync_Api::SCHEMA_VERSION === get_option( Sync_Api::SCHEMA_OPTION, null ) ) {
-						( new Sync_Journal() )->register_hooks();
-						( new Integrity_Digest() )->register_hooks();
-					}
 				} catch ( \Throwable $error ) {
 					// Any Throwable, not only RuntimeException: an \Error from a third-party hook inside a
 					// migration would otherwise fatal this request with the latch already bumped, so the
 					// remaining update files would never run. Re-throwing would fatal every request until
-					// the database is fixed. The schema latch keeps its old value on its own; the
-					// plugin-version latch was bumped above, so put it back too, or a failed fiscal-store
-					// install after the versioned files would never be re-detected.
+					// the database is fixed. The schema latch is written only once the sync store is
+					// verified, so a failure before that keeps its old value; the plugin-version latch was
+					// bumped above, so put it back too, or a failed fiscal-store install after the
+					// versioned files would never be re-detected.
 					if ( $locked_plugin_needs_upgrade ) {
 						update_option( 'woocommerce_pos_db_version', $locked_old );
 					}
@@ -1222,6 +1219,12 @@ class Activator {
 				} finally {
 					$release_lock();
 					remove_action( 'shutdown', $release_lock );
+				}
+				// Init read the old schema latch and skipped the observers; once the latch is current, the
+				// rest of this request is journaled, even when a later upgrade step failed.
+				if ( $locked_sync_needs_upgrade && Sync_Api::SCHEMA_VERSION === get_option( Sync_Api::SCHEMA_OPTION, null ) ) {
+					( new Sync_Journal() )->register_hooks();
+					( new Integrity_Digest() )->register_hooks();
 				}
 			}
 		);

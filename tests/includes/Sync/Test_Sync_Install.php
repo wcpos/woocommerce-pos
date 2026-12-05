@@ -484,6 +484,47 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 	}
 
 	/**
+	 * An \Error after the schema latch is written still leaves the sync observers registered, so the rest
+	 * of the request is journaled: Init read the old latch and skipped them.
+	 */
+	public function test_version_check_error_after_schema_latch_still_registers_observers(): void {
+		$original_observers = $this->detach_sync_observers();
+		$throw_error        = static function () {
+			throw new \Error( 'Simulated third-party fatal' );
+		};
+
+		try {
+			update_option( 'woocommerce_pos_db_version', \WCPOS\WooCommercePOS\VERSION );
+			update_option( Api::SCHEMA_OPTION, '4', false );
+			delete_option( 'woocommerce_pos_db_upgrade_lock.lock' );
+			remove_all_actions( 'woocommerce_init' );
+			// Read only after install_sync_schema() latched the schema, inside db_upgrade().
+			add_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Admin\Permalink::DB_KEY, $throw_error );
+
+			$activator     = new Activator();
+			$reflection    = new \ReflectionClass( $activator );
+			$version_check = $reflection->getMethod( 'version_check' );
+			$version_check->setAccessible( true );
+			$version_check->invoke( $activator );
+
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+			remove_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Admin\Permalink::DB_KEY, $throw_error );
+			$product_id = ProductHelper::create_simple_product()->get_id();
+
+			$this->assertSame( Api::SCHEMA_VERSION, get_option( Api::SCHEMA_OPTION, null ) );
+			$this->assertFalse( get_option( 'woocommerce_pos_db_upgrade_lock.lock', false ) );
+			$this->assertGreaterThan( 0, ( new Sync_Journal() )->head_sequence( array( 'product' ) ) );
+			$this->assertArrayHasKey( $product_id, ( new Digest_Index() )->read_digests( 'products', array( $product_id ) ) );
+		} finally {
+			remove_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Admin\Permalink::DB_KEY, $throw_error );
+			$this->detach_sync_observers();
+			foreach ( $original_observers as $observer ) {
+				add_filter( $observer['hook'], $observer['callback'], $observer['priority'], $observer['accepted_args'] );
+			}
+		}
+	}
+
+	/**
 	 * The schema upgrade clears the retired legacy purge cron — its class is
 	 * gone, so a surviving recurring event would fire an unhandled hook forever.
 	 */
