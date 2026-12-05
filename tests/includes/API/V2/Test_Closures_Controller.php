@@ -17,11 +17,12 @@ use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 class Test_Closures_Controller extends WCPOS_REST_Unit_Test_Case {
 	use Closure_Test_Fixture;
 
-	/** Grant write capabilities for the happy-path fixture. */
+	/** Grant write capabilities and the expected cash for the happy-path fixture. */
 	public function setUp(): void {
 		parent::setUp();
 		wp_get_current_user()->add_cap( 'manage_woocommerce_pos_cash' );
 		wp_get_current_user()->add_cap( 'manage_woocommerce_pos_closures' );
+		wp_get_current_user()->add_cap( 'view_woocommerce_pos_expected_cash' );
 	}
 
 	/** Dispatch a write.
@@ -1712,7 +1713,7 @@ class Test_Closures_Controller extends WCPOS_REST_Unit_Test_Case {
 		// perpetual totals are report figures (closure-as-ruled §Storage) and do not.
 		$this->assertSame( 1, $row['number'] );
 		$this->assertArrayNotHasKey( 'perpetual_sales_total', $row );
-		$cashier->add_cap( 'view_woocommerce_pos_reports' );
+		$cashier->add_cap( 'view_woocommerce_pos_expected_cash' );
 		// wp_set_current_user() is a no-op for the same id; re-set so the cached caps reload.
 		wp_set_current_user( 0 );
 		wp_set_current_user( $cashier->ID );
@@ -1750,7 +1751,7 @@ class Test_Closures_Controller extends WCPOS_REST_Unit_Test_Case {
 			}
 		}
 		$manager = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
-		foreach ( array( 'access_woocommerce_pos', 'manage_woocommerce_pos_cash', 'view_woocommerce_pos_reports' ) as $cap ) {
+		foreach ( array( 'access_woocommerce_pos', 'manage_woocommerce_pos_cash', 'view_woocommerce_pos_expected_cash' ) as $cap ) {
 			$manager->add_cap( $cap );
 		}
 		wp_set_current_user( $manager->ID );
@@ -1758,6 +1759,63 @@ class Test_Closures_Controller extends WCPOS_REST_Unit_Test_Case {
 		foreach ( array_merge( $stripped, $kept ) as $field ) {
 			$this->assertArrayHasKey( $field, $full, 'manager: ' . $field );
 		}
+	}
+
+	/** A closure read needs reports; its expected side also needs the expected cash. */
+	public function test_closure_read_with_reports_follows_the_expected_cash_capability(): void {
+		// Arrange.
+		$session = $this->closure_session();
+		$id = $this->post( 'closures', $this->body( $session ) )->get_data()['id'];
+		$reader = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$reader->add_cap( 'access_woocommerce_pos' );
+		$reader->add_cap( 'view_woocommerce_pos_reports' );
+		wp_set_current_user( $reader->ID );
+
+		// Act.
+		$blind = $this->get( 'closures/' . $id );
+		$reader->add_cap( 'view_woocommerce_pos_expected_cash' );
+		// wp_set_current_user() is a no-op for the same id; re-set so the cached caps reload.
+		wp_set_current_user( 0 );
+		wp_set_current_user( $reader->ID );
+		$sighted = $this->get( 'closures/' . $id );
+
+		// Assert.
+		$this->assertSame( 200, $blind->get_status() );
+		foreach ( array( 'expected', 'variance' ) as $field ) {
+			$this->assertArrayNotHasKey( $field, $blind->get_data(), $field );
+		}
+		foreach ( array( 'counted', 'number', 'closed_by' ) as $field ) {
+			$this->assertArrayHasKey( $field, $blind->get_data(), $field );
+		}
+		$this->assertSame( 200, $sighted->get_status() );
+		foreach ( array( 'expected', 'variance', 'counted' ) as $field ) {
+			$this->assertArrayHasKey( $field, $sighted->get_data(), $field );
+		}
+	}
+
+	/** A print hands over the expected figures, so reports alone do not print a closure. */
+	public function test_closure_print_without_expected_cash_is_forbidden(): void {
+		// Arrange.
+		$id = $this->post( 'closures', $this->body( $this->closure_session() ) )->get_data()['id'];
+		$cashier = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		foreach ( array( 'access_woocommerce_pos', 'manage_woocommerce_pos_cash', 'view_woocommerce_pos_reports' ) as $cap ) {
+			$cashier->add_cap( $cap );
+		}
+		wp_set_current_user( $cashier->ID );
+
+		// Act.
+		$refused = $this->post( 'closures/' . $id . '/print', array() );
+		$cashier->add_cap( 'view_woocommerce_pos_expected_cash' );
+		// wp_set_current_user() is a no-op for the same id; re-set so the cached caps reload.
+		wp_set_current_user( 0 );
+		wp_set_current_user( $cashier->ID );
+		$printed = $this->post( 'closures/' . $id . '/print', array() );
+
+		// Assert.
+		$this->assertSame( 403, $refused->get_status() );
+		$this->assertSame( 'rest_forbidden', $refused->get_data()['code'] );
+		$this->assertSame( 200, $printed->get_status() );
+		$this->assertSame( 1, $printed->get_data()['print_count'] );
 	}
 
 	/** List filters paging and register counters. */

@@ -81,9 +81,11 @@ class Closures_Controller extends \WP_REST_Controller {
 			// Writing the document is a cash duty; reading it back is also a report.
 			$required[] = 'view_woocommerce_pos_reports';
 		}
-		// A print hands over the figures, so a blind cashier may write a closure but never print one.
+		// A print hands over the expected figures, so it is a report that also needs view_woocommerce_pos_expected_cash:
+		// a blind cashier may write a closure but never print one.
 		if ( '/print' === substr( $route, -6 ) ) {
 			$required[] = 'view_woocommerce_pos_reports';
+			$required[] = 'view_woocommerce_pos_expected_cash';
 		}
 		if ( '/wcpos/v2/closures/export' === $route ) {
 			$required[] = 'manage_woocommerce_pos';
@@ -100,15 +102,15 @@ class Closures_Controller extends \WP_REST_Controller {
 	 *
 	 * An id-only create is an idempotent replay that returns the stored row, so without this
 	 * a cashier holding only the cash capability could read any closure by replaying its id.
-	 * Every expected-side figure is report-only: expectations, variance, period and perpetual
-	 * totals, breakdowns and findings (which carry the approval variance). The till's own
+	 * Every expected-side figure needs view_woocommerce_pos_expected_cash: expectations, variance,
+	 * period and perpetual totals, breakdowns and findings (which carry the approval variance). The till's own
 	 * facts and the counters it needs to mint its next number are not figures and stay.
 	 *
 	 * @param array|null $row Closure row.
 	 * @return array|null
 	 */
 	public static function visible( $row ) {
-		if ( ! is_array( $row ) || current_user_can( 'view_woocommerce_pos_reports' ) ) {
+		if ( ! is_array( $row ) || current_user_can( 'view_woocommerce_pos_expected_cash' ) ) {
 			return $row;
 		}
 		// A carried count is server-derived, not the blind cashier's own count.
