@@ -413,7 +413,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 	/** Page permissions expose their enforcement tier and limitations on the Access screen. */
 	public function test_page_permissions_are_page_rows_introduced_in_two_point_two(): void {
 		$expected = array(
-			'view_woocommerce_pos_settings'       => array( 'pos_settings', 'store', 'POS settings' ),
+			'view_woocommerce_pos_settings'       => array( 'pos_settings', 'till', 'POS settings' ),
 			'view_woocommerce_pos_health'         => array( 'health', 'store', 'Store health and logs' ),
 			'view_woocommerce_pos_orders_page'    => array( 'orders_page', 'till', 'Orders' ),
 			'view_woocommerce_pos_customers_page' => array( 'customers_page', 'till', 'Customers' ),

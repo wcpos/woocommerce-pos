@@ -109,7 +109,7 @@ final class Permission_Registry {
 				'row'        => 'pos_settings',
 				'group'      => 'pages',
 				'kind'       => 'page',
-				'tier'       => 'store',
+				'tier'       => 'till',
 				'defaults'   => $all,
 				'introduced' => '2.2.0',
 				'split_from' => null,
