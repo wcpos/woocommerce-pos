@@ -1185,15 +1185,23 @@ class Activator {
 						( new Sync_Journal() )->register_hooks();
 						( new Integrity_Digest() )->register_hooks();
 					}
-				} catch ( \RuntimeException $error ) {
-					// Re-throwing would fatal every request until the database is fixed. The schema
-					// latch keeps its old value on its own; the plugin-version latch was bumped above,
-					// so put it back too, or a failed fiscal-store install after the versioned files
-					// would never be re-detected and the fiscal schema would stay stale for good.
+				} catch ( \Throwable $error ) {
+					// Any Throwable, not only RuntimeException: an \Error from a third-party hook inside a
+					// migration would otherwise fatal this request with the latch already bumped, so the
+					// remaining update files would never run. Re-throwing would fatal every request until
+					// the database is fixed. The schema latch keeps its old value on its own; the
+					// plugin-version latch was bumped above, so put it back too, or a failed fiscal-store
+					// install after the versioned files would never be re-detected.
 					if ( $locked_plugin_needs_upgrade ) {
 						update_option( 'woocommerce_pos_db_version', $locked_old );
 					}
-					Logger::error( 'WCPOS database upgrade failed: ' . $error->getMessage() );
+					Logger::error(
+						'WCPOS database upgrade failed: ' . $error->getMessage(),
+						array(
+							'exception' => \get_class( $error ),
+							'file'      => $error->getFile() . ':' . $error->getLine(),
+						)
+					);
 				} finally {
 					$release_lock();
 					remove_action( 'shutdown', $release_lock );

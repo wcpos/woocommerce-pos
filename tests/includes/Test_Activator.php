@@ -667,6 +667,53 @@ class Test_Activator extends WP_UnitTestCase {
 		);
 	}
 
+	/**
+	 * An \Error from a third-party hook inside the deferred upgrade is logged, not fatal: the
+	 * plugin-version latch is put back so the next request retries, and the lock is released.
+	 *
+	 * @covers ::version_check
+	 */
+	public function test_deferred_upgrade_when_a_hook_throws_error_restores_latch_logs_and_releases_lock(): void {
+		update_option( self::DB_VERSION_OPTION, '2.0.0' );
+
+		$activator     = new Activator();
+		$reflection    = new ReflectionClass( $activator );
+		$version_check = $reflection->getMethod( 'version_check' );
+		$version_check->setAccessible( true );
+		$version_check->invoke( $activator );
+
+		// Armed after version_check() read the schema latch, so the throw lands inside db_upgrade().
+		$throw_error = static function () {
+			throw new \Error( 'Simulated third-party fatal' );
+		};
+		$arm         = static function () use ( $throw_error ): void {
+			add_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, $throw_error );
+		};
+		add_action( 'woocommerce_init', $arm, 9 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+
+		$logged      = array();
+		$capture_log = static function ( bool $enabled, string $message ) use ( &$logged ): bool {
+			$logged[] = $message;
+			return $enabled;
+		};
+		\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		add_filter( 'wcpos_logging', $capture_log, 10, 2 );
+
+		try {
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+		} finally {
+			remove_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, $throw_error );
+			remove_filter( 'wcpos_logging', $capture_log, 10 );
+			\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		}
+
+		$this->assertSame( '2.0.0', get_option( self::DB_VERSION_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+		$failures = array_values( array_filter( $logged, static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS database upgrade failed: Simulated third-party fatal' ) ) );
+		$this->assertCount( 1, $failures );
+		$this->assertStringContainsString( '"exception":"Error"', $failures[0] );
+	}
+
 	/** Both activation and the versioned upgrade install the missing session table, and never a movements table. */
 	public function test_activation_and_upgrade_install_session_table_without_movement_table(): void {
 		global $wpdb;
