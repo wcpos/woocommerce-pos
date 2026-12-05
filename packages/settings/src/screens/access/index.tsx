@@ -110,7 +110,7 @@ function Access() {
 	);
 
 	const documentationLink = (
-		<a href="https://docs.wcpos.com/settings/wp-admin/access" target="_blank" rel="noreferrer" />
+		<a href="https://docs.wcpos.com/manage-store/staff-permissions" target="_blank" rel="noreferrer" />
 	);
 
 	return (
@@ -317,7 +317,7 @@ function Access() {
 																			<span className="wcpos:text-gray-500">{row.note} </span>
 																		)}
 																		<a
-																			href="https://docs.wcpos.com/settings/wp-admin/access"
+																			href="https://docs.wcpos.com/manage-store/staff-permissions/enforced-or-hidden"
 																			target="_blank"
 																			rel="noreferrer"
 																			className="wcpos:whitespace-nowrap wcpos:text-wp-admin-theme-color wcpos:hover:underline"

@@ -183,7 +183,7 @@ describe('Access screen notice', () => {
 
 		expect(screen.getByRole('link', { name: 'documentation' })).toHaveAttribute(
 			'href',
-			'https://docs.wcpos.com/settings/wp-admin/access'
+			'https://docs.wcpos.com/manage-store/staff-permissions'
 		);
 	});
 
@@ -351,7 +351,7 @@ describe('Access screen promise table', () => {
 		expect(line).toHaveTextContent('Only hidden at the till. The till keeps the data.');
 		expect(within(line).getByRole('link', { name: 'Learn more' })).toHaveAttribute(
 			'href',
-			'https://docs.wcpos.com/settings/wp-admin/access'
+			'https://docs.wcpos.com/manage-store/staff-permissions/enforced-or-hidden'
 		);
 		expect(screen.queryByTestId('access-row-line-edit_products')).not.toBeInTheDocument();
 	});
