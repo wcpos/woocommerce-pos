@@ -238,6 +238,7 @@ final class Session_Figures {
 			} finally {
 				unset( $refund );
 				Order_Meta_Store::forget( $id );
+				Order_Meta_Store::forget( (int) $this->refund_records()[ $id ]['parent_id'] );
 			}
 		}
 		$this->memo['tax_rates'] = $rates;
@@ -615,6 +616,7 @@ final class Session_Figures {
 			}
 			unset( $refund, $stored );
 			Order_Meta_Store::forget( $id );
+			Order_Meta_Store::forget( (int) $record['parent_id'] );
 		}
 	}
 
@@ -890,6 +892,8 @@ final class Session_Figures {
 		$result = array();
 		foreach ( $ids as $id ) {
 			$refund = wc_get_order( $id );
+			// Loading a refund also caches its parent's meta, which holds the parent's whole ledger.
+			$parent_id = $refund instanceof \WC_Order_Refund ? $refund->get_parent_id() : 0;
 			try {
 				if ( ! $refund instanceof \WC_Order_Refund ) {
 					throw new \RuntimeException( 'Session refund could not be read.' );
@@ -905,6 +909,9 @@ final class Session_Figures {
 			} finally {
 				unset( $refund );
 				Order_Meta_Store::forget( $id );
+				if ( $parent_id > 0 ) {
+					Order_Meta_Store::forget( $parent_id );
+				}
 			}
 		}
 		$this->memo['refund_records'] = $result;
