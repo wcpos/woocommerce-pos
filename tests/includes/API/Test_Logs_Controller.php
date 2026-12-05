@@ -110,7 +110,7 @@ class Test_Logs_Controller extends WCPOS_REST_Unit_Test_Case {
 			wp_get_current_user()->get_role_caps();
 			$this->assertSame( false, current_user_can( 'view_woocommerce_pos_health' ) );
 
-			$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/logs' ) );
+			$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/logs' ) );
 
 			$this->assertSame( 200, $response->get_status() );
 		} finally {
@@ -128,7 +128,7 @@ class Test_Logs_Controller extends WCPOS_REST_Unit_Test_Case {
 		wp_set_current_user( $user_id );
 		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer aaa.bbb.ccc';
 
-		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/logs' ) );
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/logs' ) );
 
 		$this->assertSame( 403, $response->get_status() );
 		$this->assertSame( 'rest_forbidden', $response->get_data()['code'] );
@@ -144,7 +144,7 @@ class Test_Logs_Controller extends WCPOS_REST_Unit_Test_Case {
 		wp_set_current_user( $user_id );
 		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer aaa.bbb.ccc';
 
-		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/logs' ) );
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/logs' ) );
 
 		$this->assertSame( 200, $response->get_status() );
 	}
