@@ -414,7 +414,14 @@ class Activator {
 		}
 
 		if ( $locked_plugin_needs_upgrade ) {
-			Font_Pack_Loader::schedule( true );
+			// Action Scheduler's store is ready only from init priority 1. Scheduling here at
+			// plugins_loaded would return 0 and lose the refresh.
+			add_action(
+				'init',
+				static function (): void {
+					Font_Pack_Loader::schedule( true );
+				}
+			);
 			Services\Settings::bump_versions();
 		}
 
