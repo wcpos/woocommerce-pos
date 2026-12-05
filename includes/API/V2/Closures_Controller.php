@@ -89,6 +89,8 @@ class Closures_Controller extends \WP_REST_Controller {
 		}
 		if ( '/wcpos/v2/closures/export' === $route ) {
 			$required[] = 'manage_woocommerce_pos';
+			// The CSV carries expected figures, and its fixed columns cannot be stripped one by one.
+			$required[] = 'view_woocommerce_pos_expected_cash';
 		}
 		foreach ( $required as $cap ) {
 			if ( ! current_user_can( $cap ) ) {
@@ -105,6 +107,7 @@ class Closures_Controller extends \WP_REST_Controller {
 	 * Every expected-side figure needs view_woocommerce_pos_expected_cash: expectations, variance,
 	 * period and perpetual totals, breakdowns and findings (which carry the approval variance). The till's own
 	 * facts and the counters it needs to mint its next number are not figures and stay.
+	 * Corrections keep only a recount's own count.
 	 *
 	 * @param array|null $row Closure row.
 	 * @return array|null
@@ -112,6 +115,13 @@ class Closures_Controller extends \WP_REST_Controller {
 	public static function visible( $row ) {
 		if ( ! is_array( $row ) || current_user_can( 'view_woocommerce_pos_expected_cash' ) ) {
 			return $row;
+		}
+		if ( is_array( $row['corrections'] ?? null ) ) {
+			foreach ( $row['corrections'] as $index => $correction ) {
+				$row['corrections'][ $index ]['figures'] = array_key_exists( 'counted', $correction['figures'] )
+					? array( 'counted' => $correction['figures']['counted'] )
+					: new \stdClass();
+			}
 		}
 		// A carried count is server-derived, not the blind cashier's own count.
 		if ( 'store_switch' === ( $row['reason'] ?? null ) ) {
