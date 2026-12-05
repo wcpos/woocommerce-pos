@@ -257,6 +257,9 @@ final class Attempts {
 			return null; // Busy: the holder or the next sweep asks.
 		}
 		try {
+			// Not Order_Meta_Store::fresh(): status and total stay this request's copy, read exactly so, because a `paid` mint
+			// is what the gateway took when the sale was marked paid (Test_Completion_Stamp::
+			// test_deferred_gateway_completion_mints_what_the_gateway_took_after_another_request_changed_the_order).
 			\WCPOS\WooCommercePOS\Services\Order_Meta_Store::forget_datastore_cache( $id );
 			$fresh = wc_get_order( $id );
 			if ( $fresh instanceof WC_Order ) {

@@ -379,7 +379,7 @@ final class Session_Figures {
 			} finally {
 				// Completion_History also holds the order; release it before loading the next one.
 				unset( $order, $history );
-				self::forget_order( $id );
+				Order_Meta_Store::forget( $id );
 			}
 		}
 		$this->memo['facts'] = $facts;
@@ -417,7 +417,7 @@ final class Session_Figures {
 				}
 			} finally {
 				unset( $order, $item );
-				self::forget_order( $id );
+				Order_Meta_Store::forget( $id );
 			}
 		}
 		$this->memo['sale_facts'] = $facts;
@@ -611,28 +611,13 @@ final class Session_Figures {
 				}
 			}
 			foreach ( array_unique( array_map( 'intval', $ids ) ) as $id ) {
-				self::forget_order( $id );
+				Order_Meta_Store::forget( $id );
 			}
 		}
 		foreach ( $this->locked_orders as $order_id ) {
 			Order_Lock::instance()->release( $order_id );
 		}
 		$this->locked_orders = array();
-	}
-
-	/** Evict one order or refund from every WooCommerce cache so the next read hits storage.
-	 *
-	 * @param int $id Order or refund id.
-	 */
-	private static function forget_order( int $id ): void {
-		// WC_Data caches raw metadata separately from posts and OrderCache, even on CPT.
-		wp_cache_delete( \WC_Order::generate_meta_cache_key( $id, 'orders' ), 'orders' );
-		clean_post_cache( $id );
-		wp_cache_delete( 'order-items-' . $id, 'orders' );
-		if ( function_exists( 'wc_get_container' ) && class_exists( \Automattic\WooCommerce\Caches\OrderCache::class ) ) {
-			wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
-		}
-		Order_Meta_Store::forget_datastore_cache( $id );
 	}
 
 	/** Whether this closure counted the row, never inferred from clocks.
@@ -662,7 +647,7 @@ final class Session_Figures {
 	public static function late_legs( \WC_Order $order, array $closure ): array {
 		// A caller can still hold the object loaded before the closure stamped it.
 		$order = clone $order;
-		$order->read_meta_data( true );
+		Order_Meta_Store::reread_meta( $order );
 		return array_values(
 			array_filter(
 				Ledger::instance()->read( $order ),

@@ -96,7 +96,7 @@ final class Receipt_Print_Counter {
 			throw new Print_Counter_Busy_Exception( 'The receipt print counter is busy for this order.' );
 		}
 		try {
-			$order->read_meta_data( true );
+			Order_Meta_Store::reread_meta( $order );
 			return $work( (int) $order->get_meta( '_wcpos_receipt_print_count' ) + 1 );
 		} finally {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) );

@@ -7,11 +7,17 @@
 
 namespace WCPOS\WooCommercePOS\Tests\Services;
 
+use Automattic\WooCommerce\Caches\OrderCache;
+use Automattic\WooCommerce\Internal\DataStores\Orders\CustomOrdersTableController;
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\ProductHelper;
+use Automattic\WooCommerce\Utilities\OrderUtil;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_Stamp;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
+use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 use WCPOS\WooCommercePOS\Services\Session_Figures;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WCPOS\WooCommercePOS\Tests\Helpers\Ledger_Seed;
@@ -826,6 +832,69 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array( $rows[1]['id'] ), array_column( Session_Figures::late_legs( $stale, $closure ), 'id' ) );
 		$ledger->stamp_closure( $order, array( $rows[1]['id'] ), wp_generate_uuid4() );
 		$this->assertSame( array( $rows[1]['id'] ), array_column( Session_Figures::late_legs( $stale, $closure ), 'id' ) );
+	}
+
+	/**
+	 * With WooCommerce's HPOS data-store caching on, a correction retry that cached the order before the close
+	 * stamped R- and R+ writes no late_sale: the close counted that money.
+	 */
+	public function test_correction_retry_writes_no_late_sale_for_legs_stamped_after_the_order_was_cached_with_hpos_datastore_caching(): void {
+		if ( ! OrderUtil::custom_orders_table_usage_is_enabled() || ! defined( CustomOrdersTableController::class . '::HPOS_DATASTORE_CACHING_ENABLED_OPTION' ) ) {
+			$this->markTestSkipped( 'HPOS data-store caching needs HPOS storage and a WooCommerce version that has it.' );
+		}
+		// A filter, not the option: the close COMMITs, which would keep a stored option past this test.
+		$caching = static fn() => 'yes';
+		add_filter( 'pre_option_' . CustomOrdersTableController::HPOS_DATASTORE_CACHING_ENABLED_OPTION, $caching );
+		try {
+			$this->assertTrue( OrderUtil::custom_orders_table_datastore_cache_enabled(), 'Precondition: data-store caching is on.' );
+
+			// Arrange: a card sale corrected to cash in a counting session, then closed; the close stamps R- and R+.
+			global $wpdb;
+			$session             = $this->closure_session();
+			list( $order, $card ) = $this->ten_in( $session, 'pos_card' );
+			$plus                = Ledger::instance()->correct( $order, $card['id'], 'pos_cash' );
+			$this->assertIsArray( $plus );
+			$id      = $order->get_id();
+			$closure = ( new Closure_Store() )->create( $this->closure_fields( $session ) );
+			$s       = Order_Meta_Store::schema();
+			$select  = $wpdb->prepare( "SELECT meta_value FROM {$s['meta']} WHERE {$s['owner']} = %d AND meta_key = %s", $id, Ledger::META_KEY ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Order_Meta_Store table and column names.
+			$stamped = (string) $wpdb->get_var( $select ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
+			$ledger  = json_decode( $stamped, true );
+			$is_correction = static fn( array $row ): bool => $plus['id'] === $row['id'] || ( isset( $row['reverses'] ) && $card['id'] === $row['reverses'] );
+			$this->assertCount( 2, array_filter( $ledger['payments'], static fn( $row ) => $is_correction( $row ) && isset( $row['closure_id'] ) && $closure['id'] === $row['closure_id'] ), 'Precondition: the close stamped R- and R+.' );
+			$update = static function ( string $value ) use ( $wpdb, $s, $id ): void {
+				$wpdb->query( $wpdb->prepare( "UPDATE {$s['meta']} SET meta_value = %s WHERE {$s['owner']} = %d AND meta_key = %s", $value, $id, Ledger::META_KEY ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Order_Meta_Store table and column names.
+			};
+			// The retry request loaded the order before the close's stamp landed: cache R- and R+ unstamped, then store the stamps.
+			foreach ( $ledger['payments'] as &$row ) {
+				if ( $is_correction( $row ) ) {
+					unset( $row['closure_id'] );
+				}
+			}
+			unset( $row );
+			$update( (string) wp_json_encode( $ledger ) );
+			wc_get_container()->get( OrderCache::class )->remove( $id );
+			Order_Meta_Store::forget_datastore_cache( $id );
+			wp_cache_delete( \WC_Order::generate_meta_cache_key( $id, 'orders' ), 'orders' );
+			$this->assertCount( 2, array_filter( Session_Figures::late_legs( wc_get_order( $id ), $closure ), $is_correction ), 'Precondition: this request cached R- and R+ unstamped.' );
+			$update( $stamped );
+
+			// Act.
+			Fiscal_Record_Writers::instance()->retry_correction( $id, (string) $plus['id'], 2 );
+
+			// Assert.
+			$this->assertSame(
+				array(),
+				( new Fiscal_Record_Store() )->list(
+					array(
+						'type'     => 'late_sale',
+						'order_id' => $id,
+					)
+				)
+			);
+		} finally {
+			remove_filter( 'pre_option_' . CustomOrdersTableController::HPOS_DATASTORE_CACHING_ENABLED_OPTION, $caching );
+		}
 	}
 
 	/**

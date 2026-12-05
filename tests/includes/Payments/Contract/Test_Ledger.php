@@ -2983,6 +2983,217 @@ class Test_Ledger extends WCPOS_REST_Unit_Test_Case {
 		$this->assertEmpty( $saved->get_meta( Ledger::LIVE_LEG_META_KEY, false ) );
 	}
 
+	/** Capture honours the on-reader tip the method declared at intent time. */
+	public function test_capture_takes_the_tip_declared_when_the_leg_started(): void {
+		// Arrange.
+		$order   = $this->create_pos_order();
+		$product = ProductHelper::create_simple_product();
+		$product->set_price( '92.95' );
+		$product->set_tax_status( 'none' );
+		$product->save();
+		$order->add_product( $product );
+		$order->calculate_totals( false );
+		Integrity_Handler::$tips = 'on_reader';
+		$ledger = Ledger::instance();
+		$input  = $this->payment( 'pos_card', '92.95' );
+		$ledger->intent( $order, $input['id'], $input, array() );
+		$this->assertSame( 'on_reader', $ledger->find( wc_get_order( $order->get_id() ), $input['id'] )[ Ledger::TIPS_DECLARED_KEY ] );
+
+		// Act.
+		Integrity_Handler::$tips = 'none';
+		$ledger->capture( wc_get_order( $order->get_id() ), $input['id'], array( 'amount' => '100.00' ) );
+
+		// Assert.
+		$saved = wc_get_order( $order->get_id() );
+		$row   = $ledger->find( $saved, $input['id'] );
+		$fees  = array_values( $saved->get_fees() );
+		$this->assertSame( 'captured', $row['status'] );
+		$this->assertSame( '100.00', $row['amount'] );
+		$this->assertSame( '7.05', $row['tip'] );
+		$this->assertCount( 1, $fees );
+		$this->assertSame( 'Tip', $fees[0]->get_name() );
+		$this->assertSame( '7.05', $fees[0]->get_total() );
+		$this->assertSame( '100.00', $saved->get_total() );
+		$this->assertSame( '0.00', $ledger->summary( $saved )['balance'] );
+	}
+
+	/** Turning tips on cannot turn an unexpected overcharge into a tip. */
+	public function test_capture_refuses_a_tip_when_the_leg_started_without_tips(): void {
+		// Arrange.
+		Integrity_Handler::$tips = 'none';
+		$order  = $this->create_pos_order();
+		$ledger = Ledger::instance();
+		$input  = $this->payment( 'pos_card', '92.95' );
+		$ledger->intent( $order, $input['id'], $input, array() );
+		$this->assertSame( 'none', $ledger->find( wc_get_order( $order->get_id() ), $input['id'] )[ Ledger::TIPS_DECLARED_KEY ] );
+
+		// Act.
+		Integrity_Handler::$tips = 'on_reader';
+		$result = $ledger->capture( wc_get_order( $order->get_id() ), $input['id'], array( 'amount' => '100.00' ) );
+
+		// Assert.
+		$saved = wc_get_order( $order->get_id() );
+		$row   = $ledger->find( $saved, $input['id'] );
+		$this->assertWPError( $result );
+		$this->assertSame( 'wcpos_amount_mismatch', $result->get_error_code() );
+		$this->assertSame( 'failed', $row['status'] );
+		$this->assertSame( 'amount_mismatch', $row['failure_reason'] );
+		$this->assertSame( '92.95', $row['amount'] );
+		$this->assertCount( 0, $saved->get_fees() );
+	}
+
+	/** A recorded authorization keeps its on-reader declaration until capture. */
+	public function test_record_stamps_tips_and_a_later_tipped_capture_keeps_them(): void {
+		// Arrange.
+		$order   = $this->create_pos_order();
+		$product = ProductHelper::create_simple_product();
+		$product->set_price( '92.95' );
+		$product->set_tax_status( 'none' );
+		$product->save();
+		$order->add_product( $product );
+		$order->calculate_totals( false );
+		Integrity_Handler::$tips = 'on_reader';
+		$ledger = Ledger::instance();
+		$row    = $ledger->record( $order, $this->payment( 'pos_card', '92.95', array( 'status' => 'authorized' ) ) );
+		$this->assertSame( 'on_reader', $ledger->find( wc_get_order( $order->get_id() ), $row['id'] )[ Ledger::TIPS_DECLARED_KEY ] );
+
+		// Act.
+		Integrity_Handler::$tips = 'none';
+		$ledger->capture( wc_get_order( $order->get_id() ), $row['id'], array( 'amount' => '100.00' ) );
+
+		// Assert.
+		$saved = wc_get_order( $order->get_id() );
+		$row   = $ledger->find( $saved, $row['id'] );
+		$fees  = array_values( $saved->get_fees() );
+		$this->assertSame( 'captured', $row['status'] );
+		$this->assertSame( '100.00', $row['amount'] );
+		$this->assertSame( '7.05', $row['tip'] );
+		$this->assertCount( 1, $fees );
+		$this->assertSame( 'Tip', $fees[0]->get_name() );
+	}
+
+	public function test_tip_on_an_uncounted_captured_leg_uses_the_stamp_after_tips_turn_off(): void {
+		// Arrange.
+		$order   = $this->create_pos_order();
+		$product = ProductHelper::create_simple_product();
+		$product->set_price( '92.95' );
+		$product->set_tax_status( 'none' );
+		$product->save();
+		$order->add_product( $product );
+		$order->calculate_totals( false );
+		Integrity_Handler::$tips = 'on_reader';
+		$ledger = Ledger::instance();
+		$row    = $ledger->record( $order, $this->payment( 'pos_card', '20.00' ) );
+		$this->assertNotWPError( $row );
+		$stored = $ledger->find( wc_get_order( $order->get_id() ), $row['id'] );
+		$this->assertSame( 'on_reader', $stored[ Ledger::TIPS_DECLARED_KEY ] );
+		$this->assertSame( 'captured', $stored['status'] );
+		$this->assertSame( '20.00', $stored['amount'] );
+		Integrity_Handler::$tips = 'none';
+
+		// Act.
+		$result = $ledger->apply_result( wc_get_order( $order->get_id() ), $row['id'], array( 'status' => 'captured', 'amount' => '27.05' ) );
+
+		// Assert.
+		$this->assertNotWPError( $result );
+		$saved  = wc_get_order( $order->get_id() );
+		$stored = $ledger->find( $saved, $row['id'] );
+		$fees   = array_values( $saved->get_fees() );
+		$this->assertSame( 'captured', $stored['status'] );
+		$this->assertSame( '27.05', $stored['amount'] );
+		$this->assertSame( '7.05', $stored['tip'] );
+		$this->assertCount( 1, $fees );
+		$this->assertSame( 'Tip', $fees[0]->get_name() );
+		$this->assertSame( '7.05', $fees[0]->get_total() );
+	}
+
+	/** @dataProvider live_tips_modes */
+	public function test_capture_of_a_row_without_a_tips_stamp_reads_the_live_descriptor( string $tips ): void {
+		// Arrange.
+		$order   = $this->create_pos_order();
+		$product = ProductHelper::create_simple_product();
+		$product->set_price( '92.95' );
+		$product->set_tax_status( 'none' );
+		$product->save();
+		$order->add_product( $product );
+		$order->calculate_totals( false );
+		Integrity_Handler::$tips = $tips;
+		$ledger = Ledger::instance();
+		$input  = $this->payment( 'pos_card', '92.95' );
+		$ledger->intent( $order, $input['id'], $input, array() );
+		$order = wc_get_order( $order->get_id() );
+		$rows  = $ledger->read( $order );
+		unset( $rows[0][ Ledger::TIPS_DECLARED_KEY ] );
+		$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => 1, 'payments' => $rows ) ) );
+		$order->save_meta_data();
+		$order = wc_get_order( $order->get_id() );
+		$this->assertArrayNotHasKey( Ledger::TIPS_DECLARED_KEY, $ledger->find( $order, $input['id'] ) );
+
+		// Act.
+		$result = $ledger->capture( $order, $input['id'], array( 'amount' => '100.00' ) );
+
+		// Assert.
+		$row = $ledger->find( wc_get_order( $order->get_id() ), $input['id'] );
+		if ( 'on_reader' === $tips ) {
+			$this->assertSame( 'captured', $row['status'] );
+			$this->assertSame( '100.00', $row['amount'] );
+			$this->assertSame( '7.05', $row['tip'] );
+		} else {
+			$this->assertWPError( $result );
+			$this->assertSame( 'wcpos_amount_mismatch', $result->get_error_code() );
+			$this->assertSame( 'failed', $row['status'] );
+			$this->assertSame( '92.95', $row['amount'] );
+		}
+	}
+
+	/** Live descriptor modes for a leg recorded before tips were stamped. */
+	public function live_tips_modes(): array {
+		return array( array( 'on_reader' ), array( 'none' ) );
+	}
+
+	/** Neither form of an order push can change the stored tips declaration. */
+	public function test_order_push_keeps_the_stored_tips_stamp_over_a_client_claim(): void {
+		// Arrange.
+		Integrity_Handler::$tips = 'none';
+		$order  = $this->create_pos_order();
+		$ledger = Ledger::instance();
+		$input  = $this->payment( 'pos_card', '92.95' );
+		$ledger->intent( $order, $input['id'], $input, array() );
+
+		// Act.
+		foreach ( array( false, true ) as $json ) {
+			$order = wc_get_order( $order->get_id() );
+			$rows  = $ledger->read( $order );
+			$rows[0][ Ledger::TIPS_DECLARED_KEY ] = 'on_reader';
+			$value = array( 'schema' => Ledger::SCHEMA, 'payments' => $rows );
+			$order->update_meta_data( Ledger::META_KEY, $json ? wp_json_encode( $value ) : $value );
+			$order->save();
+			$this->assertSame( 'none', $ledger->find( wc_get_order( $order->get_id() ), $input['id'] )[ Ledger::TIPS_DECLARED_KEY ] );
+		}
+		Integrity_Handler::$tips = 'on_reader';
+		$result = $ledger->capture( wc_get_order( $order->get_id() ), $input['id'], array( 'amount' => '100.00' ) );
+
+		// Assert.
+		$this->assertWPError( $result );
+		$this->assertSame( 'wcpos_amount_mismatch', $result->get_error_code() );
+	}
+
+	/** @dataProvider duplicate_order_lanes */
+	public function test_order_save_drops_a_client_tips_stamp( bool $existing ): void {
+		// Arrange.
+		Integrity_Handler::$tips = 'none';
+		$order = $existing ? wc_create_order() : new \WC_Order();
+		$row   = array( 'id' => wp_generate_uuid4(), 'method_id' => 'pos_cash', 'status' => 'captured', 'amount' => '50', Ledger::TIPS_DECLARED_KEY => 'on_reader' );
+		$order->update_meta_data( Ledger::META_KEY, array( 'schema' => 1, 'payments' => array( $row ) ) );
+
+		// Act.
+		$order->save();
+
+		// Assert.
+		$stored = Ledger::instance()->find( wc_get_order( $order->get_id() ), $row['id'] );
+		$this->assertArrayNotHasKey( Ledger::TIPS_DECLARED_KEY, $stored );
+	}
+
 	/** Capturing an authorized leg with an on-reader tip persists the tip fee and the new total. */
 	public function test_authorized_capture_with_tip_persists_fee_and_total(): void {
 		// Arrange: an authorized on-reader leg for the order total.

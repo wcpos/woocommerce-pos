@@ -7,6 +7,7 @@
 
 namespace WCPOS\WooCommercePOS\Tests\Services;
 
+use Automattic\WooCommerce\Internal\DataStores\Orders\CustomOrdersTableController;
 use Automattic\WooCommerce\Utilities\OrderUtil;
 use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 use WC_Unit_Test_Case;
@@ -209,6 +210,200 @@ class Test_Order_Meta_Store extends WC_Unit_Test_Case {
 
 		// Act.
 		Order_Meta_Store::order_ids( self::KEY, array( 'order' => 'modified' ) );
+	}
+
+	/** A fresh read sees a status another request committed after this request cached the order. */
+	public function test_fresh_reads_status_committed_after_the_order_was_cached(): void {
+		// Arrange.
+		global $wpdb;
+		$order = wc_create_order();
+		$order->set_status( 'pending' );
+		$order->save();
+		$id = $order->get_id();
+		$this->assertSame( 'pending', wc_get_order( $id )->get_status(), 'Precondition: this request caches the pending order.' );
+		$hpos = OrderUtil::custom_orders_table_usage_is_enabled();
+		if ( $hpos ) {
+			$wpdb->update( $wpdb->prefix . 'wc_orders', array( 'status' => 'wc-processing' ), array( 'id' => $id ) );
+		}
+		if ( ! $hpos || OrderUtil::is_custom_order_tables_in_sync() ) {
+			$wpdb->update( $wpdb->posts, array( 'post_status' => 'wc-processing' ), array( 'ID' => $id ) );
+		}
+
+		// Act.
+		$fresh = Order_Meta_Store::fresh( $id );
+
+		// Assert.
+		$this->assertSame( 'processing', $fresh->get_status() );
+	}
+
+	/** A fresh read sees meta another request committed after this request cached the order. */
+	public function test_fresh_reads_meta_committed_after_the_order_was_cached(): void {
+		// Arrange.
+		$id = $this->order_with( 'alpha' )->get_id();
+		$this->assertSame( 'alpha', wc_get_order( $id )->get_meta( self::KEY ), 'Precondition: this request caches the order.' );
+		$this->store_meta( $id, 'beta' );
+
+		// Act.
+		$fresh = Order_Meta_Store::fresh( $id );
+
+		// Assert.
+		$this->assertSame( 'beta', $fresh->get_meta( self::KEY ) );
+	}
+
+	/** A fresh read sees line items another request stored after this request read the order's items. */
+	public function test_fresh_reads_items_committed_after_the_order_was_cached(): void {
+		// Arrange.
+		global $wpdb;
+		$id = wc_create_order()->get_id();
+		$this->assertSame( array(), wc_get_order( $id )->get_items( 'fee' ), 'Precondition: this request caches the order\'s items, with no fee.' );
+		$wpdb->insert(
+			$wpdb->prefix . 'woocommerce_order_items',
+			array(
+				'order_item_name' => 'Late fee',
+				'order_item_type' => 'fee',
+				'order_id'        => $id,
+			)
+		);
+
+		// Act.
+		$fresh = Order_Meta_Store::fresh( $id );
+
+		// Assert.
+		$this->assertSame( array( 'Late fee' ), array_values( array_map( fn( $item ) => $item->get_name(), $fresh->get_items( 'fee' ) ) ) );
+	}
+
+	/** After forget_items(), a fresh read sees line totals another request changed on items this request already read. */
+	public function test_forget_items_then_fresh_reads_item_totals_changed_after_the_items_were_read(): void {
+		// Arrange.
+		global $wpdb;
+		$order = wc_create_order();
+		$fee   = new \WC_Order_Item_Fee();
+		$fee->set_name( 'Fee' );
+		$fee->set_total( '10' );
+		$order->add_item( $fee );
+		$line = new \WC_Order_Item_Product();
+		$line->set_name( 'Line' );
+		$line->set_quantity( 1 );
+		$line->set_subtotal( '20' );
+		$line->set_total( '20' );
+		$order->add_item( $line );
+		$order->save();
+		$id   = $order->get_id();
+		$read = wc_get_order( $id );
+		$this->assertSame( array( '10', '20' ), $this->totals( $read ), 'Precondition: this request has read the items.' );
+		$changed = array(
+			$fee->get_id()  => '25',
+			$line->get_id() => '30',
+		);
+		foreach ( $changed as $item_id => $total ) {
+			$wpdb->update(
+				$wpdb->prefix . 'woocommerce_order_itemmeta',
+				array( 'meta_value' => $total ), // phpcs:ignore WordPress.DB.SlowDBQuery -- Test fixture.
+				array(
+					'order_item_id' => $item_id,
+					'meta_key'      => '_line_total', // phpcs:ignore WordPress.DB.SlowDBQuery -- Test fixture.
+				)
+			);
+		}
+
+		// Act.
+		Order_Meta_Store::forget_items( $id );
+		$fresh = Order_Meta_Store::fresh( $id );
+
+		// Assert.
+		$this->assertSame( array( '25', '30' ), $this->totals( $fresh ) );
+	}
+
+	/** A fresh read of a refund id is the refund. */
+	public function test_fresh_refund_id_is_the_refund(): void {
+		// Arrange.
+		$refund = new \WC_Order_Refund();
+		$refund->set_parent_id( wc_create_order()->get_id() );
+		$refund->save();
+
+		// Act.
+		$fresh = Order_Meta_Store::fresh( $refund->get_id() );
+
+		// Assert.
+		$this->assertInstanceOf( \WC_Order_Refund::class, $fresh );
+		$this->assertSame( $refund->get_id(), $fresh->get_id() );
+	}
+
+	/** A fresh read of an order that is gone is null. */
+	public function test_fresh_missing_order_is_null(): void {
+		// Arrange.
+		$order = wc_create_order();
+		$id    = $order->get_id();
+		$order->delete( true );
+
+		// Act.
+		$fresh = Order_Meta_Store::fresh( $id );
+
+		// Assert.
+		$this->assertNull( $fresh );
+	}
+
+	/** A meta re-read puts meta another request committed onto the caller's own object. */
+	public function test_reread_meta_updates_the_callers_object_from_storage(): void {
+		// Arrange.
+		$id     = $this->order_with( 'alpha' )->get_id();
+		$cached = wc_get_order( $id );
+		$this->assertSame( 'alpha', $cached->get_meta( self::KEY ), 'Precondition: this request caches the order.' );
+		$this->store_meta( $id, 'beta' );
+
+		// Act.
+		Order_Meta_Store::reread_meta( $cached );
+
+		// Assert.
+		$this->assertSame( 'beta', $cached->get_meta( self::KEY ) );
+	}
+
+	/** With WooCommerce's HPOS data-store caching on, fresh() and reread_meta() still read storage. */
+	public function test_fresh_and_reread_meta_read_storage_with_hpos_datastore_caching(): void {
+		if ( ! OrderUtil::custom_orders_table_usage_is_enabled() || ! defined( CustomOrdersTableController::class . '::HPOS_DATASTORE_CACHING_ENABLED_OPTION' ) ) {
+			$this->markTestSkipped( 'HPOS data-store caching needs HPOS storage and a WooCommerce version that has it.' );
+		}
+		// A filter, not the option: nothing a commit could leave set for later tests.
+		$on = static fn() => 'yes';
+		add_filter( 'pre_option_' . CustomOrdersTableController::HPOS_DATASTORE_CACHING_ENABLED_OPTION, $on );
+		try {
+			$this->assertTrue( OrderUtil::custom_orders_table_datastore_cache_enabled(), 'Precondition: data-store caching is on.' );
+
+			// Same Arrange, Act and Assert, now with the order row and meta cached by the data store.
+			$this->test_fresh_reads_status_committed_after_the_order_was_cached();
+			$this->test_fresh_reads_meta_committed_after_the_order_was_cached();
+			$this->test_reread_meta_updates_the_callers_object_from_storage();
+		} finally {
+			remove_filter( 'pre_option_' . CustomOrdersTableController::HPOS_DATASTORE_CACHING_ENABLED_OPTION, $on );
+		}
+	}
+
+	/**
+	 * The order's fee total and line-item total, as strings.
+	 *
+	 * @param \WC_Abstract_Order $order Order.
+	 */
+	private function totals( \WC_Abstract_Order $order ): array {
+		return array( (string) current( $order->get_items( 'fee' ) )->get_total(), (string) current( $order->get_items() )->get_total() );
+	}
+
+	/**
+	 * Write the probe key's value straight to the active meta table, as another request would.
+	 *
+	 * @param int    $order_id Order id.
+	 * @param string $value    Stored value.
+	 */
+	private function store_meta( int $order_id, string $value ): void {
+		global $wpdb;
+		$s = Order_Meta_Store::schema();
+		$wpdb->update(
+			$s['meta'],
+			array( 'meta_value' => $value ), // phpcs:ignore WordPress.DB.SlowDBQuery -- Test fixture.
+			array(
+				$s['owner'] => $order_id,
+				'meta_key'  => self::KEY, // phpcs:ignore WordPress.DB.SlowDBQuery -- Test fixture.
+			)
+		);
 	}
 
 	/**
