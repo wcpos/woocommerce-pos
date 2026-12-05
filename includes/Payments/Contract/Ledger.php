@@ -2907,25 +2907,17 @@ class Ledger {
 	}
 
 	/**
-	 * The order and its meta as storage holds them. This request's copies are dropped first, so a status
-	 * another request committed since it cached the order is the one read: posts storage reads through
-	 * the posts and post meta caches, HPOS through WooCommerce's order cache and, when its data-store
-	 * caching is on, the order row and meta caches.
+	 * The order and its meta as storage holds them (`Order_Meta_Store::fresh()`), so a status another
+	 * request committed since this one cached the order is the one read.
 	 *
 	 * @param int $id Order id.
 	 * @throws Ledger_Persistence_Exception When the order cannot be read.
 	 */
 	public function fresh( int $id ): WC_Order {
-		clean_post_cache( $id );
-		if ( class_exists( \Automattic\WooCommerce\Caches\OrderCache::class ) ) {
-			wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
-		}
-		Order_Meta_Store::forget_datastore_cache( $id );
-		$order = wc_get_order( $id );
+		$order = Order_Meta_Store::fresh( $id );
 		if ( ! $order instanceof WC_Order ) {
 			throw Ledger_Persistence_Exception::at( 'rows', 'WCPOS order could not be read.' );
 		}
-		$order->read_meta_data( true );
 		return $order;
 	}
 

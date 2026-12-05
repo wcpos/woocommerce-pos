@@ -70,6 +70,51 @@ final class Order_Meta_Store {
 	}
 
 	/**
+	 * Drop every copy of one order or refund this request holds: posts and post meta, the WC_Data meta cache, the
+	 * order items, WooCommerce's OrderCache and the HPOS data-store row and meta. The next load reads storage.
+	 *
+	 * @param int $id Order or refund id.
+	 */
+	public static function forget( int $id ): void {
+		// WC_Data caches raw metadata separately from posts and OrderCache, even on posts storage.
+		wp_cache_delete( \WC_Order::generate_meta_cache_key( $id, 'orders' ), 'orders' );
+		clean_post_cache( $id );
+		wp_cache_delete( 'order-items-' . $id, 'orders' );
+		if ( function_exists( 'wc_get_container' ) && class_exists( \Automattic\WooCommerce\Caches\OrderCache::class ) ) {
+			wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
+		}
+		self::forget_datastore_cache( $id );
+	}
+
+	/**
+	 * The order or refund as storage holds it: status, totals, items and meta, none of them from this request's caches.
+	 * No lock is taken; a caller that decides from it holds its own.
+	 *
+	 * @param int $id Order or refund id.
+	 * @return \WC_Abstract_Order|null Null when no order or refund has that id.
+	 */
+	public static function fresh( int $id ): ?\WC_Abstract_Order {
+		self::forget( $id );
+		$order = wc_get_order( $id );
+		if ( ! $order instanceof \WC_Abstract_Order ) {
+			return null;
+		}
+		$order->read_meta_data( true );
+		return $order;
+	}
+
+	/**
+	 * Re-read the caller's own object's meta from storage, for a caller that must keep (and may save) that object.
+	 * The HPOS data-store caches go first, or the forced read is served from them when that caching is on.
+	 *
+	 * @param \WC_Abstract_Order $order Order or refund.
+	 */
+	public static function reread_meta( \WC_Abstract_Order $order ): void {
+		self::forget_datastore_cache( $order->get_id() );
+		$order->read_meta_data( true );
+	}
+
+	/**
 	 * The active order store's identifiers, for a join order_ids() does not cover: `orders` and `meta`
 	 * (full table names), and the columns `id`, `type`, `status`, `created`, `modified` (GMT) of the
 	 * orders table and `owner`, `meta_id` of the meta table.

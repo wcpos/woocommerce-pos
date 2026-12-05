@@ -257,10 +257,12 @@ final class Attempts {
 			return null; // Busy: the holder or the next sweep asks.
 		}
 		try {
-			\WCPOS\WooCommercePOS\Services\Order_Meta_Store::forget_datastore_cache( $id );
+			// Meta from storage, but status and total stay this request's copy: a `paid` mint is what the gateway took when
+			// the sale was marked paid. Not Order_Meta_Store::fresh(); see Test_Completion_Stamp::
+			// test_deferred_gateway_completion_mints_what_the_gateway_took_after_another_request_changed_the_order.
 			$fresh = wc_get_order( $id );
 			if ( $fresh instanceof WC_Order ) {
-				$fresh->read_meta_data( true );
+				\WCPOS\WooCommercePOS\Services\Order_Meta_Store::reread_meta( $fresh );
 			}
 			$entry = $fresh instanceof WC_Order ? self::of( $fresh )->eligible( $source ) : null;
 			if ( null === $entry ) {

@@ -7,7 +7,6 @@
 
 namespace WCPOS\WooCommercePOS\Services;
 
-use Automattic\WooCommerce\Caches\OrderCache;
 use RuntimeException;
 use WCPOS\WooCommercePOS\Logger;
 
@@ -156,12 +155,7 @@ final class Receipt_Snapshot_Cleanup {
 		}
 		$order_ids = array_map( 'intval', array_unique( wp_list_pluck( $rows, 'order_id' ) ) );
 		foreach ( $order_ids as $order_id ) {
-			wp_cache_delete( \WC_Order::generate_meta_cache_key( $order_id, 'orders' ), 'orders' );
-			if ( $hpos && class_exists( OrderCache::class ) ) {
-				wc_get_container()->get( OrderCache::class )->remove( (int) $order_id );
-			} else {
-				wp_cache_delete( (int) $order_id, 'post_meta' );
-			}
+			Order_Meta_Store::forget( $order_id );
 		}
 		return count( $rows );
 	}
