@@ -11,6 +11,7 @@ namespace WCPOS\WooCommercePOS\API\V2\Writers;
 
 use WC_Product;
 use WCPOS\WooCommercePOS\Logger;
+use WCPOS\WooCommercePOS\Services\Stock_Edit_Guard;
 use WP_Error;
 
 /** Write stock last, relative to the compared value S0, so a concurrent sale is kept (#2853). */
@@ -23,8 +24,12 @@ class Product_Writer extends Null_Writer {
 		return $this->defer_stock( $id, parent::prepare_update( $meta, $id, $payload, $validate_tax_ids ) );
 	}
 
-	/** Defer only quantities WooCommerce would store unchanged on this record. */
-	protected function defer_stock( int $id, array $prepared ): array {
+	/**
+	 * Defer only quantities WooCommerce would store unchanged on this record.
+	 *
+	 * @return array|WP_Error A refused stock change refuses the whole push (roadmap#626).
+	 */
+	protected function defer_stock( int $id, array $prepared ) {
 		if ( ! array_key_exists( 'stock_quantity', $prepared['payload'] ) ) {
 			return $prepared;
 		}
@@ -40,6 +45,10 @@ class Product_Writer extends Null_Writer {
 		}
 		$value = $prepared['payload']['stock_quantity'];
 		if ( null !== $value && '' !== $value && is_numeric( $value ) && (float) wc_stock_amount( $value ) === (float) $value ) {
+			$refused = Stock_Edit_Guard::check_quantity( $product->get_stock_quantity( 'edit' ), $value );
+			if ( null !== $refused ) {
+				return $refused;
+			}
 			$this->stock = array( 'pushed' => $value );
 			unset( $prepared['payload']['stock_quantity'] );
 		}
