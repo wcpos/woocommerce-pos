@@ -124,6 +124,7 @@ class Webview_Refund_Test_Gateway extends \WC_Payment_Gateway {
 	 * Register the test gateway with refund support.
 	 */
 	public function __construct() {
+		$this->description = '';
 		$this->id       = 'wcpos_webview_refund_test';
 		$this->supports = array( 'products', 'refunds' );
 	}

@@ -18,6 +18,7 @@ class Adopt_Refund_Test_Gateway extends \WC_Payment_Gateway {
 
 	/** Fixture identity. */
 	public function __construct() {
+		$this->description = '';
 		$this->id       = 'wcpos_adopt_refund_test';
 		$this->title    = 'Online card';
 		$this->enabled  = 'yes';

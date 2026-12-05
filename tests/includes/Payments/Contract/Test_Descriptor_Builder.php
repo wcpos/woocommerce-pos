@@ -407,6 +407,7 @@ class Test_Descriptor_Builder extends WCPOS_REST_Unit_Test_Case {
 class Webview_Test_Gateway extends WC_Payment_Gateway {
 	/** Constructor. */
 	public function __construct() {
+		$this->description = '';
 		$this->id       = 'wcpos_webview_test';
 		$this->title    = 'Webview Test';
 		$this->enabled  = 'yes';

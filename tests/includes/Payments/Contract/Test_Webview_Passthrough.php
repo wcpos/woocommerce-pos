@@ -838,6 +838,7 @@ class Test_Webview_Passthrough extends WCPOS_REST_Unit_Test_Case {
 			 * @param string $id Gateway id.
 			 */
 			public function __construct( string $id ) {
+				$this->description = '';
 				$this->id           = $id;
 				$this->method_title = $id;
 				$this->title        = $id;

@@ -2607,6 +2607,7 @@ class Sent_Test_Gateway extends \WC_Payment_Gateway {
 
 	/** Register fixture identity. */
 	public function __construct() {
+		$this->description = '';
 		$this->id      = 'wcpos_sent_test';
 		$this->title   = 'Invoice';
 		$this->enabled = 'yes';
@@ -2681,6 +2682,7 @@ class Paid_Test_Gateway extends \WC_Payment_Gateway {
 
 	/** Register fixture identity. */
 	public function __construct() {
+		$this->description = '';
 		$this->id      = 'wcpos_paid_test';
 		$this->title   = 'Paid';
 		$this->enabled = 'yes';

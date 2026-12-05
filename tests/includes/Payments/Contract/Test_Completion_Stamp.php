@@ -1393,6 +1393,7 @@ class Stamp_Sent_Gateway extends \WC_Payment_Gateway {
 
 	/** Fixture identity. */
 	public function __construct() {
+		$this->description = '';
 		$this->id      = 'wcpos_stamp_sent';
 		$this->title   = 'Invoice';
 		$this->enabled = 'yes';
@@ -1420,6 +1421,7 @@ class Stamp_Paid_Gateway extends \WC_Payment_Gateway {
 
 	/** Fixture identity. */
 	public function __construct() {
+		$this->description = '';
 		$this->id      = 'wcpos_stamp_paid';
 		$this->title   = 'Paid';
 		$this->enabled = 'yes';

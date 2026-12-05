@@ -457,7 +457,9 @@ class Test_Extensions_Service extends WP_UnitTestCase {
 	private function register_stub_gateway( string $id ): void {
 		$gateway        = new class() extends WC_Payment_Gateway {
 			/** No form fields. */
-			public function __construct() {}
+			public function __construct() {
+				$this->description = '';
+			}
 
 			/**
 			 * Must not be called by the extensions list.
