@@ -12,6 +12,7 @@ namespace WCPOS\WooCommercePOS\Payments\Contract;
 use WC_Order;
 use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
+use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 
 /**
  * Appends one entry to `_wcpos_completions` each time the server completes a sale at a
@@ -79,6 +80,9 @@ final class Completion_Stamp {
 		Ledger::defer(
 			$order_id,
 			static function () use ( $order_id, $order_pay ): void {
+				// Not Order_Meta_Store::fresh(): status and total stay this request's copy, because the mint is what the gateway
+				// took when the sale was marked paid (Test_Completion_Stamp::
+				// test_deferred_gateway_completion_mints_what_the_gateway_took_after_another_request_changed_the_order).
 				$order = self::fresh( $order_id );
 				if ( $order && null === Completion_History::of( $order )->standing() ) {
 					Attempts::reconcile( $order, 'paid' );
@@ -117,8 +121,8 @@ final class Completion_Stamp {
 			throw Ledger_Persistence_Exception::at( 'completion', 'WCPOS completion could not take the order lock.' );
 		}
 		try {
-			$fresh    = self::fresh( $id );
-			$recorded = $fresh ? Completion_History::of( $fresh ) : null;
+			$fresh    = Order_Meta_Store::fresh( $id );
+			$recorded = $fresh instanceof WC_Order ? Completion_History::of( $fresh ) : null;
 			if ( null === $recorded || null !== $recorded->standing() ) {
 				return $recorded ? $recorded->standing() : array();
 			}
@@ -184,8 +188,8 @@ final class Completion_Stamp {
 			return;
 		}
 		try {
-			$fresh = self::fresh( $id );
-			if ( ! $fresh ) {
+			$fresh = Order_Meta_Store::fresh( $id );
+			if ( ! $fresh instanceof WC_Order ) {
 				return;
 			}
 			$history = Completion_History::of( $fresh )->entries();
