@@ -197,12 +197,73 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 		$this->assertSame( Permission_Registry::defaults_for_role( 'cashier' ), Access_Section::effective_capabilities( $user ) );
 	}
 
-	/** Every owner-facing row has a translated label. */
-	public function test_labels_name_every_owner_facing_row(): void {
-		$rows = array_values( array_diff( array_unique( array_column( Permission_Registry::entries(), 'row' ) ), array( 'pos_prerequisites' ) ) );
-		$this->assertSame( $rows, array_keys( Permission_Registry::labels() ) );
-		foreach ( Permission_Registry::labels() as $label ) {
-			$this->assertNotEmpty( $label );
+	/** Every owner-facing row has a translated label and a named group. */
+	public function test_rows_name_every_owner_facing_row(): void {
+		$entries  = Permission_Registry::entries();
+		$expected = array_diff( array_unique( array_column( $entries, 'row' ) ), array( 'pos_prerequisites' ) );
+		sort( $expected );
+
+		$rows   = Permission_Registry::rows();
+		$groups = Permission_Registry::groups();
+		$actual = array_keys( $rows );
+		sort( $actual );
+
+		$this->assertSame( $expected, $actual );
+		foreach ( $rows as $id => $row ) {
+			$first = array_search( $id, array_column( $entries, 'row' ), true );
+			$this->assertNotEmpty( $row['label'] );
+			$this->assertArrayHasKey( $entries[ $first ]['group'], $groups );
+		}
+	}
+
+	/** The table follows screen order rather than capability API order. */
+	public function test_access_screen_lists_rows_and_groups_in_screen_order(): void {
+		$expected = array(
+			'use_pos', 'manage_settings', 'reassign_sales', 'add_customer', 'edit_customer',
+			'edit_products', 'delete_products', 'view_costs', 'manage_coupons', 'delete_coupons',
+			'manage_categories', 'manage_cash', 'approve_variance', 'reports',
+		);
+
+		$table = Permission_Registry::access_screen();
+
+		$this->assertSame( $expected, array_column( $table['rows'], 'id' ) );
+		$this->assertSame( array( 'pos', 'after_sale', 'customers', 'products', 'cash', 'pages' ), array_column( $table['groups'], 'id' ) );
+	}
+
+	/** Rows carry their ordered capabilities, registry metadata and administrator lock. */
+	public function test_access_screen_row_carries_its_capabilities_kind_and_note(): void {
+		$expected = array(
+			'read_private_products', 'edit_product', 'edit_products', 'edit_others_products',
+			'edit_private_products', 'edit_published_products', 'publish_products',
+		);
+
+		$rows = array_column( Permission_Registry::access_screen()['rows'], null, 'id' );
+
+		$this->assertSame( $expected, $rows['edit_products']['capabilities'] );
+		$this->assertSame( 'data', $rows['view_costs']['kind'] );
+		$this->assertSame( 'store', $rows['view_costs']['tier'] );
+		$this->assertSame( 'products', $rows['view_costs']['group'] );
+		$this->assertSame( "When off: your store stops sending cost, profit and margin to this role's tills.", $rows['view_costs']['note'] );
+		$this->assertSame( 'page', $rows['reports']['kind'] );
+		$this->assertNull( $rows['reports']['note'] );
+		$this->assertTrue( $rows['use_pos']['administrator_locked'] );
+		$this->assertTrue( $rows['manage_settings']['administrator_locked'] );
+		$this->assertFalse( $rows['reports']['administrator_locked'] );
+	}
+
+	/** Registry entries without owner-facing names stay out of the table. */
+	public function test_access_screen_leaves_out_rows_without_a_name(): void {
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_unnamed' ) );
+		try {
+			$rows = Permission_Registry::access_screen()['rows'];
+
+			$this->assertNotContains( 'pos_prerequisites', array_column( $rows, 'id' ) );
+			$this->assertNotContains( 'wcpos_test_unnamed', array_column( $rows, 'id' ) );
+			foreach ( $rows as $row ) {
+				$this->assertNotContains( 'wcpos_test_unnamed', $row['capabilities'] );
+			}
+		} finally {
+			Permission_Registry::reset_test_entries();
 		}
 	}
 
@@ -219,7 +280,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 		$this->assertSame( array( 'administrator', 'shop_manager', 'cashier' ), $entry['defaults'] );
 		$this->assertSame( '2.2.0', $entry['introduced'] );
 		$this->assertNull( $entry['split_from'] );
-		$this->assertSame( 'See cost, profit and margin', Permission_Registry::labels()['view_costs'] );
+		$this->assertSame( 'See cost, profit and margin', Permission_Registry::rows()['view_costs']['label'] );
 	}
 
 	/** A capability exposed by an extension is served when the cashier holds it. */

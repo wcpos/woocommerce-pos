@@ -14,6 +14,19 @@ use Automattic\WooCommerce\Utilities\OrderUtil;
  * Test case for settings inline script data.
  */
 class Test_Settings_InlineScript extends \WP_UnitTestCase {
+	/** The boot script exposes the permission table to the Access screen. */
+	public function test_inline_script_carries_the_access_screen_table(): void {
+		$settings = new \WCPOS\WooCommercePOS\Admin\Settings();
+		$method   = new \ReflectionMethod( \WCPOS\WooCommercePOS\Admin\Settings::class, 'inline_script' );
+		$method->setAccessible( true );
+
+		$script = str_replace( ' ', '', $method->invoke( $settings ) );
+
+		$this->assertStringContainsString( 'access:', $script );
+		$this->assertStringContainsString( '"id":"view_costs"', $script );
+		$this->assertStringContainsString( '"administrator_locked":true', $script );
+	}
+
 	/**
 	 * Test the environment reports a request without CF-Ray as not proxied.
 	 */

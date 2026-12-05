@@ -15,6 +15,9 @@ final class Permission_Registry {
 	 */
 	public const MARKER_BASELINE = '2.2.0';
 
+	/** Rows an administrator always keeps: the Access write never removes their capabilities from that role. */
+	public const ADMINISTRATOR_ROWS = array( 'use_pos', 'manage_settings' );
+
 	/**
 	 * Entries appended by tests.
 	 *
@@ -138,24 +141,92 @@ final class Permission_Registry {
 		return $defaults;
 	}
 
-	/** Get the translated labels for owner-facing rows. */
-	public static function labels(): array {
+	/**
+	 * Owner-facing group names, in screen order.
+	 *
+	 * @return array<string,string> Group id => name.
+	 */
+	public static function groups(): array {
 		return array(
+			'pos'        => __( 'Using the POS', 'woocommerce-pos' ),
+			'selling'    => __( 'Selling', 'woocommerce-pos' ),
+			'after_sale' => __( 'After the sale', 'woocommerce-pos' ),
+			'customers'  => __( 'Customers', 'woocommerce-pos' ),
+			'products'   => __( 'Products', 'woocommerce-pos' ),
+			'cash'       => __( 'Cash', 'woocommerce-pos' ),
+			'pages'      => __( 'Pages', 'woocommerce-pos' ),
+		);
+	}
+
+	/**
+	 * Owner-facing rows in screen order: the name, and the one line a row that works differently carries.
+	 *
+	 * @return array<string,array{label:string,note:?string}> Row id => label and note.
+	 */
+	public static function rows(): array {
+		$labels = array(
 			'use_pos'           => __( 'Use the POS', 'woocommerce-pos' ),
 			'manage_settings'   => __( 'Manage POS settings in WP Admin', 'woocommerce-pos' ),
-			'manage_cash'       => __( 'Open and close the register, cash in and out', 'woocommerce-pos' ),
-			'reports'           => __( 'Reports', 'woocommerce-pos' ),
-			'approve_variance'  => __( 'Approve a variance or recount', 'woocommerce-pos' ),
 			'reassign_sales'    => __( "Reassign a sale's cashier", 'woocommerce-pos' ),
-			'view_costs'        => __( 'See cost, profit and margin', 'woocommerce-pos' ),
 			'add_customer'      => __( 'Add a customer', 'woocommerce-pos' ),
+			'edit_customer'     => __( 'Edit a customer', 'woocommerce-pos' ),
 			'edit_products'     => __( 'Edit products', 'woocommerce-pos' ),
 			'delete_products'   => __( 'Delete products', 'woocommerce-pos' ),
-			'edit_customer'     => __( 'Edit a customer', 'woocommerce-pos' ),
-			'manage_categories' => __( 'Manage categories', 'woocommerce-pos' ),
+			'view_costs'        => __( 'See cost, profit and margin', 'woocommerce-pos' ),
 			'manage_coupons'    => __( 'Manage coupons', 'woocommerce-pos' ),
 			'delete_coupons'    => __( 'Delete coupons', 'woocommerce-pos' ),
+			'manage_categories' => __( 'Manage categories', 'woocommerce-pos' ),
+			'manage_cash'       => __( 'Open and close the register, cash in and out', 'woocommerce-pos' ),
+			'approve_variance'  => __( 'Approve a variance or recount', 'woocommerce-pos' ),
+			'reports'           => __( 'Reports', 'woocommerce-pos' ),
 		);
+		$rows = array();
+		foreach ( $labels as $id => $label ) {
+			$rows[ $id ] = array(
+				'label' => $label,
+				'note'  => null,
+			);
+		}
+		/* translators: Shown under a permission on the Access screen. */
+		$rows['view_costs']['note'] = __( "When off: your store stops sending cost, profit and margin to this role's tills.", 'woocommerce-pos' );
+		return $rows;
+	}
+
+	/**
+	 * The Access screen's table: groups in screen order, and each owner-facing row with its capabilities.
+	 *
+	 * @return array{groups: list<array{id:string,label:string}>, rows: list<array{id:string,label:string,note:?string,group:string,kind:string,tier:string,capabilities:list<string>,administrator_locked:bool}>}
+	 */
+	public static function access_screen(): array {
+		$by_row = array();
+		foreach ( self::entries() as $entry ) {
+			$by_row[ $entry['row'] ][] = $entry;
+		}
+		$rows = array();
+		foreach ( self::rows() as $id => $row ) {
+			if ( ! isset( $by_row[ $id ] ) ) {
+				continue;
+			}
+			$first  = $by_row[ $id ][0];
+			$rows[] = array(
+				'id'                   => $id,
+				'label'                => $row['label'],
+				'note'                 => $row['note'],
+				'group'                => $first['group'],
+				'kind'                 => $first['kind'],
+				'tier'                 => $first['tier'],
+				'capabilities'         => array_column( $by_row[ $id ], 'capability' ),
+				'administrator_locked' => in_array( $id, self::ADMINISTRATOR_ROWS, true ),
+			);
+		}
+		$groups      = array();
+		$used_groups = array_column( $rows, 'group' );
+		foreach ( self::groups() as $id => $label ) {
+			if ( in_array( $id, $used_groups, true ) ) {
+				$groups[] = compact( 'id', 'label' );
+			}
+		}
+		return compact( 'groups', 'rows' );
 	}
 
 	/**
