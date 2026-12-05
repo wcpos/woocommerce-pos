@@ -184,6 +184,56 @@ class Test_Checkout_Controller extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	/**
+	 * While another payment operation holds the order lock, checkout answers the money routes' locked
+	 * refusal without dispatching the gateway, and releases its claim so the same key can retry.
+	 */
+	public function test_checkout_while_order_is_locked_returns_409_without_dispatch_and_releases_claim(): void {
+		// Arrange: a v2 money command elsewhere holds the order (a second lock object, as another request would).
+		$key   = wp_generate_uuid4();
+		$order = OrderHelper::create_order(
+			array(
+				'payment_method' => 'pos_cash',
+				'total'          => '50.00',
+			)
+		);
+		$calls = 0;
+		$spy   = static function ( $state ) use ( &$calls ) {
+			++$calls;
+			return $state;
+		};
+		add_filter( 'wcpos_process_checkout_action_pos_cash', $spy, 1 );
+		$other = new \WCPOS\WooCommercePOS\Payments\Contract\Order_Lock();
+		$this->assertTrue( $other->acquire( $order->get_id() ) );
+		$request = $this->wp_rest_post_request( '/wcpos/v2/orders/' . $order->get_id() . '/checkout' );
+		$request->set_header( 'X-WCPOS-Idempotency-Key', $key );
+		$request->set_body_params(
+			array(
+				'gateway_id'   => 'pos_cash',
+				'action'       => 'start',
+				'payment_data' => array( 'amount_tendered' => '50.00' ),
+			)
+		);
+
+		try {
+			// Act.
+			$locked = $this->server->dispatch( $request );
+		} finally {
+			$other->release( $order->get_id() );
+		}
+		$retry = $this->server->dispatch( $request );
+		remove_filter( 'wcpos_process_checkout_action_pos_cash', $spy, 1 );
+
+		// Assert.
+		$this->assertSame( 409, $locked->get_status() );
+		$this->assertSame( 'wcpos_payment_locked', $locked->get_data()['code'] );
+		$this->assertSame( 1, $locked->get_data()['data']['retry_after'] );
+		$this->assertSame( 200, $retry->get_status() );
+		$this->assertSame( 'completed', $retry->get_data()['status'] );
+		$this->assertSame( 1, $calls, 'only the retry reaches the gateway' );
+		$this->assertFalse( get_option( $this->get_claim_option_key( $order->get_id(), $key ) ) );
+	}
+
 	/** It releases checkout stock when the gateway returns an error. */
 	public function test_checkout_releases_stock_when_gateway_returns_error(): void {
 		global $wpdb;

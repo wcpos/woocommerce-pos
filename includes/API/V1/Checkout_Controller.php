@@ -15,6 +15,7 @@ use WC_REST_Controller;
 use WCPOS\WooCommercePOS\Gateways;
 use WCPOS\WooCommercePOS\Payments\Checkout_State_Repository;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
 use WCPOS\WooCommercePOS\Payments\Gateway_Contract;
 use WCPOS\WooCommercePOS\Payments\Idempotency_Repository;
 use WCPOS\WooCommercePOS\Services\Permission_Rules;
@@ -187,50 +188,17 @@ class Checkout_Controller extends WC_REST_Controller {
 		}
 
 		try {
-			$action       = isset( $params['action'] ) ? (string) $params['action'] : 'start';
-			$payment_data = isset( $params['payment_data'] ) && is_array( $params['payment_data'] ) ? $params['payment_data'] : array();
-			// Validate on EVERY action, not just `start`. The action string is
-			// free-form and dispatched to a gateway filter, and the shipped surface
-			// already carries `update` alongside `start`, so a gateway completing
-			// payment on a later action would otherwise take money for stock that
-			// was never checked. validate_checkout() short-circuits when the order
-			// already holds a sufficient reservation, so this costs a lookup rather
-			// than a second hold.
-			$validation = Stock_Validator::instance()->validate_checkout( $order );
-			if ( is_wp_error( $validation ) ) {
-				Stock_Validator::instance()->release_checkout_stock( $order );
-
-				return $validation;
-			}
-			try {
-				$state = $this->dispatch_checkout_action( $gateway, $order->get_id(), $action, $payment_data, $order, $request );
-			} catch ( \Throwable $exception ) {
-				// Every action can now be holding stock, so every action gives it
-				// back when dispatch fails; the normalized cancelled/failed branch
-				// below is never reached on these paths.
-				Stock_Validator::instance()->release_checkout_stock( $order );
-
-				throw $exception;
-			}
-			// The gateway's payment_complete() deferred the ledger's record of the payment: land it before answering.
-			Ledger::flush( $order->get_id() );
-
+			// The v2 payment routes' lock, held as they hold it: across the gateway dispatch and the
+			// writes after it, so a v1 charge cannot interleave with a v2 money command on this order.
+			// Re-entrant for this request, so the ledger writes the gateway causes still take it.
+			$state = Order_Lock::instance()->with_lock(
+				$order->get_id(),
+				function () use ( $params, $gateway, $gateway_id, $order, $request, $idempotency_key ) {
+					return $this->locked_checkout( $params, $gateway, $gateway_id, $order, $request, $idempotency_key );
+				}
+			);
 			if ( is_wp_error( $state ) ) {
-				Stock_Validator::instance()->release_checkout_stock( $order );
-
 				return $state;
-			}
-
-			$state = $this->normalize_state( $order->get_id(), $gateway_id, $state );
-			if ( \in_array( $state['status'], array( 'cancelled', 'failed' ), true ) ) {
-				Stock_Validator::instance()->release_checkout_stock( $order );
-			}
-			$this->state_repository->upsert( $order->get_id(), $state );
-
-			if ( 'completed' === $state['status'] ) {
-				$order->update_meta_data( '_pos_checkout_gateway_id', $gateway_id );
-				$order->update_meta_data( '_pos_checkout_idempotency_key', $idempotency_key );
-				$order->save_meta_data();
 			}
 
 			$this->idempotency_repository->store( $idempotency_scope, $idempotency_key, $request_hash, 200, $state );
@@ -239,6 +207,68 @@ class Checkout_Controller extends WC_REST_Controller {
 		} finally {
 			$this->idempotency_repository->release( $idempotency_scope, $idempotency_key );
 		}
+	}
+
+	/**
+	 * Validate stock, dispatch the gateway action and record its state, under the order lock.
+	 *
+	 * @param array              $params          Request params.
+	 * @param WC_Payment_Gateway $gateway         Gateway object.
+	 * @param string             $gateway_id      Gateway ID.
+	 * @param WC_Order           $order           Order object.
+	 * @param WP_REST_Request    $request         Request object.
+	 * @param string             $idempotency_key Idempotency key.
+	 * @return array|WP_Error Normalized state.
+	 * @throws \Throwable When gateway processing fails.
+	 */
+	private function locked_checkout( array $params, WC_Payment_Gateway $gateway, string $gateway_id, WC_Order $order, WP_REST_Request $request, string $idempotency_key ) {
+		$action       = isset( $params['action'] ) ? (string) $params['action'] : 'start';
+		$payment_data = isset( $params['payment_data'] ) && is_array( $params['payment_data'] ) ? $params['payment_data'] : array();
+		// Validate on EVERY action, not just `start`. The action string is
+		// free-form and dispatched to a gateway filter, and the shipped surface
+		// already carries `update` alongside `start`, so a gateway completing
+		// payment on a later action would otherwise take money for stock that
+		// was never checked. validate_checkout() short-circuits when the order
+		// already holds a sufficient reservation, so this costs a lookup rather
+		// than a second hold.
+		$validation = Stock_Validator::instance()->validate_checkout( $order );
+		if ( is_wp_error( $validation ) ) {
+			Stock_Validator::instance()->release_checkout_stock( $order );
+
+			return $validation;
+		}
+		try {
+			$state = $this->dispatch_checkout_action( $gateway, $order->get_id(), $action, $payment_data, $order, $request );
+		} catch ( \Throwable $exception ) {
+			// Every action can now be holding stock, so every action gives it
+			// back when dispatch fails; the normalized cancelled/failed branch
+			// below is never reached on these paths.
+			Stock_Validator::instance()->release_checkout_stock( $order );
+
+			throw $exception;
+		}
+		// The gateway's payment_complete() deferred the ledger's record of the payment: land it before answering.
+		Ledger::flush( $order->get_id() );
+
+		if ( is_wp_error( $state ) ) {
+			Stock_Validator::instance()->release_checkout_stock( $order );
+
+			return $state;
+		}
+
+		$state = $this->normalize_state( $order->get_id(), $gateway_id, $state );
+		if ( \in_array( $state['status'], array( 'cancelled', 'failed' ), true ) ) {
+			Stock_Validator::instance()->release_checkout_stock( $order );
+		}
+		$this->state_repository->upsert( $order->get_id(), $state );
+
+		if ( 'completed' === $state['status'] ) {
+			$order->update_meta_data( '_pos_checkout_gateway_id', $gateway_id );
+			$order->update_meta_data( '_pos_checkout_idempotency_key', $idempotency_key );
+			$order->save_meta_data();
+		}
+
+		return $state;
 	}
 
 	/**
