@@ -1261,6 +1261,7 @@ class Ledger {
 		if ( null === ( $row['tip'] ?? null ) ) {
 			return;
 		}
+		Order_Meta_Store::forget_items( $order->get_id() ); // calculate_totals() sums the item totals.
 		$fee = $this->tip_fee( $order, $row, Money::minor( $row['tip'] ) );
 		if ( $fee ) {
 			$order->add_item( $fee );

@@ -1709,6 +1709,48 @@ class Test_Ledger_Write extends WP_UnitTestCase {
 		$this->assertCount( 1, Completion_History::of( $this->fresh( $id ) )->entries() );
 	}
 
+	/** A tipped capture totals the order from the line totals in storage, not from items this request read before another request changed them. */
+	public function test_record_with_tipped_capture_totals_from_the_stored_line_totals(): void {
+		// Arrange: as above, but after this request read the items another request lowers the line to 90.00.
+		global $wpdb;
+		Capture_Mode_Registry::instance()->register( 'tip_test', Tip_Test_Handler::class );
+		$mode = static fn( $mode, $gateway ) => 'pos_card' === $gateway->id ? 'tip_test' : $mode;
+		add_filter( 'wcpos_payment_method_capture_mode', $mode, 10, 2 );
+		$order = $this->priced_pos_order();
+		$id    = $order->get_id();
+		$line  = current( wc_get_order( $id )->get_items() );
+		$this->assertSame( '92.95', (string) $line->get_total(), 'Precondition: this request has read the items.' );
+		$where = array(
+			'order_item_id' => $line->get_id(),
+			'meta_key'      => '_line_total', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+		);
+		$wpdb->update( $wpdb->prefix . 'woocommerce_order_itemmeta', array( 'meta_value' => '90.00' ), $where ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+		$input = array_merge(
+			$this->tender( '92.95' ),
+			array(
+				'method_id' => 'pos_card',
+				'status' => 'authorized',
+			)
+		);
+		wcpos_settle_payment(
+			$input['id'],
+			array(
+				'status' => 'captured',
+				'amount' => '100.00',
+			)
+		);
+
+		// Act.
+		try {
+			Ledger::instance()->record( wc_get_order( $id ), $input, array(), $this->record_command( $input ) );
+		} finally {
+			remove_filter( 'wcpos_payment_method_capture_mode', $mode, 10 );
+		}
+
+		// Assert: 90.00 stored line plus the 7.05 tip.
+		$this->assertSame( '97.05', ( new \WC_Order( $id ) )->get_total() );
+	}
+
 	/** The fee insert is guarded, the totals are always recalculated: an S1 that stored the fee and row but lost the total retries to the tipped total. */
 	public function test_record_tipped_drain_whose_total_was_lost_retries_to_the_tipped_total(): void {
 		// Arrange.

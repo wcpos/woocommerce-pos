@@ -19,6 +19,17 @@ use Automattic\WooCommerce\Utilities\OrderUtil;
  *
  * Reads only: writes go through the order object. Identifiers come from this class, never from a
  * caller; every value goes through `$wpdb->prepare()`.
+ *
+ * Forgetting an order: each level drops this request's copies, so the next read reaches storage. A caller takes
+ * the level for what it reads, and no more.
+ *
+ * | Level                    | Drops                                                         | Used by                          |
+ * |--------------------------|---------------------------------------------------------------|----------------------------------|
+ * | forget_datastore_cache() | HPOS data-store row and meta                                  | reread_meta(); Pro               |
+ * | reread_meta()            | the above, then a forced meta read into the caller's object   | print counter, late legs, command log, gateway undo |
+ * | forget_meta()            | WC_Data meta key, post meta, OrderCache, HPOS data store      | receipt snapshot cleanup         |
+ * | forget()                 | WC_Data meta key, posts (`last_changed`), the item list, OrderCache, HPOS data store | fresh(); session figures |
+ * | forget_items()           | each item's row, item meta and WC_Data meta (ids read from the item table) | Ledger retotal (item totals) |
  */
 final class Order_Meta_Store {
 	/** Column identifiers per storage; schema() adds the table names. */
@@ -70,18 +81,35 @@ final class Order_Meta_Store {
 	}
 
 	/**
-	 * Drop every copy of one order or refund this request holds: forget_meta(), plus posts, the order's item list and
-	 * each item's row and meta. The next load reads storage. Cleaning the post cache bumps the posts `last_changed` key.
+	 * Drop the order or refund itself: status, totals, meta and its item list (see the class table).
 	 *
 	 * @param int $id Order or refund id.
 	 */
 	public static function forget( int $id ): void {
-		global $wpdb;
-		self::forget_meta( $id );
 		clean_post_cache( $id );
 		wp_cache_delete( 'order-items-' . $id, 'orders' );
-		// Item totals are item meta, cached per item; the ids come from storage, since the list cache is gone.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Ids to evict, read uncached on purpose.
+		self::forget_order_caches( $id );
+	}
+
+	/**
+	 * Drop the order's or refund's meta only; posts caches stay (see the class table).
+	 *
+	 * @param int $id Order or refund id.
+	 */
+	public static function forget_meta( int $id ): void {
+		wp_cache_delete( $id, 'post_meta' );
+		self::forget_order_caches( $id );
+	}
+
+	/**
+	 * Drop each item's row and meta, so item totals read storage; costs one query on the item table (see the class
+	 * table). Call it before the order's items are loaded.
+	 *
+	 * @param int $id Order or refund id.
+	 */
+	public static function forget_items( int $id ): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Ids to evict, read uncached: the item list cache may be gone.
 		foreach ( (array) $wpdb->get_col( $wpdb->prepare( "SELECT order_item_id FROM {$wpdb->prefix}woocommerce_order_items WHERE order_id = %d", $id ) ) as $item_id ) {
 			wp_cache_delete( 'item-' . $item_id, 'order-items' );
 			wp_cache_delete( (int) $item_id, 'order_item_meta' );
@@ -90,15 +118,13 @@ final class Order_Meta_Store {
 	}
 
 	/**
-	 * Drop this request's copies of one order's or refund's meta only: the WC_Data meta cache, post meta, WooCommerce's
-	 * OrderCache and the HPOS data-store caches. For a caller that changed or reads meta alone; posts caches stay.
+	 * The caches forget() and forget_meta() share.
 	 *
 	 * @param int $id Order or refund id.
 	 */
-	public static function forget_meta( int $id ): void {
+	private static function forget_order_caches( int $id ): void {
 		// WC_Data caches raw metadata separately from posts and OrderCache, even on posts storage.
 		wp_cache_delete( \WC_Order::generate_meta_cache_key( $id, 'orders' ), 'orders' );
-		wp_cache_delete( $id, 'post_meta' );
 		if ( function_exists( 'wc_get_container' ) && class_exists( \Automattic\WooCommerce\Caches\OrderCache::class ) ) {
 			wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
 		}
@@ -106,8 +132,8 @@ final class Order_Meta_Store {
 	}
 
 	/**
-	 * The order or refund as storage holds it: status, totals, items and meta, none of them from this request's caches.
-	 * No lock is taken; a caller that decides from it holds its own.
+	 * The order or refund as storage holds it: status, totals, meta and the item list, none from this request's caches.
+	 * Item totals need forget_items() first. No lock is taken; a caller that decides from it holds its own.
 	 *
 	 * @param int $id Order or refund id.
 	 * @return \WC_Abstract_Order|null Null when no order or refund has that id.

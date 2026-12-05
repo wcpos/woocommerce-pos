@@ -272,8 +272,8 @@ class Test_Order_Meta_Store extends WC_Unit_Test_Case {
 		$this->assertSame( array( 'Late fee' ), array_values( array_map( fn( $item ) => $item->get_name(), $fresh->get_items( 'fee' ) ) ) );
 	}
 
-	/** A fresh read sees line totals another request changed on items this request already read. */
-	public function test_fresh_reads_item_totals_changed_after_the_items_were_read(): void {
+	/** After forget_items(), a fresh read sees line totals another request changed on items this request already read. */
+	public function test_forget_items_then_fresh_reads_item_totals_changed_after_the_items_were_read(): void {
 		// Arrange.
 		global $wpdb;
 		$order = wc_create_order();
@@ -307,6 +307,7 @@ class Test_Order_Meta_Store extends WC_Unit_Test_Case {
 		}
 
 		// Act.
+		Order_Meta_Store::forget_items( $id );
 		$fresh = Order_Meta_Store::fresh( $id );
 
 		// Assert.
