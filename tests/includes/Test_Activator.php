@@ -1059,6 +1059,46 @@ class Test_Activator extends WP_UnitTestCase {
 		}
 	}
 
+	/** An \Error inside the closure fold's transaction rolls it back, so the request does not go on inside it. */
+	public function test_closure_fold_error_inside_transaction_rolls_back_the_copy(): void {
+		// Arrange.
+		global $wpdb;
+		$fixture  = $this->arrange_schema_nine_with_legacy_closures();
+		$thrown   = false;
+		$throw_on = static function ( $sql ) use ( $fixture, &$thrown ) {
+			if ( ! $thrown && 0 === strpos( $sql, "UPDATE {$fixture['legacy']} SET print_count = print_count -" ) ) {
+				$thrown = true;
+				throw new \Error( 'Simulated third-party fatal' );
+			}
+			return $sql;
+		};
+		$activator = new Activator();
+		try {
+			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, '9' );
+			add_filter( 'query', $throw_on );
+			try {
+				$activator->install_sync_schema();
+				$this->fail( 'Expected the \Error to reach the caller.' );
+			} catch ( \Error $error ) {
+				$this->assertSame( 'Simulated third-party fatal', $error->getMessage() );
+			}
+			remove_filter( 'query', $throw_on );
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table; the id is prepared.
+			$number = $wpdb->get_var( $wpdb->prepare( "SELECT number FROM {$fixture['sessions_table']} WHERE id = %s", $fixture['sessions'][0] ) );
+
+			// Act.
+			$activator->install_sync_schema();
+
+			// Assert.
+			$this->assertNull( $number );
+			$this->assertSame( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_VERSION, get_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION ) );
+			$this->assertSame( 2, ( new \WCPOS\WooCommercePOS\Services\Closure_Store() )->get( $fixture['closures'][0] )['print_count'] );
+		} finally {
+			remove_filter( 'query', $throw_on );
+			$this->restore_closure_schema( $fixture );
+		}
+	}
+
 	/** Both names present (a run stopped after the rename, then the table came back): the run finishes both and latches. */
 	public function test_closure_fold_with_both_legacy_names_finishes_and_latches(): void {
 		// Arrange.
@@ -2028,6 +2068,43 @@ class Test_Activator extends WP_UnitTestCase {
 		} finally {
 			remove_filter( 'query', $fail_second );
 			$wpdb->suppress_errors( $previous );
+			$this->restore_movement_schema( $fixture );
+		}
+	}
+
+	/** An \Error at the movement copy's COMMIT rolls the copy back, so the request does not go on inside its transaction. */
+	public function test_movement_fold_error_at_commit_rolls_back_the_copy(): void {
+		// Arrange.
+		global $wpdb;
+		$fixture  = $this->arrange_schema_ten_with_legacy_movements();
+		$copied   = false;
+		$thrown   = false;
+		$throw_on = static function ( $sql ) use ( $fixture, &$copied, &$thrown ) {
+			if ( 0 === strpos( $sql, "UPDATE {$fixture['sessions_table']} SET movements" ) ) {
+				$copied = true;
+			} elseif ( $copied && ! $thrown && 'COMMIT' === $sql ) {
+				$thrown = true;
+				throw new \Error( 'Simulated third-party fatal' );
+			}
+			return $sql;
+		};
+		try {
+			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, '10' );
+			add_filter( 'query', $throw_on );
+			try {
+				// Act.
+				( new Activator() )->install_sync_schema();
+				$this->fail( 'Expected the \Error to reach the caller.' );
+			} catch ( \Error $error ) {
+				$this->assertSame( 'Simulated third-party fatal', $error->getMessage() );
+			}
+			remove_filter( 'query', $throw_on );
+
+			// Assert: read on the same connection, so an open transaction would show its own uncommitted copy.
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table, fixed predicate.
+			$this->assertSame( '0', $wpdb->get_var( "SELECT COUNT(*) FROM {$fixture['sessions_table']} WHERE register_id = '{$fixture['register_id']}' AND movements IS NOT NULL" ) );
+		} finally {
+			remove_filter( 'query', $throw_on );
 			$this->restore_movement_schema( $fixture );
 		}
 	}

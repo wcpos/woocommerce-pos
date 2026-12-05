@@ -560,7 +560,7 @@ class Activator {
 				if ( false === $document || false === $wpdb->query( 'START TRANSACTION' ) ) {
 					throw new \RuntimeException( 'Closure fold write failed.' );
 				}
-				if ( 1 !== $wpdb->update(
+				$copied = static fn(): bool => 1 === $wpdb->update(
 					$sessions,
 					array(
 						'closure_id' => $row['id'],
@@ -574,8 +574,8 @@ class Activator {
 						'id' => $row['session_id'],
 						'number' => null,
 					)
-				) || false === $wpdb->query( $subtract ) || false === $wpdb->query( 'COMMIT' ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
-					$wpdb->query( 'ROLLBACK' );
+				) && false !== $wpdb->query( $subtract ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
+				if ( ! self::committed( $copied ) ) {
 					throw new \RuntimeException( 'Closure fold write failed.' );
 				}
 			}
@@ -706,8 +706,7 @@ class Activator {
 				throw new \RuntimeException( 'Movement fold write failed.' );
 			}
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; values are prepared.
-			if ( 1 !== $wpdb->query( $wpdb->prepare( "UPDATE {$sessions} SET movements = %s WHERE id = %s AND movements IS NULL", $movements, $session_id ) ) || false === $wpdb->query( 'COMMIT' ) ) {
-				$wpdb->query( 'ROLLBACK' );
+			if ( ! self::committed( static fn(): bool => 1 === $wpdb->query( $wpdb->prepare( "UPDATE {$sessions} SET movements = %s WHERE id = %s AND movements IS NULL", $movements, $session_id ) ) ) ) {
 				throw new \RuntimeException( 'Movement fold write failed.' );
 			}
 		} finally {
@@ -827,8 +826,7 @@ class Activator {
 				throw new \RuntimeException( 'Movement fold write failed.' );
 			}
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; values are prepared.
-			if ( 1 !== $wpdb->query( $wpdb->prepare( "UPDATE {$sessions} SET movements = %s WHERE id = %s AND movements = %s", $movements, $session_id, $raw ) ) || false === $wpdb->query( 'COMMIT' ) ) {
-				$wpdb->query( 'ROLLBACK' );
+			if ( ! self::committed( static fn(): bool => 1 === $wpdb->query( $wpdb->prepare( "UPDATE {$sessions} SET movements = %s WHERE id = %s AND movements = %s", $movements, $session_id, $raw ) ) ) ) {
 				throw new \RuntimeException( 'Movement fold write failed.' );
 			}
 		} finally {
@@ -1016,6 +1014,25 @@ class Activator {
 	private static function query_failed(): bool {
 		global $wpdb;
 		return '' !== $wpdb->last_error;
+	}
+
+	/**
+	 * Run an open transaction's writes and COMMIT; anything else rolls back, a Throwable included, so a
+	 * failed fold step never leaves the connection inside the transaction for the rest of the request.
+	 *
+	 * @param callable $writes fn(): bool, true when every write landed.
+	 */
+	private static function committed( callable $writes ): bool {
+		global $wpdb;
+		$committed = false;
+		try {
+			$committed = $writes() && false !== $wpdb->query( 'COMMIT' );
+		} finally {
+			if ( ! $committed ) {
+				$wpdb->query( 'ROLLBACK' );
+			}
+		}
+		return $committed;
 	}
 
 	/**
