@@ -1669,7 +1669,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$writers = Fiscal_Record_Writers::instance();
 		remove_action( 'wcpos_sale_completed', array( $writers, 'handle_sale_completed' ), 10 );
 		$instance = new \ReflectionProperty( Fiscal_Record_Writers::class, 'instance' );
-		$instance->setAccessible( true );
+		wcpos_tests_reflection_access( $instance );
 		$instance->setValue( null, null );
 		Service_Groups::reset();
 		Service_Groups::arm_order_group();

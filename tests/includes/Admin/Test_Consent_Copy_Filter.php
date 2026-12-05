@@ -29,7 +29,7 @@ class Test_Consent_Copy_Filter extends WP_UnitTestCase {
 	 */
 	private function inline_script( Consent $consent ): string {
 		$method = new ReflectionMethod( Consent::class, 'inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		return $method->invoke( $consent, 'index.php' );
 	}

@@ -605,7 +605,7 @@ class Test_Closure_Write_Race extends WCPOS_REST_Unit_Test_Case {
 	public function test_constructor_registers_retry_hooks_with_their_argument_counts(): void {
 		$original = Fiscal_Record_Writers::instance();
 		$instance = new \ReflectionProperty( Fiscal_Record_Writers::class, 'instance' );
-		$instance->setAccessible( true );
+		wcpos_tests_reflection_access( $instance );
 		$instance->setValue( null, null );
 		// Every hook the constructor adds, so the fresh instance leaves none behind.
 		$registered = array(

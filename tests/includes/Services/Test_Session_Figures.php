@@ -50,7 +50,7 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 
 		// Assert: no sale object may hide inside any memoised array.
 		$memo = new \ReflectionProperty( Session_Figures::class, 'memo' );
-		$memo->setAccessible( true );
+		wcpos_tests_reflection_access( $memo );
 		$assert_no_orders = function ( $value ) use ( &$assert_no_orders ): void {
 			$this->assertNotInstanceOf( \WC_Abstract_Order::class, $value );
 			if ( is_array( $value ) ) {

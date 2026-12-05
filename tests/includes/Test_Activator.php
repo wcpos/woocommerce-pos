@@ -95,7 +95,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$activator       = new Activator();
 		$reflection      = new ReflectionClass( $activator );
 		$create_pos_roles = $reflection->getMethod( 'create_pos_roles' );
-		$create_pos_roles->setAccessible( true );
+		wcpos_tests_reflection_access( $create_pos_roles );
 		$create_pos_roles->invoke( $activator );
 
 		$role = get_role( 'cashier' );
@@ -196,7 +196,7 @@ class Test_Activator extends WP_UnitTestCase {
 
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 
 		// Act.
 		$version_check->invoke( $activator );
@@ -211,7 +211,7 @@ class Test_Activator extends WP_UnitTestCase {
 			}
 		}
 		$definition = $reflection->getMethod( 'role_capability_definition' );
-		$definition->setAccessible( true );
+		wcpos_tests_reflection_access( $definition );
 		foreach ( array_keys( $definition->invoke( null )['cashier'] ) as $capability ) {
 			$this->assertTrue( $cashier->has_cap( $capability ), $capability );
 		}
@@ -236,9 +236,9 @@ class Test_Activator extends WP_UnitTestCase {
 		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, $this->role_caps_fingerprint() );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$definition = $reflection->getMethod( 'role_capability_definition' );
-		$definition->setAccessible( true );
+		wcpos_tests_reflection_access( $definition );
 
 		// Act.
 		$version_check->invoke( $activator );
@@ -272,7 +272,7 @@ class Test_Activator extends WP_UnitTestCase {
 		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, $this->role_caps_fingerprint() );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 
 		// Act.
 		$version_check->invoke( $activator );
@@ -299,7 +299,7 @@ class Test_Activator extends WP_UnitTestCase {
 		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, $this->role_caps_fingerprint() );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 
 		// Act.
 		$version_check->invoke( $activator );
@@ -326,7 +326,7 @@ class Test_Activator extends WP_UnitTestCase {
 		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, $this->role_caps_fingerprint() );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 
 		// Act.
 		$version_check->invoke( $activator );
@@ -355,7 +355,7 @@ class Test_Activator extends WP_UnitTestCase {
 		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, $this->role_caps_fingerprint() );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 
 		// Act.
 		$version_check->invoke( $activator );
@@ -405,7 +405,7 @@ class Test_Activator extends WP_UnitTestCase {
 
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 
 		// Act.
 		$version_check->invoke( $activator );
@@ -426,7 +426,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$activator         = ( new ReflectionClass( Activator::class ) )->newInstanceWithoutConstructor();
 		$reflection        = new ReflectionClass( $activator );
 		$definition        = $reflection->getMethod( 'role_capability_definition' );
-		$definition->setAccessible( true );
+		wcpos_tests_reflection_access( $definition );
 		$role_capabilities = $definition->invoke( null );
 
 		// Act.
@@ -480,7 +480,7 @@ class Test_Activator extends WP_UnitTestCase {
 
 		// Call version_check which should defer db_upgrade to woocommerce_init.
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		// Verify that a callback was added to woocommerce_init.
@@ -519,7 +519,7 @@ class Test_Activator extends WP_UnitTestCase {
 		// Call version_check.
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		// The post should still exist because migration is deferred.
@@ -557,7 +557,7 @@ class Test_Activator extends WP_UnitTestCase {
 		// Call version_check.
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		// Verify no hooks were added to woocommerce_init.
@@ -583,7 +583,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$activator     = new Activator();
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		$this->assertFalse(
@@ -604,7 +604,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$activator     = new Activator();
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		$this->assertTrue(
@@ -624,7 +624,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$activator     = new Activator();
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		$this->assertGreaterThan(
@@ -645,7 +645,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$activator     = new Activator();
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		$this->assertGreaterThan(
@@ -674,7 +674,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$activator     = new Activator();
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		// Armed after version_check() read the schema latch, so the throw lands inside db_upgrade().
@@ -960,7 +960,7 @@ class Test_Activator extends WP_UnitTestCase {
 	private function role_caps_fingerprint(): string {
 		$reflection = new ReflectionClass( Activator::class );
 		$method     = $reflection->getMethod( 'role_caps_fingerprint' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		return $method->invoke( $reflection->newInstanceWithoutConstructor() );
 	}

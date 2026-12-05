@@ -631,7 +631,7 @@ class Test_Gateway_Submission extends WCPOS_REST_Unit_Test_Case {
 				return;
 			}
 			$property = new \ReflectionProperty( \WC_Data::class, 'meta_data' );
-			$property->setAccessible( true );
+			wcpos_tests_reflection_access( $property );
 			foreach ( $property->getValue( $saving ) ?? array() as $meta ) {
 				if ( Ledger::META_KEY === $meta->key && null !== $meta->value && ( ! $meta->id || $meta->get_changes() ) ) {
 					throw new \Error( 'simulated' );

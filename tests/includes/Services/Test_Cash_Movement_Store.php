@@ -81,7 +81,7 @@ class Test_Cash_Movement_Store extends WP_UnitTestCase {
 		$session = $this->closure_session();
 		( new \WCPOS\WooCommercePOS\Services\Closure_Store() )->create( $this->closure_fields( $session ) );
 		$reflection = new \ReflectionProperty( Order_Lock::class, 'multi_lock' );
-		$reflection->setAccessible( true );
+		wcpos_tests_reflection_access( $reflection );
 		$reflection->setValue( null, false );
 		$previous_level = Logger::$log_level;
 		Logger::set_log_level( 'info' );

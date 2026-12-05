@@ -116,7 +116,7 @@ class Test_Receipts_Controller extends WCPOS_REST_Unit_Test_Case {
 		// labels visibly locale-dependent so an English fallback cannot pass.
 		global $wp_locale_switcher;
 		$languages = new \ReflectionProperty( \WP_Locale_Switcher::class, 'available_languages' );
-		$languages->setAccessible( true );
+		wcpos_tests_reflection_access( $languages );
 		$available = $languages->getValue( $wp_locale_switcher );
 		$languages->setValue( $wp_locale_switcher, array_merge( $available, array( 'fr_FR' ) ) );
 		$translate = static function () {

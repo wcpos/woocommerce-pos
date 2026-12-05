@@ -386,7 +386,7 @@ class Test_Controller_Registry extends WCPOS_REST_Unit_Test_Case {
 	/** Read the registry used by the real registration path. */
 	private function registry(): Controller_Registry {
 		$property = new \ReflectionProperty( $this->api, 'registry' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		return $property->getValue( $this->api );
 	}
 

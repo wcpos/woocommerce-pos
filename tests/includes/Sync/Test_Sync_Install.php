@@ -397,7 +397,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 		$activator     = new Activator();
 		$reflection    = new \ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		$this->assertNotFalse(
@@ -445,7 +445,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
@@ -507,7 +507,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
 		} finally {
@@ -551,7 +551,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 
 			// bump_versions() has already advanced the latch at this point; the failure must undo it.
@@ -583,7 +583,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
@@ -620,7 +620,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
@@ -667,7 +667,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 			// Armed after version_check() read the latch, so every read inside the deferred upgrade throws.
 			add_action( 'woocommerce_init', $arm, 9 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
@@ -701,7 +701,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
 			// Written after the upgrade's DDL committed, so the test transaction rolls them back.

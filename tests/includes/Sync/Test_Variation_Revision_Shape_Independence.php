@@ -22,7 +22,7 @@ class Test_Variation_Revision_Shape_Independence extends WCPOS_REST_Unit_Test_Ca
 	 */
 	private function revision_for( array $bare ): string {
 		$method = new ReflectionMethod( Write_Controller::class, 'revision_for' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		return (string) $method->invoke(
 			new Write_Controller(),

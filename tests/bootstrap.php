@@ -248,6 +248,7 @@ class Bootstrap {
 		require_once $this->plugin_dir . '/tests/framework/class-wp-test-spy-rest-server.php';
 
 		// Helpers
+		require_once $this->plugin_dir . '/tests/Helpers/reflection-access.php';
 		require_once $this->plugin_dir . '/tests/Helpers/ProductHelper.php';
 		require_once $this->plugin_dir . '/tests/Helpers/OrderHelper.php';
 		require_once $this->plugin_dir . '/tests/Helpers/CustomerHelper.php';

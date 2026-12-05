@@ -42,10 +42,10 @@ class Test_Write_Contract_Fixture extends WP_UnitTestCase {
 		$request->set_body( (string) wp_json_encode( $wire ) );
 		$controller = new Write_Controller( new stdClass() );
 		$envelope   = new ReflectionMethod( $controller, 'envelope' );
-		$envelope->setAccessible( true );
+		wcpos_tests_reflection_access( $envelope );
 		$parsed     = $envelope->invoke( $controller, $request );
 		$validate   = new ReflectionMethod( $controller, 'validate_envelope' );
-		$validate->setAccessible( true );
+		wcpos_tests_reflection_access( $validate );
 
 		return array( $parsed, $validate->invoke( $controller, $parsed, $path_collection ) );
 	}

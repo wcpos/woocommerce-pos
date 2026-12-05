@@ -782,7 +782,7 @@ class Test_Closure_Receipts extends WCPOS_REST_Unit_Test_Case {
 		try {
 			$router = new \ReflectionClass( \WCPOS\WooCommercePOS\Template_Router::class );
 			$dispatch = $router->getMethod( 'load_checkout_template' );
-			$dispatch->setAccessible( true );
+			wcpos_tests_reflection_access( $dispatch );
 			$dispatch->invoke( $router->newInstanceWithoutConstructor(), array( 'wcpos-receipt' => \WCPOS\WooCommercePOS\Templates\Receipt::class ) );
 		} catch ( \Error $e ) {
 			if ( 'Receipt page stopped for test.' !== $e->getMessage() ) {

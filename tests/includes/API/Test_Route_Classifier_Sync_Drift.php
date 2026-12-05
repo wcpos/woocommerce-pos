@@ -261,7 +261,7 @@ class Test_Route_Classifier_Sync_Drift extends WCPOS_REST_Unit_Test_Case {
 	 */
 	private static function is_sync_route( string $route ): bool {
 		$method = new ReflectionMethod( Response_Telemetry::class, 'is_sync_route' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		return (bool) $method->invoke( null, $route );
 	}
