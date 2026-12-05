@@ -52,7 +52,10 @@ class Product_Writer extends Null_Writer {
 				}
 				$product = wc_get_product( $id );
 				$refused = Stock_Edit_Guard::check_quantity( $product->get_stock_quantity( 'edit' ), $value );
-				return $refused ?? array( 'payload' => $prepared['payload'], 'context' => $prepared['context'] );
+				return $refused ?? array(
+					'payload' => $prepared['payload'],
+					'context' => $prepared['context'],
+				);
 			};
 		}
 		return $prepared;
