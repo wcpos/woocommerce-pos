@@ -129,6 +129,10 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 			'register_sessions',
 			'variance_threshold',
 			'expected_close_time',
+			'auto_show_receipt',
+			'auto_print_receipt',
+			'quick_discounts',
+			'till_locks',
 			'tracking_consent',
 			'store_address',
 			'store_address_2',
@@ -236,6 +240,45 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 		try {
 			$store = new Store();
 			$this->assertTrue( $store->get_data()['prevent_overselling'] );
+		} finally {
+			if ( null === $original ) {
+				delete_option( 'woocommerce_pos_settings_checkout' );
+			} else {
+				update_option( 'woocommerce_pos_settings_checkout', $original );
+			}
+		}
+	}
+
+	/**
+	 * Store payloads carry the saved till settings, with every unsaved lock open.
+	 */
+	public function test_store_till_settings_saved_values_reach_store_record(): void {
+		$original = get_option( 'woocommerce_pos_settings_checkout', null );
+		Settings::instance()->save_settings(
+			'checkout',
+			array(
+				'till_auto_show_receipt' => false,
+				'till_quick_discounts'   => array( 7.5 ),
+				'till_locks'             => array( 'quick_discounts' => true ),
+			)
+		);
+
+		try {
+			$store = new Store();
+			$this->assertFalse( $store->get_auto_show_receipt() );
+			$this->assertSame( array( 7.5 ), $store->get_quick_discounts() );
+			$this->assertSame(
+				array(
+					'auto_show_receipt'  => false,
+					'auto_print_receipt' => false,
+					'quick_discounts'    => true,
+					'default_customer'   => false,
+					'currency_format'    => false,
+					'tax_display'        => false,
+				),
+				$store->get_till_locks()
+			);
+			$this->assertSame( $store->get_till_locks(), $store->get_data()['till_locks'] );
 		} finally {
 			if ( null === $original ) {
 				delete_option( 'woocommerce_pos_settings_checkout' );

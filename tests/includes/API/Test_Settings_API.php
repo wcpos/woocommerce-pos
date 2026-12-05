@@ -1429,4 +1429,47 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 		$this->assertNull( $read['variance_threshold'] );
 		$this->assertNull( $read['expected_close_time'] );
 	}
+
+	/** The till settings and locks round-trip through the v2 checkout route. */
+	public function test_v2_checkout_till_settings_post_then_get_round_trips(): void {
+		$route  = '/wcpos/v2/settings/checkout';
+		$fields = array(
+			'till_auto_show_receipt'  => false,
+			'till_auto_print_receipt' => true,
+			'till_quick_discounts'    => array( 7.5, 20 ),
+			'till_locks'              => array(
+				'auto_show_receipt'  => true,
+				'auto_print_receipt' => false,
+				'quick_discounts'    => true,
+				'default_customer'   => false,
+				'currency_format'    => true,
+				'tax_display'        => false,
+			),
+		);
+
+		$this->assertSame( 200, $this->post_settings( $route, $fields )->get_status() );
+		$read = $this->server->dispatch( $this->wp_rest_get_request( $route ) )->get_data();
+
+		foreach ( $fields as $key => $value ) {
+			$this->assertSame( $value, $read[ $key ], $key );
+		}
+	}
+
+	/** Every malformed till setting is a 400 on the v2 checkout route. */
+	public function test_v2_checkout_till_settings_invalid_values_are_rejected(): void {
+		$route   = '/wcpos/v2/settings/checkout';
+		$invalid = array(
+			array( 'till_quick_discounts' => array( 5, 10, 15, 20 ) ),
+			array( 'till_quick_discounts' => array( 0 ) ),
+			array( 'till_quick_discounts' => array( 101 ) ),
+			array( 'till_quick_discounts' => array( '10' ) ),
+			array( 'till_locks' => array( 'quick_discounts' => 'yes' ) ),
+			array( 'till_locks' => array( 'colour' => true ) ),
+			array( 'till_auto_show_receipt' => '1' ),
+		);
+
+		foreach ( $invalid as $patch ) {
+			$this->assertSame( 400, $this->post_settings( $route, $patch )->get_status(), wp_json_encode( $patch ) );
+		}
+	}
 }

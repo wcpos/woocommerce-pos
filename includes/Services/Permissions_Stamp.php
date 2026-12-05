@@ -17,7 +17,7 @@ final class Permissions_Stamp {
 
 	/**
 	 * Hash effective capabilities and accessible stores' settings.
-	 * Later slices add the store's locks and the cashier's PIN state to the hashed parts.
+	 * The store data hashed includes its till settings and locks; a later slice adds the cashier's PIN state.
 	 *
 	 * @param WP_User $user User to fingerprint.
 	 */
