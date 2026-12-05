@@ -24,12 +24,8 @@ class Product_Writer extends Null_Writer {
 		return $this->defer_stock( $id, parent::prepare_update( $meta, $id, $payload, $validate_tax_ids ) );
 	}
 
-	/**
-	 * Defer only quantities WooCommerce would store unchanged on this record.
-	 *
-	 * @return array|WP_Error A refused stock change refuses the whole push (roadmap#626).
-	 */
-	protected function defer_stock( int $id, array $prepared ) {
+	/** Defer only quantities WooCommerce would store unchanged on this record. */
+	protected function defer_stock( int $id, array $prepared ): array {
 		if ( ! array_key_exists( 'stock_quantity', $prepared['payload'] ) ) {
 			return $prepared;
 		}
@@ -45,12 +41,19 @@ class Product_Writer extends Null_Writer {
 		}
 		$value = $prepared['payload']['stock_quantity'];
 		if ( null !== $value && '' !== $value && is_numeric( $value ) && (float) wc_stock_amount( $value ) === (float) $value ) {
-			$refused = Stock_Edit_Guard::check_quantity( $product->get_stock_quantity( 'edit' ), $value );
-			if ( null !== $refused ) {
-				return $refused;
-			}
 			$this->stock = array( 'pushed' => $value );
 			unset( $prepared['payload']['stock_quantity'] );
+			$prepared['context_factory'] = static function () use ( $prepared, $id, $value ) {
+				if ( is_callable( $prepared['context_factory'] ?? null ) ) {
+					$prepared = $prepared['context_factory']();
+					if ( is_wp_error( $prepared ) ) {
+						return $prepared;
+					}
+				}
+				$product = wc_get_product( $id );
+				$refused = Stock_Edit_Guard::check_quantity( $product->get_stock_quantity( 'edit' ), $value );
+				return $refused ?? array( 'payload' => $prepared['payload'], 'context' => $prepared['context'] );
+			};
 		}
 		return $prepared;
 	}

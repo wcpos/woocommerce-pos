@@ -207,6 +207,20 @@ class Test_Rest_Dispatch_Stock_Delta extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 7, $this->stock( $id ) );
 	}
 
+	/** A stale quantity carried with a rename is a revision conflict, not a permission refusal. */
+	public function test_stock_permission_stale_push_without_capability_gets_409_not_403(): void {
+		$id   = $this->stocked( 'products' );
+		$base = $this->held_revision( 'products', $id );
+		$name = wc_get_product( $id )->get_name();
+		wc_update_product_stock( $id, 3, 'decrease' );
+		wp_get_current_user()->add_cap( 'edit_woocommerce_pos_stock', false );
+
+		$response = $this->push( 'products', $id, $base, array( 'stock_quantity' => 10, 'name' => 'Renamed by the till' ) );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 7, $this->stock( $id ) );
+		$this->assertSame( $name, wc_get_product( $id )->get_name() );
+	}
+
 	/** A price-only forward never reverses a sale. */
 	public function test_price_only_push_leaves_stock_alone(): void {
 		$id                = ProductHelper::create_simple_product( array( 'manage_stock' => true, 'stock_quantity' => 10, 'regular_price' => 10 ) )->get_id();
