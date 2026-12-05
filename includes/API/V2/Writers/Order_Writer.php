@@ -668,7 +668,7 @@ class Order_Writer extends Null_Writer {
 			return $forward;
 		}
 		// Judged before lines_changed(), money_gate() and the coupon recalculation, so they see the stripped forward.
-		$judged  = Selling_Guard::judge_coupons( $order ?: null, $forward, $order ? Ledger::instance()->sale_state( $order )->has_money() : false );
+		$judged  = Selling_Guard::judge_coupons( $order instanceof \WC_Order ? $order : null, $forward, $order ? Ledger::instance()->sale_state( $order )->has_money() : false );
 		$forward = $judged['forward'];
 		$reassignment = array();
 		$sale_day = null;
