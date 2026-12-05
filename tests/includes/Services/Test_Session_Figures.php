@@ -14,6 +14,7 @@ use Automattic\WooCommerce\Utilities\OrderUtil;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_Stamp;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Payments\Contract\Money;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
@@ -70,6 +71,57 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 				$this->assertNull( wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->get( $id ), "order $id is cached" );
 			}
 		}
+	}
+
+	public function test_refund_figures_skip_a_malformed_allocation_in_the_parent_ledger(): void {
+		$session = $this->closure_session( null, 'open' );
+		$order   = new \WC_Order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->set_total( '20' );
+		$order->save();
+		$row = array(
+			'id'         => wp_generate_uuid4(),
+			'method_id'  => 'pos_card',
+			'kind'       => 'card',
+			'amount'     => '20',
+			'status'     => 'captured',
+			'session_id' => $session['id'],
+		);
+		Ledger_Seed::rows( $order, array( $row ), false );
+
+		$refund = new \WC_Order_Refund();
+		$refund->set_parent_id( $order->get_id() );
+		$refund->set_amount( '2' );
+		$refund->update_meta_data( '_wcpos_session', $session['id'] );
+		$refund->save();
+		$row['refunds'] = array(
+			null,
+			array(
+				'id'     => $refund->get_id(),
+				'status' => 'succeeded',
+				'amount' => '2',
+			),
+		);
+		Ledger_Seed::rows( $order, array( $row ), false );
+
+		$figures  = Session_Figures::for_session( $session );
+		$refunds  = $figures->refunds();
+		$versions = $figures->refund_versions();
+		$figures->expected();
+
+		$this->assertSame(
+			array(
+				array(
+					'method_id' => 'pos_card',
+					'kind'      => 'card',
+					'amount'    => Money::format( -200 ),
+					'refund_id' => $refund->get_id(),
+				),
+			),
+			$refunds[ $refund->get_id() ]['rows']
+		);
+		$this->assertSame( 1, count( $versions ) );
+		$this->assertSame( 'string', gettype( $versions[0]['allocation_version'] ) );
 	}
 
 	/** Tender rows reconcile with expected balances, including both refund sources. */

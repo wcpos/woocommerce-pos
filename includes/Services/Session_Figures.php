@@ -791,11 +791,11 @@ final class Session_Figures {
 			foreach ( $row['refunds'] ?? array() as $allocation ) {
 				if ( 'succeeded' === $allocation['status'] && (int) $allocation['id'] === $refund_id && $remaining > 0 && Money::minor( $allocation['amount'] ) > 0 ) {
 					// Rows written before the handler-result checks may over- or mis-allocate: attribute at most the refund, never a negative.
-					$amount       = min( Money::minor( $allocation['amount'] ), $remaining );
-					$remaining   -= $amount;
+					$minor        = min( Money::minor( $allocation['amount'] ), $remaining );
+					$remaining   -= $minor;
 					$attributed[] = array(
 						'row' => $row,
-						'minor' => $amount,
+						'minor' => $minor,
 					);
 				}
 			}
@@ -851,6 +851,10 @@ final class Session_Figures {
 						}
 					}
 					foreach ( $row['refunds'] as $index => $allocation ) {
+						// Skip corrupt entries: a non-array never counts as a succeeded allocation.
+						if ( ! is_array( $allocation ) ) {
+							continue;
+						}
 						$slim['refunds'][ $index ] = array();
 						foreach ( array( 'id', 'status', 'amount' ) as $key ) {
 							if ( array_key_exists( $key, $allocation ) ) {
