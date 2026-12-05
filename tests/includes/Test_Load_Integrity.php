@@ -47,7 +47,7 @@ class Test_Load_Integrity extends WP_UnitTestCase {
 	public function tearDown(): void {
 		delete_option( 'auto_updater.lock' );
 		$missed        = new \ReflectionProperty( Load_Integrity::class, 'missed' );
-		$missed->setAccessible( true );
+		wcpos_tests_reflection_access( $missed );
 		$missed->setValue( null, array() );
 		if ( null !== $this->api ) {
 			$GLOBALS['wp_rest_server'] = $this->saved_server; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Restoring core's REST server.
@@ -144,7 +144,7 @@ class Test_Load_Integrity extends WP_UnitTestCase {
 		$loader->addClassMap( array( $class => $dir . 'gone.php' ) );
 		$loader->register( false );
 		$waited = new \ReflectionProperty( Load_Integrity::class, 'waited' );
-		$waited->setAccessible( true );
+		wcpos_tests_reflection_access( $waited );
 		$waited->setValue( null, false );
 
 		try {

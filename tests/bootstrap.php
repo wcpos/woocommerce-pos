@@ -53,6 +53,12 @@ class Bootstrap {
 		// Start up the WP testing environment.
 		tests_add_filter( 'wp_die_handler', array( $this, 'fail_if_died' ) ); // handle bootstrap errors
 		require $this->tests_dir . '/includes/bootstrap.php';
+
+		// WordPress has just replaced the E_ALL set above: wp-env writes WP_DEBUG false into
+		// the tests config, so wp_debug_mode() drops E_NOTICE, E_USER_NOTICE, E_DEPRECATED,
+		// E_USER_DEPRECATED, E_STRICT and E_COMPILE_WARNING. Ask for E_ALL again; the
+		// Php_Settings_Restore extension captures this level and restores it around every test.
+		error_reporting( E_ALL );
 		$this->detach_bootstrap_sync_observers();
 		$this->includes();
 
@@ -242,6 +248,7 @@ class Bootstrap {
 		require_once $this->plugin_dir . '/tests/framework/class-wp-test-spy-rest-server.php';
 
 		// Helpers
+		require_once $this->plugin_dir . '/tests/Helpers/reflection-access.php';
 		require_once $this->plugin_dir . '/tests/Helpers/ProductHelper.php';
 		require_once $this->plugin_dir . '/tests/Helpers/OrderHelper.php';
 		require_once $this->plugin_dir . '/tests/Helpers/CustomerHelper.php';

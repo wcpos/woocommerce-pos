@@ -350,7 +350,7 @@ class Test_Payment_Store_Format extends WC_Unit_Test_Case {
 	private function payment_for( int $order_id ): Payment {
 		$payment = new Payment( $order_id );
 		$init    = new ReflectionMethod( $payment, 'initialize_order_and_nonces' );
-		$init->setAccessible( true );
+		wcpos_tests_reflection_access( $init );
 		$init->invoke( $payment );
 
 		return $payment;

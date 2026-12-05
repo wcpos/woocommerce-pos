@@ -718,7 +718,7 @@ class Test_Rest_Dispatch_Write_Contract extends Sync_REST_Store_Test_Case {
 
 		$controller = new Write_Controller( $this->store );
 		$document   = new \ReflectionMethod( $controller, 'document_for' );
-		$document->setAccessible( true );
+		wcpos_tests_reflection_access( $document );
 		$meta     = array(
 			'route' => '/wc/v3/products',
 			'id_type' => 'post',

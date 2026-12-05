@@ -1044,7 +1044,7 @@ class Test_I18n extends WC_Unit_Test_Case { // phpcs:ignore Generic.Classes.Open
 		$i18n = new i18n( 'woocommerce-pos', '1.8.7' );
 
 		$reflection = new \ReflectionProperty( i18n::class, 'languages_path' );
-		$reflection->setAccessible( true );
+		wcpos_tests_reflection_access( $reflection );
 
 		$this->assertEquals(
 			WP_LANG_DIR . '/plugins/',
@@ -1072,7 +1072,7 @@ class Test_I18n extends WC_Unit_Test_Case { // phpcs:ignore Generic.Classes.Open
 		$i18n = new i18n( 'woocommerce-pos', '1.8.7' );
 
 		$reflection = new \ReflectionProperty( i18n::class, 'languages_path' );
-		$reflection->setAccessible( true );
+		wcpos_tests_reflection_access( $reflection );
 
 		$upload_dir    = wp_upload_dir();
 		$expected_path = trailingslashit( $upload_dir['basedir'] ) . 'wcpos-languages/';
@@ -1559,7 +1559,7 @@ class Test_I18n extends WC_Unit_Test_Case { // phpcs:ignore Generic.Classes.Open
 			};
 			$file   = $this->temp_lang_dir . 'woocommerce-pos-de_DE.l10n.php';
 			$method = new \ReflectionMethod( $i18n, 'write_translation_file' );
-			$method->setAccessible( true );
+			wcpos_tests_reflection_access( $method );
 
 			// Act: force the constant-undefined branch through the write path.
 			$result = $method->invoke( $i18n, $file, "<?php\nreturn array( 'messages' => array() );", false );
@@ -1588,7 +1588,7 @@ class Test_I18n extends WC_Unit_Test_Case { // phpcs:ignore Generic.Classes.Open
 		$expected = ( fileperms( ABSPATH . 'index.php' ) & 0777 ) | 0644;
 		$i18n     = new i18n( 'woocommerce-pos', '1.8.7', $this->temp_lang_dir );
 		$method   = new \ReflectionMethod( $i18n, 'get_fs_chmod_file' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		// Act: force the constant-undefined branch.
 		$mode = $method->invoke( $i18n, false );

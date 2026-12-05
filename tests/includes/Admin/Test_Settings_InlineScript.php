@@ -22,7 +22,7 @@ class Test_Settings_InlineScript extends \WP_UnitTestCase {
 		$server   = $_SERVER;
 		$settings = new \WCPOS\WooCommercePOS\Admin\Settings();
 		$method   = new \ReflectionMethod( \WCPOS\WooCommercePOS\Admin\Settings::class, 'inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		unset( $_SERVER['HTTP_CF_RAY'] );
 		try {
 			// Act.
@@ -53,7 +53,7 @@ class Test_Settings_InlineScript extends \WP_UnitTestCase {
 
 		$settings = new \WCPOS\WooCommercePOS\Admin\Settings();
 		$method   = new \ReflectionMethod( \WCPOS\WooCommercePOS\Admin\Settings::class, 'inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		$script = $method->invoke( $settings );
 
 		$this->assertStringContainsString( 'cloudPrintStoreOptions', $script );
@@ -70,7 +70,7 @@ class Test_Settings_InlineScript extends \WP_UnitTestCase {
 
 		$settings = new \WCPOS\WooCommercePOS\Admin\Settings();
 		$method   = new \ReflectionMethod( \WCPOS\WooCommercePOS\Admin\Settings::class, 'inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		$script = str_replace( ' ', '', $method->invoke( $settings ) );
 
 		// site_uuid is passed through verbatim from the option. The inline
@@ -97,7 +97,7 @@ class Test_Settings_InlineScript extends \WP_UnitTestCase {
 
 		$settings = new \WCPOS\WooCommercePOS\Admin\Settings();
 		$method   = new \ReflectionMethod( \WCPOS\WooCommercePOS\Admin\Settings::class, 'inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		$script = str_replace( ' ', '', $method->invoke( $settings ) );
 
 		$this->assertStringContainsString( 'site_uuid:""', $script );
@@ -116,7 +116,7 @@ class Test_Settings_InlineScript extends \WP_UnitTestCase {
 		add_post_meta( $product_id, '<!--<script', '1' );
 		$settings = new \WCPOS\WooCommercePOS\Admin\Settings();
 		$method   = new \ReflectionMethod( \WCPOS\WooCommercePOS\Admin\Settings::class, 'inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		// Act.
 		$script = $method->invoke( $settings );
@@ -137,7 +137,7 @@ class Test_Settings_InlineScript extends \WP_UnitTestCase {
 		OrderHelper::toggle_cot_feature_and_usage( true );
 		$settings = new \WCPOS\WooCommercePOS\Admin\Settings();
 		$method   = new \ReflectionMethod( \WCPOS\WooCommercePOS\Admin\Settings::class, 'inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		try {
 			// Act.
 			$script = str_replace( ' ', '', $method->invoke( $settings ) );
@@ -161,7 +161,7 @@ class Test_Settings_InlineScript extends \WP_UnitTestCase {
 		OrderHelper::toggle_cot_feature_and_usage( false );
 		$settings = new \WCPOS\WooCommercePOS\Admin\Settings();
 		$method   = new \ReflectionMethod( \WCPOS\WooCommercePOS\Admin\Settings::class, 'inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		try {
 			// Act.
 			$script = str_replace( ' ', '', $method->invoke( $settings ) );

@@ -733,7 +733,9 @@ Error_Reporter::set_transport_factory_for_testing(
 );
 $reporter = Error_Reporter::instance();
 $method   = new ReflectionMethod( $reporter, 'get_client' );
-$method->setAccessible( true );
+if ( PHP_VERSION_ID < 80100 ) {
+	$method->setAccessible( true );
+}
 $method->invoke( $reporter );
 echo $reporter->is_initialized() ? 'initialized' : 'disabled';
 PHP;

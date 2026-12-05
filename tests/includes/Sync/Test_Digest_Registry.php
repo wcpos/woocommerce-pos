@@ -59,7 +59,7 @@ class Test_Digest_Registry extends WP_UnitTestCase {
 
 		// Arrange.
 		$method = new \ReflectionMethod( Digest_Index::class, 'live_max_id_sql' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		// Act.
 		$query = $method->invoke( new Digest_Index(), 'nonsense', false );
@@ -79,7 +79,7 @@ class Test_Digest_Registry extends WP_UnitTestCase {
 			return false;
 		};
 		$method = new \ReflectionMethod( Integrity_Digest::class, 'upsert_pending' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		Logger::reset_dedup_state();
 		add_filter( 'wcpos_logging', $capture, 10, 2 );
 

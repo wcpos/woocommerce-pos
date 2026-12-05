@@ -145,7 +145,7 @@ class Test_Init_REST_Logging extends WC_Unit_Test_Case {
 	 */
 	private function invoke_log_unmarked_wcpos_rest_request(): void {
 		$method = ( new ReflectionClass( $this->init ) )->getMethod( 'log_unmarked_wcpos_rest_request' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		$method->invoke( $this->init );
 	}
 }

@@ -3309,6 +3309,7 @@ class Test_Orders extends WC_Unit_Test_Case {
 			 * @param string[] $supports Declared features.
 			 */
 			public function __construct( string $id, array $supports ) {
+				$this->description = '';
 				$this->id           = $id;
 				$this->method_title = $id;
 				$this->title        = $id;

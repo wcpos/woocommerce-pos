@@ -141,7 +141,7 @@ class Test_Payments_Controller extends WCPOS_REST_Unit_Test_Case {
 	/** Forget WooCommerce's gateway singleton so the next accessor call rebuilds it. */
 	private function reset_gateway_singleton(): void {
 		$property = new ReflectionProperty( WC_Payment_Gateways::class, '_instance' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		$property->setValue( null, null );
 	}
 
@@ -1615,7 +1615,7 @@ class Test_Payments_Controller extends WCPOS_REST_Unit_Test_Case {
 		remove_filter( 'wcpos_payment_method_capture_modes', $filter );
 		$reflection = new \ReflectionClass( \WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry::class );
 		$property = $reflection->getProperty( 'instance' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		$property->setValue( null, null );
 	}
 

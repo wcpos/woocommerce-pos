@@ -126,7 +126,8 @@ class Test_Unknown_Register_Sessions extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 'closed', ( new Register_Session_Store() )->get( $opening['id'] )['status'] );
 		unset( $row['breakdowns']['labels'] );
 		$this->assertSame( 'Pro till', ( new Receipt_Data_Builder() )->build_closure_document( $row )['register']['name'] );
-		$this->assertSame( 'Pro till', ( new Receipt_Data_Builder() )->build_closure_document( $row, true )['register']['name'] );
+		// The X-report reads the session row, as Fiscal_Record_Store::resolve_document() passes it.
+		$this->assertSame( 'Pro till', ( new Receipt_Data_Builder() )->build_closure_document( ( new Register_Session_Store() )->get( $opening['id'] ), true )['register']['name'] );
 
 		// Act / Assert: its session report resolves rather than answering 404.
 		$context = Report_Scope_Resolver::context(

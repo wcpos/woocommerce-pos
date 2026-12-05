@@ -38,7 +38,7 @@ class Test_Settings_Extensions_Badge extends WP_UnitTestCase {
 	private function invoke_get_update_available_count(): ?int {
 		$settings = new Settings();
 		$method   = new \ReflectionMethod( $settings, 'get_update_available_count' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		return $method->invoke( $settings );
 	}

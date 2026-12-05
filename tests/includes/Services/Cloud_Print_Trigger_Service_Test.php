@@ -382,7 +382,7 @@ class Cloud_Print_Trigger_Service_Test extends \WP_UnitTestCase {
 
 		// Act.
 		try {
-			$method->setAccessible( true );
+			wcpos_tests_reflection_access( $method );
 			$acquired = $method->invoke( $service, $lock );
 		} finally {
 			remove_filter( 'pre_option_' . $lock, $filter );

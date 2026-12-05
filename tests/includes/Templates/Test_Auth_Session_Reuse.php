@@ -70,7 +70,7 @@ class Test_Auth_Session_Reuse extends WP_UnitTestCase {
 		// Exercise session validation for POST without credential handling or its redirect/exit.
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$method = ( new ReflectionClass( Auth::class ) )->getMethod( 'validate_or_create_auth_session' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		$this->assertTrue( $method->invoke( $third ) );
 		$this->assertSame( '', $third->get_error() );
 	}
