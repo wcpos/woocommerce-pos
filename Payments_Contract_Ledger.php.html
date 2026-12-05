@@ -360,8 +360,7 @@ class Ledger {
 		}
 		$deleting = false;
 		try {
-			$property = new \ReflectionProperty( \WC_Data::class, 'meta_data' );
-			$property->setAccessible( true );
+			$property = self::reflect_property( \WC_Data::class, 'meta_data' );
 			foreach ( $property->getValue( $order ) as $meta ) {
 				if ( self::META_KEY === $meta->key &amp;&amp; null === $meta->value ) {
 					$deleting = true;
@@ -1957,9 +1956,23 @@ class Ledger {
 		$order->get_data_store()->read( $order );
 		$order->read_meta_data( true );
 		// Its items too (a tip fee the write added): WooCommerce reads them again on the next get_items().
-		$items = new \ReflectionProperty( \WC_Abstract_Order::class, 'items' );
-		$items->setAccessible( true );
-		$items->setValue( $order, array() );
+		self::reflect_property( \WC_Abstract_Order::class, 'items' )->setValue( $order, array() );
+	}
+
+	/**
+	 * Reflect a protected WooCommerce property so it can be read or written.
+	 *
+	 * PHP 7.4 needs setAccessible() for a protected member; it is a no-op since 8.1 and deprecated in 8.5.
+	 *
+	 * @param string $class Declaring class.
+	 * @param string $name  Property name.
+	 */
+	private static function reflect_property( string $class, string $name ): \ReflectionProperty {
+		$property = new \ReflectionProperty( $class, $name );
+		if ( PHP_VERSION_ID &lt; 80100 ) {
+			$property->setAccessible( true );
+		}
+		return $property;
 	}
 
 	/**
@@ -3367,8 +3380,7 @@ class Ledger {
 	 * @param WC_Order $to   The order read under the lock.
 	 */
 	private function carry_staged_meta( WC_Order $from, WC_Order $to ): void {
-		$property = new \ReflectionProperty( \WC_Data::class, 'meta_data' );
-		$property->setAccessible( true );
+		$property = self::reflect_property( \WC_Data::class, 'meta_data' );
 		foreach ( $property->getValue( $from ) ?? array() as $meta ) {
 			if ( null === $meta->value ) {
 				$to->delete_meta_data_by_mid( $meta->id );
