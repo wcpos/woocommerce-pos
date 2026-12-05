@@ -22,6 +22,8 @@ class Ledger {
 	public const META_KEY = '_wcpos_payments';
 	/** Row field: the store's stored refusal of a capture (code, message, at, optional detail). Server-owned. */
 	public const CAPTURE_VETO_KEY = 'capture_veto';
+	/** The tips mode (`on_reader` or `none`) the method declared when the ledger created the row; server-owned. */
+	public const TIPS_DECLARED_KEY = 'tips_declared';
 	public const INDEX_META_KEY = '_wcpos_payment_method';
 	public const PAYMENT_ID_META_KEY = '_wcpos_payment_id';
 	/**
@@ -291,7 +293,7 @@ class Ledger {
 			$value['payments'] = $this->unique_rows( $value['payments'], 0, $warned );
 			foreach ( $value['payments'] as &$row ) {
 				// Server-owned history, command entries and refund allocations cannot arrive with a new order.
-				unset( $row['closure_id'], $row['updated_at_gmt'], $row[ self::CAPTURE_VETO_KEY ] );
+				unset( $row['closure_id'], $row['updated_at_gmt'], $row[ self::CAPTURE_VETO_KEY ], $row[ self::TIPS_DECLARED_KEY ] );
 				foreach ( array( 'seen_events', 'events', 'commands' ) as $field ) {
 					if ( array_key_exists( $field, $row ) ) {
 						$row[ $field ] = array();
@@ -393,6 +395,10 @@ class Ledger {
 				unset( $row[ self::CAPTURE_VETO_KEY ] );
 				if ( isset( $previous[ self::CAPTURE_VETO_KEY ] ) ) {
 					$row[ self::CAPTURE_VETO_KEY ] = $previous[ self::CAPTURE_VETO_KEY ];
+				}
+				unset( $row[ self::TIPS_DECLARED_KEY ] );
+				if ( isset( $previous[ self::TIPS_DECLARED_KEY ] ) ) {
+					$row[ self::TIPS_DECLARED_KEY ] = $previous[ self::TIPS_DECLARED_KEY ];
 				}
 				$row['refunded_amount'] = $previous['refunded_amount'] ?? '0';
 				if ( array_key_exists( 'refunds', $row ) || isset( $previous['refunds'] ) ) {
@@ -655,6 +661,7 @@ class Ledger {
 				'provider'        => $capture['provider'],
 				'kind'            => $descriptor['kind'],
 				'capture_mode'    => $capture['mode'],
+				self::TIPS_DECLARED_KEY => self::declared_tips( $descriptor, $capture ),
 				'amount'          => $amount,
 				'currency'        => $currency,
 				'tendered'        => $tendered,
@@ -910,6 +917,7 @@ class Ledger {
 				'provider' => $capture['provider'],
 				'kind' => $descriptor['kind'],
 				'capture_mode' => $capture['mode'],
+				self::TIPS_DECLARED_KEY => self::declared_tips( $descriptor, $capture ),
 				'amount' => $amount,
 				'currency' => $currency,
 				'status' => 'pending',
@@ -1082,7 +1090,8 @@ class Ledger {
 	/**
 	 * A provider result on a row: the transition, then capture verification. A confirmation off by its
 	 * amount or currency fails the row `amount_mismatch`; a captured on-reader tip raises the amount and
-	 * is returned in minor units for the caller to add as a fee. Pure: nothing is read, staged or saved.
+	 * is returned in minor units for the caller to add as a fee. Only rows without a valid tips stamp
+	 * consult the live descriptor. Nothing is staged or saved.
 	 *
 	 * @param array $row Payment row.
 	 * @param array $new Provider result.
@@ -1097,9 +1106,7 @@ class Ledger {
 		$valid      = is_numeric( $confirmed );
 		$difference = $valid ? Money::minor( $confirmed ) - Money::minor( $row['amount'] ) : 0;
 		$currency   = ! array_key_exists( 'currency', $new ) || $new['currency'] === $row['currency'];
-		$descriptor = Descriptor_Builder::instance()->get( $row['method_id'] );
-		$capture    = $descriptor ? Descriptor_Builder::capture_entry( $descriptor, (string) $row['capture_mode'] ) : null;
-		$tip        = $difference > 0 && 'on_reader' === ( ( $capture['capabilities'] ?? $descriptor['capabilities'] )['tips'] ?? 'none' );
+		$tip        = $difference > 0 && $this->tips_on_reader( $row );
 		if ( ! $valid || ! $currency || ( 0 !== $difference && ! $tip ) ) {
 			$applied['status']         = 'failed';
 			$applied['failure_reason'] = 'amount_mismatch';
@@ -1254,6 +1261,7 @@ class Ledger {
 		if ( null === ( $row['tip'] ?? null ) ) {
 			return;
 		}
+		Order_Meta_Store::forget_items( $order->get_id() ); // calculate_totals() sums the item totals.
 		$fee = $this->tip_fee( $order, $row, Money::minor( $row['tip'] ) );
 		if ( $fee ) {
 			$order->add_item( $fee );
@@ -2599,6 +2607,31 @@ class Ledger {
 	}
 
 	/**
+	 * The tips mode declared for the selected capture entry.
+	 *
+	 * @param array|null $descriptor Method descriptor.
+	 * @param array|null $capture    Selected capture entry.
+	 */
+	private static function declared_tips( ?array $descriptor, ?array $capture ): string {
+		return (string) ( ( $capture['capabilities'] ?? $descriptor['capabilities'] ?? array() )['tips'] ?? 'none' );
+	}
+
+	/**
+	 * Whether this leg accepts an on-reader tip, consulting the method only without a valid stamp.
+	 *
+	 * @param array $row Payment row.
+	 */
+	private function tips_on_reader( array $row ): bool {
+		$declared = $row[ self::TIPS_DECLARED_KEY ] ?? null;
+		if ( in_array( $declared, array( 'on_reader', 'none' ), true ) ) {
+			return 'on_reader' === $declared;
+		}
+		$descriptor = Descriptor_Builder::instance()->get( (string) $row['method_id'] );
+		$capture    = $descriptor ? Descriptor_Builder::capture_entry( $descriptor, (string) $row['capture_mode'] ) : null;
+		return 'on_reader' === self::declared_tips( $descriptor, $capture );
+	}
+
+	/**
 	 * Whether a captured row's amount rose by exactly the verified on-reader tip now set on it, staying captured.
 	 *
 	 * @param array $old Stored row.
@@ -2606,10 +2639,8 @@ class Ledger {
 	 */
 	private function tipped( array $old, array $new ): bool {
 		$tip = Money::minor( $new['tip'] ?? 0 );
-		$descriptor = Descriptor_Builder::instance()->get( (string) $old['method_id'] );
-		$capture = $descriptor ? Descriptor_Builder::capture_entry( $descriptor, (string) $old['capture_mode'] ) : null;
 		return 'captured' === $new['status'] && null === ( $old['tip'] ?? null ) && $tip > 0 && Money::minor( $new['amount'] ) === Money::minor( $old['amount'] ) + $tip
-			&& 'on_reader' === ( ( $capture['capabilities'] ?? $descriptor['capabilities'] )['tips'] ?? 'none' );
+			&& $this->tips_on_reader( $old );
 	}
 
 	/**
@@ -2877,25 +2908,17 @@ class Ledger {
 	}
 
 	/**
-	 * The order and its meta as storage holds them. This request's copies are dropped first, so a status
-	 * another request committed since it cached the order is the one read: posts storage reads through
-	 * the posts and post meta caches, HPOS through WooCommerce's order cache and, when its data-store
-	 * caching is on, the order row and meta caches.
+	 * The order and its meta as storage holds them (`Order_Meta_Store::fresh()`), so a status another
+	 * request committed since this one cached the order is the one read.
 	 *
 	 * @param int $id Order id.
 	 * @throws Ledger_Persistence_Exception When the order cannot be read.
 	 */
 	public function fresh( int $id ): WC_Order {
-		clean_post_cache( $id );
-		if ( class_exists( \Automattic\WooCommerce\Caches\OrderCache::class ) ) {
-			wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
-		}
-		Order_Meta_Store::forget_datastore_cache( $id );
-		$order = wc_get_order( $id );
+		$order = Order_Meta_Store::fresh( $id );
 		if ( ! $order instanceof WC_Order ) {
 			throw Ledger_Persistence_Exception::at( 'rows', 'WCPOS order could not be read.' );
 		}
-		$order->read_meta_data( true );
 		return $order;
 	}
 

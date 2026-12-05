@@ -376,7 +376,7 @@ class Activator {
 		foreach ( $folds as $label => $legacy ) {
 			try {
 				$recreated = self::legacy_table_exists( $legacy, $label );
-			} catch ( \RuntimeException $error ) {
+			} catch ( \Throwable $error ) { // An \Error from a query hook is no proof of absence either.
 				$recreated = $error;
 			}
 			if ( false === $recreated ) {
@@ -597,7 +597,7 @@ class Activator {
 				if ( false === $document || false === $wpdb->query( 'START TRANSACTION' ) ) {
 					throw new \RuntimeException( 'Closure fold write failed.' );
 				}
-				if ( 1 !== $wpdb->update(
+				$copied = static fn(): bool => 1 === $wpdb->update(
 					$sessions,
 					array(
 						'closure_id' => $row['id'],
@@ -611,8 +611,8 @@ class Activator {
 						'id' => $row['session_id'],
 						'number' => null,
 					)
-				) || false === $wpdb->query( $subtract ) || false === $wpdb->query( 'COMMIT' ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
-					$wpdb->query( 'ROLLBACK' );
+				) && false !== $wpdb->query( $subtract ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
+				if ( ! self::committed( $copied ) ) {
 					throw new \RuntimeException( 'Closure fold write failed.' );
 				}
 			}
@@ -743,8 +743,7 @@ class Activator {
 				throw new \RuntimeException( 'Movement fold write failed.' );
 			}
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; values are prepared.
-			if ( 1 !== $wpdb->query( $wpdb->prepare( "UPDATE {$sessions} SET movements = %s WHERE id = %s AND movements IS NULL", $movements, $session_id ) ) || false === $wpdb->query( 'COMMIT' ) ) {
-				$wpdb->query( 'ROLLBACK' );
+			if ( ! self::committed( static fn(): bool => 1 === $wpdb->query( $wpdb->prepare( "UPDATE {$sessions} SET movements = %s WHERE id = %s AND movements IS NULL", $movements, $session_id ) ) ) ) {
 				throw new \RuntimeException( 'Movement fold write failed.' );
 			}
 		} finally {
@@ -864,8 +863,7 @@ class Activator {
 				throw new \RuntimeException( 'Movement fold write failed.' );
 			}
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; values are prepared.
-			if ( 1 !== $wpdb->query( $wpdb->prepare( "UPDATE {$sessions} SET movements = %s WHERE id = %s AND movements = %s", $movements, $session_id, $raw ) ) || false === $wpdb->query( 'COMMIT' ) ) {
-				$wpdb->query( 'ROLLBACK' );
+			if ( ! self::committed( static fn(): bool => 1 === $wpdb->query( $wpdb->prepare( "UPDATE {$sessions} SET movements = %s WHERE id = %s AND movements = %s", $movements, $session_id, $raw ) ) ) ) {
 				throw new \RuntimeException( 'Movement fold write failed.' );
 			}
 		} finally {
@@ -1056,6 +1054,25 @@ class Activator {
 	}
 
 	/**
+	 * Run an open transaction's writes and COMMIT; anything else rolls back, a Throwable included, so a
+	 * failed fold step never leaves the connection inside the transaction for the rest of the request.
+	 *
+	 * @param callable $writes fn(): bool, true when every write landed.
+	 */
+	private static function committed( callable $writes ): bool {
+		global $wpdb;
+		$committed = false;
+		try {
+			$committed = $writes() && false !== $wpdb->query( 'COMMIT' );
+		} finally {
+			if ( ! $committed ) {
+				$wpdb->query( 'ROLLBACK' );
+			}
+		}
+		return $committed;
+	}
+
+	/**
 	 * Fired when a new site is activated with a WPMU environment.
 	 *
 	 * @param int $blog_id Blog ID.
@@ -1218,22 +1235,40 @@ class Activator {
 					if ( $locked_plugin_needs_upgrade ) {
 						( new Lifecycle_Events() )->record_upgrade( $locked_old, VERSION );
 					}
-					if ( $locked_sync_needs_upgrade && Sync_Api::SCHEMA_VERSION === get_option( Sync_Api::SCHEMA_OPTION, null ) ) {
-						( new Sync_Journal() )->register_hooks();
-						( new Integrity_Digest() )->register_hooks();
-					}
-				} catch ( \RuntimeException $error ) {
-					// Re-throwing would fatal every request until the database is fixed. The schema
-					// latch keeps its old value on its own; the plugin-version latch was bumped above,
-					// so put it back too, or a failed fiscal-store install after the versioned files
-					// would never be re-detected and the fiscal schema would stay stale for good.
+				} catch ( \Throwable $error ) {
+					// Any Throwable, not only RuntimeException: an \Error from a third-party hook inside a
+					// migration would otherwise fatal this request with the latch already bumped, so the
+					// remaining update files would never run. Re-throwing would fatal every request until
+					// the database is fixed. The schema latch is written only once the sync store is
+					// verified, so a failure before that keeps its old value; the plugin-version latch was
+					// bumped above, so put it back too, or a failed fiscal-store install after the
+					// versioned files would never be re-detected.
 					if ( $locked_plugin_needs_upgrade ) {
 						update_option( 'woocommerce_pos_db_version', $locked_old );
 					}
-					Logger::error( 'WCPOS database upgrade failed: ' . $error->getMessage() );
+					Logger::error(
+						'WCPOS database upgrade failed: ' . $error->getMessage(),
+						array(
+							'exception' => \get_class( $error ),
+							// Relative to the WordPress root: names the plugin without the server's layout.
+							'file'      => str_replace( wp_normalize_path( ABSPATH ), '', wp_normalize_path( $error->getFile() ) ) . ':' . $error->getLine(),
+						)
+					);
 				} finally {
 					$release_lock();
 					remove_action( 'shutdown', $release_lock );
+				}
+				// Init read the old schema latch and skipped the observers; once the latch is current, the
+				// rest of this request is journaled, even when a later upgrade step failed.
+				try {
+					if ( $locked_sync_needs_upgrade && Sync_Api::SCHEMA_VERSION === get_option( Sync_Api::SCHEMA_OPTION, null ) ) {
+						( new Sync_Journal() )->register_hooks();
+						( new Sync\Visibility_Observer() )->register_hooks();
+						( new Integrity_Digest() )->register_hooks();
+					}
+				} catch ( \Throwable $error ) {
+					// The same third-party hook can throw again on this read; never fatal the request for it.
+					Logger::error( 'WCPOS sync observers not registered after the upgrade: ' . $error->getMessage(), array( 'exception' => \get_class( $error ) ) );
 				}
 			}
 		);

@@ -1511,8 +1511,78 @@ class Test_Payments_Controller extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
-	/** Both tip checks use per-entry rules, with primary rules only for retired modes. */
+	/** Both tip checks use the entry the leg started on; a mode retired since then keeps the tips rule stamped on the row. */
 	public function capture_mode_tip_cases(): array {
+		return array(
+			'secondary pending' => array( 'device', false, false, true ),
+			'secondary captured' => array( 'device', true, false, true ),
+			'primary pending' => array( 'server', false, false, false ),
+			'primary captured' => array( 'server', true, false, false ),
+			'retired pending' => array( 'server', false, true, false ),
+			'retired captured' => array( 'server', true, true, false ),
+		);
+	}
+
+	/**
+	 * Rows written before the tips stamp existed judge a tip by the live entry their capture mode names.
+	 *
+	 * @dataProvider unstamped_capture_mode_tip_cases
+	 *
+	 * @param string $mode Stored mode.
+	 * @param bool   $captured Whether money was already recorded.
+	 * @param bool   $retired Whether the stored mode is no longer allowed.
+	 * @param bool   $accepted Whether the confirmation is an allowed tip.
+	 */
+	public function test_confirmation_of_an_unstamped_row_uses_its_capture_mode_tip_capability( string $mode, bool $captured, bool $retired, bool $accepted ): void {
+		$filter = $this->use_two_capture_modes();
+		$remaining = static fn() => array( 'device:reader_test' );
+		try {
+			$order = $this->create_pos_order();
+			$payment = $this->payment( 'pos_cash', '20.00', array( 'capture_mode' => $mode ) );
+			$ledger = Ledger::instance();
+			$first = $captured ? $ledger->record( $order, $payment ) : $ledger->intent( $order, $payment['id'], $payment, array( 'reader' => 'reader-1' ) );
+			$this->assertNotWPError( $first );
+			$order = wc_get_order( $order->get_id() );
+			$rows  = $ledger->read( $order );
+			foreach ( array_keys( $rows ) as $index ) {
+				unset( $rows[ $index ][ Ledger::TIPS_DECLARED_KEY ] );
+			}
+			$order->update_meta_data( Ledger::META_KEY, wp_json_encode( array( 'schema' => 1, 'payments' => $rows ) ) );
+			$order->save_meta_data();
+			$this->assertArrayNotHasKey( Ledger::TIPS_DECLARED_KEY, $ledger->find( wc_get_order( $order->get_id() ), $payment['id'] ) );
+			if ( $retired ) {
+				add_filter( 'wcpos_payment_method_capture_modes', $remaining, 20 );
+			}
+
+			$result = $ledger->apply_result(
+				wc_get_order( $order->get_id() ),
+				$payment['id'],
+				array(
+					'status' => 'captured',
+					'amount' => '22.00',
+					'currency' => 'USD',
+				)
+			);
+			if ( $accepted ) {
+				$this->assertNotWPError( $result );
+			} else {
+				$this->assertWPError( $result );
+			}
+			$row = $ledger->find( wc_get_order( $order->get_id() ), $payment['id'] );
+			$this->assertSame( $accepted ? 'captured' : 'failed', $row['status'] );
+			$this->assertSame( $accepted ? '22.00' : '20.00', $row['amount'] );
+			$this->assertSame( $accepted ? '2.00' : null, $row['tip'] );
+			if ( ! $accepted ) {
+				$this->assertSame( 'amount_mismatch', $row['failure_reason'] );
+			}
+		} finally {
+			remove_filter( 'wcpos_payment_method_capture_modes', $remaining, 20 );
+			$this->remove_two_capture_modes( $filter );
+		}
+	}
+
+	/** Before the tips stamp, a leg is judged by the live entry its capture mode names, or the primary when that mode is retired. */
+	public function unstamped_capture_mode_tip_cases(): array {
 		return array(
 			'secondary pending' => array( 'device', false, false, true ),
 			'secondary captured' => array( 'device', true, false, true ),

@@ -518,11 +518,12 @@ class Gateway_Submission {
 	 * @param WC_Order $order Order object.
 	 */
 	private static function reread( WC_Order $order ): WC_Order {
-		Order_Meta_Store::forget_datastore_cache( $order->get_id() );
-		$fresh = wc_get_order( $order->get_id() );
-		$fresh = $fresh instanceof WC_Order ? $fresh : $order;
-		$fresh->read_meta_data( true );
-		return $fresh;
+		$fresh = Order_Meta_Store::fresh( $order->get_id() );
+		if ( $fresh instanceof WC_Order ) {
+			return $fresh;
+		}
+		Order_Meta_Store::reread_meta( $order );
+		return $order;
 	}
 
 	/**
@@ -583,9 +584,9 @@ class Gateway_Submission {
 				Ledger::MODE_HOLD
 			);
 		} catch ( Ledger_Persistence_Exception $error ) {
-			Order_Meta_Store::forget_datastore_cache( $order->get_id() );
 			$stored = wc_get_order( $order->get_id() );
-			$stored->read_meta_data( true );
+			$stored = $stored instanceof WC_Order ? $stored : $order;
+			Order_Meta_Store::reread_meta( $stored ); // The attempt and command entries are meta.
 			$state = Attempts::of( $stored )->get( (string) $attempt_id )['fate'] ?? null;
 			$fated = null === $attempt_id || $fate === $state;
 			$gone  = null === $command_id || null === Command_Log::find( $stored, array(), $command_id );
