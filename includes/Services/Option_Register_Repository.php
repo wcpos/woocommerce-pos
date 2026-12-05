@@ -150,7 +150,7 @@ final class Option_Register_Repository implements Register_Repository {
 
 	/**
 	 * Read-modify-write the option under the one lock every writer of it shares (the lazy
-	 * default, admin edits, schema 12 and Pro's retired-map writes), re-reading inside it.
+	 * default, admin edits and Pro's retired-map writes), re-reading inside it.
 	 *
 	 * @param callable $change Receives the fresh option, returns the option to write.
 	 * @throws \RuntimeException When the lock is refused, the change refuses, or the write fails.
