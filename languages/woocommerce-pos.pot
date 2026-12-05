@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-05T14:38:30+00:00\n"
+"POT-Creation-Date: 2026-12-05T15:42:25+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -491,39 +491,39 @@ msgstr ""
 msgid "Store not found or not accessible by this cashier."
 msgstr ""
 
-#: includes/API/V1/Checkout_Controller.php:105
+#: includes/API/V1/Checkout_Controller.php:106
 msgid "Sorry, you cannot view checkout state."
 msgstr ""
 
-#: includes/API/V1/Checkout_Controller.php:116
+#: includes/API/V1/Checkout_Controller.php:117
 msgid "Sorry, you cannot process checkout."
 msgstr ""
 
 #. translators: REST API schema field label or error message.
-#: includes/API/V1/Checkout_Controller.php:144
+#: includes/API/V1/Checkout_Controller.php:145
 msgid "Missing X-WCPOS-Idempotency-Key header."
 msgstr ""
 
 #. translators: REST API schema field label or error message.
-#: includes/API/V1/Checkout_Controller.php:155
+#: includes/API/V1/Checkout_Controller.php:156
 #: includes/API/V1/Gateway_Bootstrap_Controller.php:99
 msgid "Payment gateway not found."
 msgstr ""
 
-#: includes/API/V1/Checkout_Controller.php:163
+#: includes/API/V1/Checkout_Controller.php:164
 #: includes/API/V1/Gateway_Bootstrap_Controller.php:107
 msgid "Payment gateway is not available for POS checkout."
 msgstr ""
 
 #. translators: REST API schema field label or error message.
-#: includes/API/V1/Checkout_Controller.php:284
+#: includes/API/V1/Checkout_Controller.php:314
 #: includes/API/V1/Receipts_Controller.php:283
 #: includes/API/V2/Payments_Controller.php:522
 #: includes/Payments/Contract/Settlement.php:92
 msgid "Order not found."
 msgstr ""
 
-#: includes/API/V1/Checkout_Controller.php:294
+#: includes/API/V1/Checkout_Controller.php:324
 #: includes/API/V1/Orders_Controller.php:642
 #: includes/API/V2/Payments_Controller.php:526
 msgid "Sorry, you are not allowed to edit this order."
