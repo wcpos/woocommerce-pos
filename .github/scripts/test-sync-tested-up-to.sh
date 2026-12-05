@@ -48,10 +48,26 @@ cat > "$TMP_DIR/woocommerce-pos.php" <<'EOF'
  */
 EOF
 
+cat > "$TMP_DIR/.wp-env.json" <<'EOF'
+{
+  "core": null,
+  "plugins": [
+    "https://downloads.wordpress.org/plugin/woocommerce.10.4.3.zip",
+    "."
+  ]
+}
+EOF
+
 # ---------------------------------------------------------------------------
 # Run the sync
 # ---------------------------------------------------------------------------
 (cd "$TMP_DIR" && "$SYNC_SCRIPT" matrix.json)
+
+# Local wp-env WooCommerce is the matrix minimum, not the stable
+grep -Fq '"https://downloads.wordpress.org/plugin/woocommerce.10.9.4.zip",' "$TMP_DIR/.wp-env.json" \
+  || fail ".wp-env.json WooCommerce not synced to the matrix minimum: $(grep woocommerce "$TMP_DIR/.wp-env.json")"
+grep -Fqx '    "."' "$TMP_DIR/.wp-env.json" \
+  || fail ".wp-env.json plugin entries other than WooCommerce were modified"
 
 # WP "Tested up to" is major.minor only (7.2.1 -> 7.2), alignment preserved
 grep -Fqx 'Tested up to: 7.2' "$TMP_DIR/readme.txt" \
@@ -138,6 +154,15 @@ cat > "$MISSING_DIR/woocommerce-pos.php" <<'EOF'
 EOF
 if (cd "$MISSING_DIR" && "$SYNC_SCRIPT" matrix.json 2>/dev/null); then
   fail "sync script silently accepted a plugin file with no tested-up-to header"
+fi
+
+# A .wp-env.json without a WooCommerce release zip must fail loudly, not no-op
+WPENV_DIR="$TMP_DIR/wpenv"
+mkdir "$WPENV_DIR"
+cp "$TMP_DIR/matrix.json" "$WPENV_DIR/matrix.json"
+echo '{ "plugins": [ "." ] }' > "$WPENV_DIR/.wp-env.json"
+if (cd "$WPENV_DIR" && "$SYNC_SCRIPT" matrix.json 2>/dev/null); then
+  fail "sync script silently accepted a .wp-env.json with no WooCommerce zip"
 fi
 
 # ---------------------------------------------------------------------------

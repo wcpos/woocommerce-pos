@@ -709,7 +709,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertStringContainsString( '"exception":"Error"', $failures[0] );
 	}
 
-	/** A fresh install creates the closure columns and indexes; step 10 then issues no DDL. */
+	/** A fresh install creates the closure columns and indexes; installing the sync schema then issues no DDL. */
 	public function test_fresh_session_schema_carries_closure_columns_and_indexes(): void {
 		// Arrange.
 		global $wpdb;
@@ -790,44 +790,7 @@ class Test_Activator extends WP_UnitTestCase {
 		}
 	}
 
-	/** While a legacy movements table exists, a new movement is refused rather than appended beside the copy. */
-	public function test_movement_create_while_legacy_table_exists_refuses(): void {
-		// Arrange.
-		global $wpdb;
-		$fixture = $this->arrange_schema_ten_with_legacy_movements();
-		$this->assertNotFalse( $wpdb->query( "ALTER TABLE {$fixture['sessions_table']} ADD movements LONGTEXT NULL" ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table, fixed DDL.
-		$store = new \WCPOS\WooCommercePOS\Services\Cash_Movement_Store();
-		$id = wp_generate_uuid4();
-		try {
-			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, '10' );
-
-			// Act.
-			try {
-				$store->create(
-					array(
-						'id' => $id,
-						'session_id' => $fixture['sessions'][1],
-						'type' => 'paid_in',
-						'amount' => '1',
-						'reason' => 'During the fold',
-						'actor' => 1,
-						'created_at_gmt' => '2026-09-11 10:30:00',
-					)
-				);
-				$this->fail( 'Expected movement writes to wait for the fold.' );
-			} catch ( \RuntimeException $error ) {
-				// Assert.
-				$this->assertSame( 'Movement storage is migrating.', $error->getMessage() );
-			}
-			$this->assertNull( $store->get( $fixture['sessions'][1], $id ) );
-			// Mid-fold the legacy rows still read through the store.
-			$this->assertSame( $fixture['expected'][0], $store->list( $fixture['sessions'][0] ) );
-		} finally {
-			$this->restore_movement_schema( $fixture );
-		}
-	}
-
-	/** A fresh install creates the movements column; step 11 then issues no DDL. */
+	/** A fresh install creates the movements column; installing the sync schema then issues no DDL. */
 	public function test_fresh_session_schema_carries_movements_column(): void {
 		// Arrange.
 		global $wpdb;
@@ -862,96 +825,6 @@ class Test_Activator extends WP_UnitTestCase {
 			$store->install();
 			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_VERSION, false );
 		}
-	}
-
-	/**
-	 * Shape a schema-10 install: sessions without the movements column and a legacy movements
-	 * table holding a paid-out and its void for one session and a paid-in for another. A third
-	 * session has no movements.
-	 *
-	 * DDL commits the test transaction, so restore_movement_schema() undoes all of it.
-	 */
-	private function arrange_schema_ten_with_legacy_movements(): array {
-		global $wpdb;
-		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
-		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
-		$sessions = new \WCPOS\WooCommercePOS\Services\Register_Session_Store();
-		$fixture = array(
-			'sessions_table' => $sessions->table_name(),
-			'legacy' => $wpdb->prefix . \WCPOS\WooCommercePOS\Services\Cash_Movement_Store::LEGACY_TABLE,
-			'register_id' => wp_generate_uuid4(),
-			'sessions' => array( wp_generate_uuid4(), wp_generate_uuid4(), wp_generate_uuid4() ),
-		);
-		$this->assertNotFalse( $wpdb->query( "ALTER TABLE {$fixture['sessions_table']} DROP COLUMN movements" ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table, fixed DDL.
-		$this->create_legacy_movements_table( $fixture['legacy'] );
-		foreach ( $fixture['sessions'] as $id ) {
-			$this->assertIsArray(
-				$sessions->create(
-					array(
-						'id' => $id,
-						'register_id' => $fixture['register_id'],
-						'store_id' => 456,
-						'opened_at_gmt' => '2026-09-11 08:00:00',
-						'business_day' => '2026-09-11',
-						'opened_by' => 1,
-						'expected_float' => null,
-						'counted_float' => '100',
-					)
-				)
-			);
-			// One register holds one open session at a time: close each before opening the next.
-			$this->assertSame( 1, $wpdb->update( $fixture['sessions_table'], array( 'status' => 'closed' ), array( 'id' => $id ) ) );
-		}
-		$paid_out = wp_generate_uuid4();
-		$void = wp_generate_uuid4();
-		$rows = array(
-			array( $fixture['sessions'][0], $void, 'void', '0.0000', '', $paid_out, null, '2026-09-11 10:05:00' ),
-			array( $fixture['sessions'][0], $paid_out, 'paid_out', '5.0000', 'Change', null, $void, '2026-09-11 10:00:00' ),
-			array( $fixture['sessions'][1], wp_generate_uuid4(), 'paid_in', '20.0000', 'Float top-up', null, null, '2026-09-11 09:00:00' ),
-		);
-		$fixture['expected'] = array( array(), array() );
-		foreach ( $rows as list( $session, $id, $type, $amount, $reason, $voids, $voided_by, $at ) ) {
-			$row = array(
-				'id' => $id,
-				'session_id' => $session,
-				'type' => $type,
-				'amount' => $amount,
-				'reason' => $reason,
-				'actor' => 1,
-				'voids' => $voids,
-				'voided_by' => $voided_by,
-				'created_at_gmt' => $at,
-			);
-			$this->assertSame( 1, $wpdb->insert( $fixture['legacy'], $row ) );
-			$fixture['expected'][ $session === $fixture['sessions'][0] ? 0 : 1 ][] = $row;
-		}
-		// Listed oldest first: the paid-out, then its void.
-		$fixture['expected'][0] = array_reverse( $fixture['expected'][0] );
-		return $fixture;
-	}
-
-	/** Create a legacy movements table as dev builds of `next` created it.
-	 *
-	 * @param string $table Table name.
-	 */
-	private function create_legacy_movements_table( string $table ): void {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table, fixed DDL.
-		$this->assertNotFalse( $wpdb->query( "CREATE TABLE {$table} ( id CHAR(36) NOT NULL, session_id CHAR(36) NOT NULL, type VARCHAR(16) NOT NULL, amount DECIMAL(19,4) NOT NULL, reason TEXT NOT NULL, actor BIGINT NOT NULL, voids CHAR(36) NULL, voided_by CHAR(36) NULL, created_at_gmt DATETIME NOT NULL, PRIMARY KEY  (id), KEY session_id (session_id), KEY voids (voids) ) {$wpdb->get_charset_collate()}" ) );
-	}
-
-	/** Drop the legacy tables and fixture sessions, then put the movements column back.
-	 *
-	 * @param array $fixture From arrange_schema_ten_with_legacy_movements().
-	 */
-	private function restore_movement_schema( array $fixture ): void {
-		global $wpdb;
-		$wpdb->query( "DROP TABLE IF EXISTS {$fixture['legacy']}, {$fixture['legacy']}_folded" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned legacy tables.
-		$wpdb->delete( $fixture['sessions_table'], array( 'register_id' => $fixture['register_id'] ) );
-		update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, '10' );
-		( new Activator() )->install_sync_schema();
-		update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_VERSION, false );
-		$wpdb->query( 'COMMIT' );
 	}
 
 	/**

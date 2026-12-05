@@ -12,10 +12,7 @@ use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
 
 /** Registers through the bound repository; callers validate fields. */
 final class Register_Store {
-	/** The pre-schema-12 table; sync-schema step 12 copies it into the option and drops it. */
-	public const LEGACY_TABLE = 'wcpos_registers';
-
-	/** Named lock every writer of the register option shares: Free's repository, schema 12 and Pro's retired-map writes. */
+	/** Named lock every writer of the register option shares: Free's repository and Pro's retired-map writes. */
 	public const DEFAULT_LOCK = 'wcpos_register_default';
 
 	/** A close stamps every session leg, so allow longer than Order_Lock's wait. */
@@ -87,11 +84,10 @@ final class Register_Store {
 	 *
 	 * @param array                 $fields Validated fields.
 	 * @param \WP_REST_Request|null $request REST create context for the Pro fields filter.
-	 * @throws \RuntimeException When storage fails, refuses another register, or is migrating.
+	 * @throws \RuntimeException When storage fails or refuses another register.
 	 */
 	public function create( array $fields, ?\WP_REST_Request $request = null ): array {
 		$id           = wp_generate_uuid4();
-		self::refuse_while_migrating( $id );
 		$fields['id'] = $id;
 		if ( null !== $request ) {
 			/** Filter initial registration fields; Pro may set store_id. */
@@ -139,8 +135,7 @@ final class Register_Store {
 	 * @throws \RuntimeException When the write fails and no register was minted meanwhile.
 	 */
 	public function ensure_default(): void {
-		// Never while schema 12 is pending: a register minted now could win the fold over the table's.
-		if ( self::legacy_tables() || $this->repository()->list( array() ) ) {
+		if ( $this->repository()->list( array() ) ) {
 			return;
 		}
 		try {
@@ -235,10 +230,9 @@ final class Register_Store {
 	 *
 	 * @param string $id Register UUID.
 	 * @param array  $fields Validated admin fields.
-	 * @throws \RuntimeException When storage fails or is migrating.
+	 * @throws \RuntimeException When storage fails.
 	 */
 	public function update( string $id, array $fields ): ?array {
-		self::refuse_while_migrating( $id );
 		$before = $this->get( $id );
 		if ( ! $before ) {
 			Logger::warning(
@@ -320,77 +314,21 @@ final class Register_Store {
 	}
 
 	/**
-	 * One register: the repository's, else (while schema 12 is pending) the legacy table's.
+	 * One register from the repository.
 	 *
 	 * @param string $id Register UUID.
-	 * @throws \RuntimeException When a legacy probe or read fails.
 	 */
 	private function row( string $id ): ?array {
-		global $wpdb;
-		return $this->repository()->get( $id ) ?? ( self::legacy_rows( $wpdb->prepare( 'id = %s', $id ) )[ $id ] ?? null );
+		return $this->repository()->get( $id );
 	}
 
 	/**
-	 * The repository's registers, plus (while schema 12 is pending) the legacy table's it lacks.
+	 * The repository's registers.
 	 *
 	 * @param array $args Filters.
-	 * @throws \RuntimeException When a legacy probe or read fails.
 	 */
 	private function rows( array $args ): array {
-		$legacy = array_filter(
-			self::legacy_rows(),
-			static function ( $row ) use ( $args ) {
-				return Option_Register_Repository::in_scope( $row, $args );
-			}
-		);
-		return array_values( array_column( $this->repository()->list( $args ), null, 'id' ) + $legacy );
-	}
-
-	/**
-	 * Rows of the legacy registers tables, keyed by id; none once the schema-12 latch is set.
-	 *
-	 * @param string $where Prepared predicate.
-	 * @throws \RuntimeException When a probe or read fails.
-	 */
-	private static function legacy_rows( string $where = '1=1' ): array {
-		global $wpdb;
-		$rows = array();
-		foreach ( self::legacy_tables() as $table ) {
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table; the predicate is prepared.
-			$found = $wpdb->get_results( "SELECT id, name, store_id, default_float, created_at_gmt FROM {$table} WHERE {$where}", ARRAY_A );
-			if ( '' !== $wpdb->last_error ) {
-				throw new \RuntimeException( 'Register read failed.' );
-			}
-			$rows += array_column( $found, null, 'id' );
-		}
-		return $rows;
-	}
-
-	/** Legacy registers tables still to be folded by schema 12, or none once its latch is set.
-	 *
-	 * @throws \RuntimeException When a probe fails; a caller must not assume absence.
-	 */
-	private static function legacy_tables(): array {
-		return Legacy_Tables::pending( self::LEGACY_TABLE, '12', 'Register read refused: register storage probe failed', 'Register storage probe failed.' );
-	}
-
-	/**
-	 * Refuse a register write while schema 12 has not folded the legacy table.
-	 *
-	 * @param string $id Register UUID.
-	 * @throws \RuntimeException While the fold is pending.
-	 */
-	private static function refuse_while_migrating( string $id ): void {
-		if ( self::legacy_tables() ) {
-			Logger::warning(
-				'Register write refused: register storage is migrating',
-				array(
-					'register_id' => $id,
-					'user_id' => get_current_user_id(),
-				)
-			);
-			throw new \RuntimeException( 'Register storage is migrating.' );
-		}
+		return array_values( array_column( $this->repository()->list( $args ), null, 'id' ) );
 	}
 
 	/** A fresh Free site has its register the first time anything asks. */
