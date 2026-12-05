@@ -11,6 +11,7 @@ namespace WCPOS\WooCommercePOS\Tests\Services;
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\ProductHelper;
 use WC_Product;
+use WCPOS\WooCommercePOS\Services\Auth;
 use WCPOS\WooCommercePOS\Services\Stock_Edit_Guard;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WP_REST_Request;
@@ -32,6 +33,7 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	/** Restore the site stock setting. */
 	public function tearDown(): void {
 		update_option( 'woocommerce_manage_stock', $this->previous_manage_stock );
+		unset( $_SERVER['HTTP_AUTHORIZATION'] );
 		parent::tearDown();
 	}
 
@@ -79,6 +81,7 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * The till sends a bearer token, and WooCommerce's variation batch drops the route.
 	 * @dataProvider provide_kinds
 	 *
 	 * @param string $kind Product or variation.
@@ -90,7 +93,7 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 		$request->set_body_params( array( 'update' => array( array( 'id' => $product->get_id(), 'stock_quantity' => 12 ) ) ) );
 
 		// Act.
-		$response = $this->server->dispatch( $request );
+		$response = $this->dispatch_with_token( $request );
 
 		// Assert.
 		$item = $response->get_data()['update'][0];
@@ -150,6 +153,22 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 
 		// Assert.
 		$this->assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+	}
+
+	/**
+	 * @dataProvider provide_kinds
+	 *
+	 * @param string $kind Product or variation.
+	 */
+	public function test_stock_permission_wc_v3_put_under_pos_token_is_refused( string $kind ): void {
+		$product = $this->stocked( $kind );
+		$request = new WP_REST_Request( 'PUT', $this->route( '/wc/v3', $product ) );
+		$request->set_body_params( array( 'stock_quantity' => 12 ) );
+
+		$response = $this->dispatch_with_token( $request );
+
+		$this->assert_refused( $response );
+		$this->assertSame( 10, $this->stock( $product ) );
 	}
 
 	/**
@@ -266,6 +285,22 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	 */
 	private function record_ids(): array {
 		return get_posts( array( 'post_type' => array( 'product', 'product_variation' ), 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids', 'orderby' => 'ID', 'order' => 'ASC' ) );
+	}
+
+	/**
+	 * Dispatch with the current user's WCPOS bearer token.
+	 *
+	 * @param WP_REST_Request $request Request to dispatch.
+	 */
+	private function dispatch_with_token( WP_REST_Request $request ): WP_REST_Response {
+		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . Auth::instance()->generate_access_token( wp_get_current_user() );
+		global $current_user;
+		$current_user = null;
+
+		$response = $this->server->dispatch( $request );
+		unset( $_SERVER['HTTP_AUTHORIZATION'] );
+
+		return $response;
 	}
 
 	/**
