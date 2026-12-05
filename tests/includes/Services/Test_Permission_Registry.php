@@ -347,7 +347,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 	/** Rows carry their ordered capabilities, registry metadata and administrator lock. */
 	public function test_access_screen_row_carries_its_capabilities_kind_and_note(): void {
 		$expected = array(
-			'read_private_products', 'edit_product', 'edit_products', 'edit_others_products',
+			'edit_product', 'edit_products', 'edit_others_products',
 			'edit_private_products', 'edit_published_products', 'publish_products',
 		);
 
@@ -363,6 +363,18 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 		$this->assertTrue( $rows['use_pos']['administrator_locked'] );
 		$this->assertTrue( $rows['manage_settings']['administrator_locked'] );
 		$this->assertFalse( $rows['reports']['administrator_locked'] );
+	}
+
+	public function test_read_capabilities_sit_with_the_pos_prerequisites_not_an_editable_row(): void {
+		$entries = array_column( Permission_Registry::entries(), null, 'capability' );
+		$rows    = Permission_Registry::access_screen()['rows'];
+
+		foreach ( array( 'read_private_products', 'read_private_shop_coupons' ) as $capability ) {
+			$this->assertSame( 'pos_prerequisites', $entries[ $capability ]['row'] );
+			foreach ( $rows as $row ) {
+				$this->assertSame( false, in_array( $capability, $row['capabilities'], true ) );
+			}
+		}
 	}
 
 	/** Registry entries without owner-facing names stay out of the table. */
