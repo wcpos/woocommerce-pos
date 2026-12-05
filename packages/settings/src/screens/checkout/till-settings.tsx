@@ -1,0 +1,188 @@
+import * as React from 'react';
+
+import classNames from 'classnames';
+
+import {
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableHeaderRow,
+	TableRow,
+} from '@wcpos/ui';
+
+import { TextInput, Toggle } from '../../components/ui';
+import useSettingsApi from '../../hooks/use-settings-api';
+import { t } from '../../translations';
+
+export type TillLockKey =
+	| 'auto_show_receipt'
+	| 'auto_print_receipt'
+	| 'quick_discounts'
+	| 'default_customer'
+	| 'currency_format'
+	| 'tax_display';
+
+/** The store values the app bundles, used while a key is missing from the settings. */
+const DEFAULT_QUICK_DISCOUNTS = [5, 10, 15];
+
+/** The server keeps at most three quick discount keys. */
+const QUICK_DISCOUNT_SLOTS = 3;
+
+type Mutate = (data: Record<string, any>) => void;
+
+/**
+ * Rounds to 2 decimals. Going through 12 significant digits first keeps 12.345 at 12.35,
+ * where `12.345 * 100` alone is 1234.4999… and would round down.
+ */
+function roundToCents(value: number): number {
+	return Math.round(Number((value * 100).toPrecision(12))) / 100;
+}
+
+/** One input per slot from a stored list joined with commas; slots past the list are empty. */
+function toInputs(storedKey: string): string[] {
+	const values = storedKey === '' ? [] : storedKey.split(',');
+	return Array.from({ length: QUICK_DISCOUNT_SLOTS }, (_, i) => values[i] ?? '');
+}
+
+function QuickDiscounts({ stored, mutate }: { stored: number[]; mutate: Mutate }) {
+	const storedKey = stored.join(',');
+	const [inputs, setInputs] = React.useState<string[]>(() => toInputs(storedKey));
+	const [invalid, setInvalid] = React.useState<number[]>([]);
+
+	// A new stored list (a save landed) replaces the inputs.
+	React.useEffect(() => {
+		setInputs(toInputs(storedKey));
+		setInvalid([]);
+	}, [storedKey]);
+
+	const handleBlur = () => {
+		const filled = inputs
+			.map((value, index) => ({ index, value: value.trim() }))
+			.filter(({ value }) => value !== '');
+		const bad = filled
+			.filter(({ value }) => {
+				const parsed = Number(value);
+				return !Number.isFinite(parsed) || parsed <= 0 || parsed > 100 || roundToCents(parsed) <= 0;
+			})
+			.map(({ index }) => index);
+
+		setInvalid(bad);
+		if (bad.length > 0) return;
+
+		const list = filled.map(({ value }) => roundToCents(Number(value)));
+		if (list.join(',') !== storedKey) {
+			mutate({ till_quick_discounts: list });
+		}
+	};
+
+	return (
+		<>
+			<div className="wcpos:flex wcpos:items-center wcpos:gap-3">
+				{inputs.map((value, index) => (
+					<div key={index} className="wcpos:flex wcpos:items-center wcpos:gap-1">
+						<div className="wcpos:w-14">
+							<TextInput
+								aria-label={t('checkout.till_quick_discount_key', { number: index + 1 })}
+								inputMode="decimal"
+								value={value}
+								error={invalid.includes(index)}
+								onChange={(event) => {
+									const next = [...inputs];
+									next[index] = event.target.value;
+									setInputs(next);
+								}}
+								onBlur={handleBlur}
+							/>
+						</div>
+						<span>%</span>
+					</div>
+				))}
+			</div>
+			{invalid.length > 0 && (
+				<div className="wcpos:mt-1 wcpos:text-xs wcpos:text-gray-500">
+					{t('checkout.till_quick_discounts_invalid')}
+				</div>
+			)}
+		</>
+	);
+}
+
+/**
+ * Store-wide till values, and for each till setting whether cashiers can change it.
+ */
+function TillSettings() {
+	const { data, mutate } = useSettingsApi('checkout');
+	const locks: Partial<Record<TillLockKey, boolean>> = data?.till_locks ?? {};
+	const quickDiscounts: number[] = Array.isArray(data?.till_quick_discounts)
+		? data.till_quick_discounts
+		: DEFAULT_QUICK_DISCOUNTS;
+
+	const storeToggle = (key: string, fallback: boolean, label: string) => (
+		<Toggle
+			aria-label={label}
+			checked={data?.[key] ?? fallback}
+			onChange={(checked: boolean) => mutate({ [key]: checked })}
+		/>
+	);
+	const grey = (text: string) => <span className="wcpos:text-xs wcpos:text-gray-500">{text}</span>;
+	const showLabel = t('checkout.till_auto_show_receipt');
+	const printLabel = t('checkout.till_auto_print_receipt');
+	const showToggle = storeToggle('till_auto_show_receipt', true, showLabel);
+	const printToggle = storeToggle('till_auto_print_receipt', false, printLabel);
+	const discounts = <QuickDiscounts stored={quickDiscounts} mutate={mutate} />;
+	const inGeneral = grey(t('checkout.till_set_in_general'));
+	const inWooCommerce = grey(t('checkout.till_set_in_woocommerce'));
+
+	const rows: { lock: TillLockKey; label: string; setting: React.ReactNode }[] = [
+		{ lock: 'auto_show_receipt', label: showLabel, setting: showToggle },
+		{ lock: 'auto_print_receipt', label: printLabel, setting: printToggle },
+		{ lock: 'quick_discounts', label: t('checkout.till_quick_discounts'), setting: discounts },
+		{ lock: 'default_customer', label: t('checkout.till_default_customer'), setting: inGeneral },
+		{ lock: 'currency_format', label: t('checkout.till_currency_format'), setting: inWooCommerce },
+		{ lock: 'tax_display', label: t('checkout.till_tax_display'), setting: inWooCommerce },
+	];
+
+	return (
+		<Table>
+			<TableHeader>
+				<TableHeaderRow>
+					<TableHead scope="col">{t('checkout.till_setting')}</TableHead>
+					<TableHead scope="col">{t('checkout.till_store_setting')}</TableHead>
+					<TableHead scope="col" className="wcpos:text-center">
+						{t('checkout.till_cashiers_can_change')}
+					</TableHead>
+				</TableHeaderRow>
+			</TableHeader>
+			<TableBody>
+				{rows.map(({ lock, label, setting }, index) => {
+					const locked = locks[lock] ?? false;
+					return (
+						<TableRow key={lock} className={classNames(index % 2 !== 0 && 'wcpos:bg-gray-50')}>
+							<TableCell>
+								<strong>{label}</strong>
+								{locked && (
+									<div className="wcpos:text-xs wcpos:text-gray-500">
+										{t('checkout.till_locked')}
+									</div>
+								)}
+							</TableCell>
+							<TableCell>{setting}</TableCell>
+							<TableCell className="wcpos:whitespace-nowrap wcpos:text-center">
+								<Toggle
+									className="wcpos:justify-center"
+									aria-label={t('checkout.till_cashiers_can_change_row', { setting: label })}
+									checked={!locked}
+									onChange={(checked: boolean) => mutate({ till_locks: { [lock]: !checked } })}
+								/>
+							</TableCell>
+						</TableRow>
+					);
+				})}
+			</TableBody>
+		</Table>
+	);
+}
+
+export default TillSettings;
