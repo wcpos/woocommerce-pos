@@ -73,7 +73,9 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	/** As before slim rows, a corrupt null allocation in the parent's ledger is skipped and the succeeded allocation is still attributed. */
 	public function test_refund_figures_skip_a_malformed_allocation_in_the_parent_ledger(): void {
+		// Arrange.
 		$session = $this->closure_session( null, 'open' );
 		$order   = new \WC_Order();
 		$order->set_created_via( 'woocommerce-pos' );
@@ -102,13 +104,39 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 				'amount' => '2',
 			),
 		);
-		Ledger_Seed::rows( $order, array( $row ), false );
+		$order = wc_get_order( $order->get_id() );
+		$order->update_meta_data(
+			Ledger::META_KEY,
+			wp_json_encode(
+				array(
+					'schema'   => Ledger::SCHEMA,
+					'payments' => array_map( array( Ledger::class, 'to_wire' ), array( $row ) ),
+				)
+			)
+		);
+		$order->save_meta_data();
+		Order_Meta_Store::forget( $order->get_id() );
+		Order_Meta_Store::forget( $refund->get_id() );
 
-		$figures  = Session_Figures::for_session( $session );
-		$refunds  = $figures->refunds();
-		$versions = $figures->refund_versions();
-		$figures->expected();
+		// Act.
+		$warnings = array();
+		set_error_handler(
+			static function ( $errno, $errstr ) use ( &$warnings ) {
+				$warnings[] = $errstr;
+				return true;
+			},
+			E_WARNING | E_NOTICE | E_USER_WARNING | E_USER_NOTICE | E_DEPRECATED
+		);
+		try {
+			$figures  = Session_Figures::for_session( $session );
+			$refunds  = $figures->refunds();
+			$versions = $figures->refund_versions();
+			$figures->expected();
+		} finally {
+			restore_error_handler();
+		}
 
+		// Assert.
 		$this->assertSame(
 			array(
 				array(
