@@ -78,7 +78,9 @@ final class Stock_Edit_Guard {
 	private static function changes_stock( WC_Product $product, WP_REST_Request $request, bool $creating ): bool {
 		if ( $creating ) {
 			$quantity = self::amount( $request->get_param( 'stock_quantity' ) );
-			return null !== $quantity && self::amount( 0 ) !== $quantity;
+			$delta    = self::amount( $request->get_param( 'inventory_delta' ) );
+			return ( null !== $quantity && self::amount( 0 ) !== $quantity )
+				|| ( null !== $delta && self::amount( 0 ) !== $delta );
 		}
 		$changes = $product->get_changes();
 		$stored  = $product->get_data();

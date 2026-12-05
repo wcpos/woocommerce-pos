@@ -79,6 +79,43 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	 * @param string $kind Product or variation.
 	 * @param string $prefix Namespace prefix.
 	 */
+	public function test_stock_permission_put_with_inventory_delta_is_refused( string $kind, string $prefix ): void {
+		// Arrange.
+		$product = $this->stocked( $kind );
+
+		// Act.
+		$response = $this->put( $this->route( $prefix, $product ), array( 'inventory_delta' => 3 ) );
+
+		// Assert.
+		$this->assert_refused( $response );
+		$this->assertSame( 10, $this->stock( $product ) );
+	}
+
+	/**
+	 * @dataProvider provide_kinds_and_lanes
+	 *
+	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
+	 */
+	public function test_stock_permission_holder_may_change_quantity( string $kind, string $prefix ): void {
+		// Arrange.
+		$product = $this->stocked( $kind );
+		wp_get_current_user()->add_cap( Stock_Edit_Guard::CAPABILITY );
+
+		// Act.
+		$response = $this->put( $this->route( $prefix, $product ), array( 'stock_quantity' => 12 ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 12, $this->stock( $product ) );
+	}
+
+	/**
+	 * @dataProvider provide_kinds_and_lanes
+	 *
+	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
+	 */
 	public function test_stock_permission_put_changing_manage_stock_is_refused( string $kind, string $prefix ): void {
 		// Arrange.
 		$product = $this->stocked( $kind );
@@ -148,6 +185,25 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 
 		// Act.
 		$response = $this->post( $route, $this->create_body( $kind, array( 'manage_stock' => true, 'stock_quantity' => 12 ) ) );
+
+		// Assert.
+		$this->assert_refused( $response );
+		$this->assertSame( $before, $this->record_ids() );
+	}
+
+	/**
+	 * @dataProvider provide_kinds_and_lanes
+	 *
+	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
+	 */
+	public function test_stock_permission_create_with_inventory_delta_is_refused( string $kind, string $prefix ): void {
+		// Arrange.
+		$route  = $this->create_route( $kind, $prefix );
+		$before = $this->record_ids();
+
+		// Act.
+		$response = $this->post( $route, $this->create_body( $kind, array( 'manage_stock' => true, 'inventory_delta' => 12 ) ) );
 
 		// Assert.
 		$this->assert_refused( $response );
