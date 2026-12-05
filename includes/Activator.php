@@ -231,7 +231,7 @@ class Activator {
 	/**
 	 * Install the sync store and latch its aggregate schema version after verification.
 	 *
-	 * @throws \RuntimeException On fiscal table upgrade failure.
+	 * @throws \RuntimeException On till table install or fiscal table upgrade failure.
 	 */
 	public function install_sync_schema(): void {
 		$previous_schema = get_option( Sync_Api::SCHEMA_OPTION, null );
@@ -241,6 +241,13 @@ class Activator {
 		( new Integrity_Digest() )->install();
 		( new Mutation_Store() )->install();
 		$this->install_till_tables();
+		// A failed CREATE is only logged, and the health check covers the sync tables alone: an
+		// upgrade withholds the latch (and keeps the 1.10 tables) until both till tables exist.
+		foreach ( array( new Register_Session_Store(), new Fiscal_Record_Store() ) as $store ) {
+			if ( Sync_Api::SCHEMA_VERSION !== $previous_schema && ! Sync_Health::table_exists( $store->table_name() ) ) {
+				throw new \RuntimeException( 'Till table install failed.' );
+			}
+		}
 
 		if ( ! Sync_Health::is_healthy() ) {
 			if ( Sync_Api::SCHEMA_VERSION === $previous_schema ) {
