@@ -465,8 +465,19 @@ class Test_Receipts_Controller extends WCPOS_REST_Unit_Test_Case {
 	 * @return string
 	 */
 	private function serve_raw_response_body( \WP_REST_Response $response, \WP_REST_Request $request ): string {
+		// Listeners send headers (Rest_Cors); the CLI has already written output, so header() would warn.
+		$server = new class() extends \WP_REST_Server {
+			/**
+			 * Drop the header: only the body is under test.
+			 *
+			 * @param string $key   Header name.
+			 * @param string $value Header value.
+			 */
+			public function send_header( $key, $value ) {}
+		};
+
 		ob_start();
-		apply_filters( 'rest_pre_serve_request', false, $response, $request, $this->server );
+		apply_filters( 'rest_pre_serve_request', false, $response, $request, $server );
 		$body = ob_get_clean();
 
 		return false === $body ? '' : $body;
