@@ -365,6 +365,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 		$this->assertFalse( $rows['reports']['administrator_locked'] );
 	}
 
+	/** Product and coupon read capabilities are POS prerequisites, not an editable Access row. */
 	public function test_read_capabilities_sit_with_the_pos_prerequisites_not_an_editable_row(): void {
 		$entries = array_column( Permission_Registry::entries(), null, 'capability' );
 		$rows    = Permission_Registry::access_screen()['rows'];

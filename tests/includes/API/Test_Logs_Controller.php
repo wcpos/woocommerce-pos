@@ -149,6 +149,32 @@ class Test_Logs_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 200, $response->get_status() );
 	}
 
+	/** A token that reaches the store only through Apache CGI's redirect header still counts as a POS app request. */
+	public function test_get_logs_token_in_redirect_header_without_health_capability_returns_forbidden(): void {
+		$user_id = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		$user    = get_user_by( 'id', $user_id );
+		$user->add_cap( 'access_woocommerce_pos' );
+		$user->add_cap( 'manage_woocommerce_pos' );
+		wp_set_current_user( $user_id );
+
+		$had_redirect      = array_key_exists( 'REDIRECT_HTTP_AUTHORIZATION', $_SERVER );
+		$previous_redirect = $had_redirect ? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] : null;
+		unset( $_SERVER['HTTP_AUTHORIZATION'] );
+		try {
+			$_SERVER['REDIRECT_HTTP_AUTHORIZATION'] = 'Bearer aaa.bbb.ccc';
+			$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/logs' ) );
+
+			$this->assertSame( 403, $response->get_status() );
+			$this->assertSame( 'rest_forbidden', $response->get_data()['code'] );
+		} finally {
+			if ( $had_redirect ) {
+				$_SERVER['REDIRECT_HTTP_AUTHORIZATION'] = $previous_redirect;
+			} else {
+				unset( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] );
+			}
+		}
+	}
+
 	/**
 	 * Test POST mark-read requires auth.
 	 */
