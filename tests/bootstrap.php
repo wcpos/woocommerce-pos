@@ -53,6 +53,13 @@ class Bootstrap {
 		// Start up the WP testing environment.
 		tests_add_filter( 'wp_die_handler', array( $this, 'fail_if_died' ) ); // handle bootstrap errors
 		require $this->tests_dir . '/includes/bootstrap.php';
+
+		// WordPress has just replaced the E_ALL set above: wp-env writes WP_DEBUG false into
+		// the tests config, so wp_debug_mode() drops E_NOTICE, E_USER_NOTICE, E_DEPRECATED,
+		// E_USER_DEPRECATED, E_STRICT and E_COMPILE_WARNING. Ask for E_ALL again; the
+		// Php_Settings_Restore extension captures this level and restores it around every test.
+		fwrite( STDERR, 'WCPOS tests: error_reporting after WordPress loaded = ' . error_reporting() . ' (E_ALL = ' . E_ALL . ', PHP ' . PHP_VERSION . ')' . PHP_EOL ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- measurement output.
+		error_reporting( E_ALL );
 		$this->detach_bootstrap_sync_observers();
 		$this->includes();
 
