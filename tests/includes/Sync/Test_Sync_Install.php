@@ -484,6 +484,137 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 	}
 
 	/**
+	 * An \Error after the schema latch is written still leaves the sync observers registered, so the rest
+	 * of the request is journaled: Init read the old latch and skipped them.
+	 */
+	public function test_version_check_error_after_schema_latch_still_registers_observers(): void {
+		$original_observers = $this->detach_sync_observers();
+		$throw_error        = static function () {
+			throw new \Error( 'Simulated third-party fatal' );
+		};
+
+		try {
+			update_option( 'woocommerce_pos_db_version', \WCPOS\WooCommercePOS\VERSION );
+			update_option( Api::SCHEMA_OPTION, '4', false );
+			delete_option( 'woocommerce_pos_db_upgrade_lock.lock' );
+			remove_all_actions( 'woocommerce_init' );
+			// Read only after install_sync_schema() latched the schema, inside db_upgrade().
+			add_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Admin\Permalink::DB_KEY, $throw_error );
+
+			$activator     = new Activator();
+			$reflection    = new \ReflectionClass( $activator );
+			$version_check = $reflection->getMethod( 'version_check' );
+			$version_check->setAccessible( true );
+			$version_check->invoke( $activator );
+
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+			remove_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Admin\Permalink::DB_KEY, $throw_error );
+			$product_id = ProductHelper::create_simple_product()->get_id();
+
+			$this->assertSame( Api::SCHEMA_VERSION, get_option( Api::SCHEMA_OPTION, null ) );
+			$this->assertFalse( get_option( 'woocommerce_pos_db_upgrade_lock.lock', false ) );
+			$this->assertGreaterThan( 0, ( new Sync_Journal() )->head_sequence( array( 'product' ) ) );
+			$this->assertArrayHasKey( $product_id, ( new Digest_Index() )->read_digests( 'products', array( $product_id ) ) );
+		} finally {
+			remove_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Admin\Permalink::DB_KEY, $throw_error );
+			$this->detach_sync_observers();
+			foreach ( $original_observers as $observer ) {
+				add_filter( $observer['hook'], $observer['callback'], $observer['priority'], $observer['accepted_args'] );
+			}
+		}
+	}
+
+	/**
+	 * A schema-latch read that keeps throwing \Error fails the sync upgrade and the observer check after
+	 * it; both are logged and the request carries on with the lock released.
+	 */
+	public function test_version_check_schema_read_that_keeps_throwing_is_logged_not_fatal(): void {
+		update_option( 'woocommerce_pos_db_version', \WCPOS\WooCommercePOS\VERSION );
+		update_option( Api::SCHEMA_OPTION, '4', false );
+		delete_option( 'woocommerce_pos_db_upgrade_lock.lock' );
+		remove_all_actions( 'woocommerce_init' );
+		$throw_error = static function () {
+			throw new \Error( 'Simulated third-party fatal' );
+		};
+		$arm         = static function () use ( $throw_error ): void {
+			add_filter( 'pre_option_' . Api::SCHEMA_OPTION, $throw_error );
+		};
+		$logged      = array();
+		$capture_log = static function ( bool $enabled, string $message ) use ( &$logged ): bool {
+			$logged[] = $message;
+			return $enabled;
+		};
+		\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		add_filter( 'wcpos_logging', $capture_log, 10, 2 );
+
+		try {
+			$activator     = new Activator();
+			$reflection    = new \ReflectionClass( $activator );
+			$version_check = $reflection->getMethod( 'version_check' );
+			$version_check->setAccessible( true );
+			$version_check->invoke( $activator );
+			// Armed after version_check() read the latch, so every read inside the deferred upgrade throws.
+			add_action( 'woocommerce_init', $arm, 9 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+		} finally {
+			remove_filter( 'pre_option_' . Api::SCHEMA_OPTION, $throw_error );
+			remove_filter( 'wcpos_logging', $capture_log, 10 );
+			\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		}
+
+		$this->assertSame( '4', get_option( Api::SCHEMA_OPTION, null ) );
+		$this->assertFalse( get_option( 'woocommerce_pos_db_upgrade_lock.lock', false ) );
+		$this->assertCount( 1, array_filter( $logged, static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS database upgrade failed: Simulated third-party fatal' ) ) );
+		$this->assertCount( 1, array_filter( $logged, static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS sync observers not registered after the upgrade: Simulated third-party fatal' ) ) );
+	}
+
+	/**
+	 * Hiding a record in the request that ran the schema upgrade still tombstones it: Init skipped the
+	 * visibility observer on the old latch, so the upgrade registers it with the journal and digest.
+	 */
+	public function test_version_check_registers_visibility_observer_after_sync_schema_upgrade(): void {
+		$original_observers = $this->detach_sync_observers();
+
+		try {
+			update_option( 'woocommerce_pos_db_version', \WCPOS\WooCommercePOS\VERSION );
+			update_option( Api::SCHEMA_OPTION, '4', false );
+			delete_option( 'woocommerce_pos_db_upgrade_lock.lock' );
+			remove_all_actions( 'woocommerce_init' );
+
+			$activator     = new Activator();
+			$reflection    = new \ReflectionClass( $activator );
+			$version_check = $reflection->getMethod( 'version_check' );
+			$version_check->setAccessible( true );
+			$version_check->invoke( $activator );
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+			// Written after the upgrade's DDL committed, so the test transaction rolls them back.
+			$product_id = ProductHelper::create_simple_product()->get_id();
+			update_option( 'woocommerce_pos_settings_general', array( 'pos_only_products' => true ), false );
+			$journal = new Sync_Journal();
+			$cursor  = $journal->head_sequence();
+
+			\WCPOS\WooCommercePOS\Services\Settings::instance()->update_visibility_settings(
+				array(
+					'post_type'  => 'products',
+					'visibility' => 'online_only',
+					'ids'        => array( $product_id ),
+				)
+			);
+
+			$rows = $journal->page( array( 'product' ), $cursor, 100 )['rows'];
+			$this->assertSame( array( array( $product_id, 1 ) ), array_map( static fn( array $row ): array => array( (int) $row['object_id'], (int) $row['deleted'] ), $rows ) );
+		} finally {
+			$this->detach_sync_observers();
+			delete_option( \WCPOS\WooCommercePOS\Sync\Pos_Visibility::OPTION );
+			delete_option( 'woocommerce_pos_settings_general' );
+			foreach ( $original_observers as $observer ) {
+				add_filter( $observer['hook'], $observer['callback'], $observer['priority'], $observer['accepted_args'] );
+			}
+		}
+	}
+
+	/**
 	 * The schema upgrade clears the retired legacy purge cron — its class is
 	 * gone, so a surviving recurring event would fire an unhandled hook forever.
 	 */
@@ -510,7 +641,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			foreach ( $hook->callbacks as $priority => $callbacks ) {
 				foreach ( $callbacks as $callback ) {
 					$function = $callback['function'];
-					if ( ! \is_array( $function ) || ! isset( $function[0] ) || ( ! $function[0] instanceof Sync_Journal && ! $function[0] instanceof Integrity_Digest ) ) {
+					if ( ! \is_array( $function ) || ! isset( $function[0] ) || ( ! $function[0] instanceof Sync_Journal && ! $function[0] instanceof Integrity_Digest && ! $function[0] instanceof \WCPOS\WooCommercePOS\Sync\Visibility_Observer ) ) {
 						continue;
 					}
 
