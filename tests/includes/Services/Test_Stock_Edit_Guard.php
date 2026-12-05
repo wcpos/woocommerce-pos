@@ -1,6 +1,6 @@
 <?php
 /**
- * The stock permission on the v1 lanes, wc/v3 and the order lane (roadmap#626).
+ * The stock permission on wcpos/v1 and on wc/v3 under a WCPOS token, and on the order lane (roadmap#626).
  *
  * The v2 push cases live in tests/includes/Sync/Test_Rest_Dispatch_Stock_Delta.php.
  *
@@ -45,17 +45,28 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 		);
 	}
 
+	/** @return array<string, array{string, string}> */
+	public function provide_kinds_and_lanes(): array {
+		return array(
+			'product on wcpos/v1'   => array( 'product', '/wcpos/v1' ),
+			'variation on wcpos/v1' => array( 'variation', '/wcpos/v1' ),
+			'product on wc/v3'      => array( 'product', '/wc/v3' ),
+			'variation on wc/v3'    => array( 'variation', '/wc/v3' ),
+		);
+	}
+
 	/**
-	 * @dataProvider provide_kinds
+	 * @dataProvider provide_kinds_and_lanes
 	 *
 	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
 	 */
-	public function test_stock_permission_v1_put_changing_quantity_is_refused( string $kind ): void {
+	public function test_stock_permission_put_changing_quantity_is_refused( string $kind, string $prefix ): void {
 		// Arrange.
 		$product = $this->stocked( $kind );
 
 		// Act.
-		$response = $this->put( $this->route( '/wcpos/v1', $product ), array( 'stock_quantity' => 12 ) );
+		$response = $this->put( $this->route( $prefix, $product ), array( 'stock_quantity' => 12 ) );
 
 		// Assert.
 		$this->assert_refused( $response );
@@ -63,16 +74,17 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * @dataProvider provide_kinds
+	 * @dataProvider provide_kinds_and_lanes
 	 *
 	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
 	 */
-	public function test_stock_permission_v1_put_changing_manage_stock_is_refused( string $kind ): void {
+	public function test_stock_permission_put_changing_manage_stock_is_refused( string $kind, string $prefix ): void {
 		// Arrange.
 		$product = $this->stocked( $kind );
 
 		// Act.
-		$response = $this->put( $this->route( '/wcpos/v1', $product ), array( 'manage_stock' => false ) );
+		$response = $this->put( $this->route( $prefix, $product ), array( 'manage_stock' => false ) );
 
 		// Assert.
 		$this->assert_refused( $response );
@@ -82,14 +94,15 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 
 	/**
 	 * The till sends a bearer token, and WooCommerce's variation batch drops the route.
-	 * @dataProvider provide_kinds
+	 * @dataProvider provide_kinds_and_lanes
 	 *
 	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
 	 */
-	public function test_stock_permission_v1_batch_update_refuses_the_stock_item( string $kind ): void {
+	public function test_stock_permission_batch_update_refuses_the_stock_item( string $kind, string $prefix ): void {
 		// Arrange.
 		$product = $this->stocked( $kind );
-		$request = $this->wp_rest_post_request( $this->route( '/wcpos/v1', $product, false ) . '/batch' );
+		$request = $this->wp_rest_post_request( $this->route( $prefix, $product, false ) . '/batch' );
 		$request->set_body_params( array( 'update' => array( array( 'id' => $product->get_id(), 'stock_quantity' => 12 ) ) ) );
 
 		// Act.
@@ -105,16 +118,17 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * @dataProvider provide_kinds
+	 * @dataProvider provide_kinds_and_lanes
 	 *
 	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
 	 */
-	public function test_stock_permission_unmanaged_stock_status_change_is_refused( string $kind ): void {
+	public function test_stock_permission_unmanaged_stock_status_change_is_refused( string $kind, string $prefix ): void {
 		// Arrange.
 		$product = $this->stocked( $kind, array( 'manage_stock' => false, 'stock_status' => 'instock' ) );
 
 		// Act.
-		$response = $this->put( $this->route( '/wcpos/v1', $product ), array( 'stock_status' => 'outofstock' ) );
+		$response = $this->put( $this->route( $prefix, $product ), array( 'stock_status' => 'outofstock' ) );
 
 		// Assert.
 		$this->assert_refused( $response );
@@ -122,13 +136,14 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * @dataProvider provide_kinds
+	 * @dataProvider provide_kinds_and_lanes
 	 *
 	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
 	 */
-	public function test_stock_permission_create_with_quantity_is_refused( string $kind ): void {
+	public function test_stock_permission_create_with_quantity_is_refused( string $kind, string $prefix ): void {
 		// Arrange.
-		$route  = $this->create_route( $kind );
+		$route  = $this->create_route( $kind, $prefix );
 		$before = $this->record_ids();
 
 		// Act.
@@ -140,13 +155,14 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * @dataProvider provide_kinds
+	 * @dataProvider provide_kinds_and_lanes
 	 *
 	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
 	 */
-	public function test_stock_permission_create_without_quantity_is_allowed( string $kind ): void {
+	public function test_stock_permission_create_without_quantity_is_allowed( string $kind, string $prefix ): void {
 		// Arrange.
-		$route = $this->create_route( $kind );
+		$route = $this->create_route( $kind, $prefix );
 
 		// Act.
 		$response = $this->post( $route, $this->create_body( $kind, array() ) );
@@ -195,11 +211,12 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	/**
 	 * A sale's own stock reduction goes through neither seam.
 	 *
-	 * @dataProvider provide_kinds
+	 * @dataProvider provide_kinds_and_lanes
 	 *
 	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
 	 */
-	public function test_stock_permission_paid_order_by_cashier_still_reduces_stock( string $kind ): void {
+	public function test_stock_permission_paid_order_by_cashier_still_reduces_stock( string $kind, string $prefix ): void {
 		// Arrange.
 		$product = $this->stocked( $kind );
 		$line    = $product->get_parent_id()
@@ -210,7 +227,7 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 
 		// Act.
 		$response = $this->post(
-			'/wcpos/v1/orders',
+			$prefix . '/orders',
 			array(
 				'set_paid'       => true,
 				'payment_method' => 'pos_cash',
@@ -258,12 +275,13 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * The v1 create route for $kind.
+	 * The create route for $kind under $prefix.
 	 *
 	 * @param string $kind Product or variation.
+	 * @param string $prefix Namespace prefix.
 	 */
-	private function create_route( string $kind ): string {
-		return 'variation' === $kind ? '/wcpos/v1/products/' . ProductHelper::create_variation_product()->get_id() . '/variations' : '/wcpos/v1/products';
+	private function create_route( string $kind, string $prefix ): string {
+		return 'variation' === $kind ? $prefix . '/products/' . ProductHelper::create_variation_product()->get_id() . '/variations' : $prefix . '/products';
 	}
 
 	/**
@@ -304,7 +322,7 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * Dispatch a WCPOS PUT.
+	 * Dispatch a WCPOS PUT with the current user's WCPOS bearer token.
 	 *
 	 * @param string $route Route.
 	 * @param array  $body  Body params.
@@ -314,11 +332,11 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 		$request->set_method( 'PUT' );
 		$request->set_body_params( $body );
 
-		return $this->server->dispatch( $request );
+		return $this->dispatch_with_token( $request );
 	}
 
 	/**
-	 * Dispatch a WCPOS POST.
+	 * Dispatch a WCPOS POST with the current user's WCPOS bearer token.
 	 *
 	 * @param string $route Route.
 	 * @param array  $body  Body params.
@@ -327,7 +345,7 @@ class Test_Stock_Edit_Guard extends WCPOS_REST_Unit_Test_Case {
 		$request = $this->wp_rest_post_request( $route );
 		$request->set_body_params( $body );
 
-		return $this->server->dispatch( $request );
+		return $this->dispatch_with_token( $request );
 	}
 
 	/**
