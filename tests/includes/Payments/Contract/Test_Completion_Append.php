@@ -367,8 +367,8 @@ class Test_Completion_Append extends WC_Unit_Test_Case {
 			'pos_cash',
 			'awaiting',
 			array(
-				'register_id' => $provenance['register'],
-				'session_id'  => $provenance['session'],
+				'register_id' => $provenance['register'] ?? null,
+				'session_id'  => $provenance['session'] ?? null,
 			)
 		);
 	}
