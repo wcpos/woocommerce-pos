@@ -581,8 +581,6 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			update_option( Api::SCHEMA_OPTION, '4', false );
 			delete_option( 'woocommerce_pos_db_upgrade_lock.lock' );
 			remove_all_actions( 'woocommerce_init' );
-			$product_id = ProductHelper::create_simple_product()->get_id();
-			update_option( 'woocommerce_pos_settings_general', array( 'pos_only_products' => true ), false );
 
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
@@ -590,6 +588,9 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$version_check->setAccessible( true );
 			$version_check->invoke( $activator );
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+			// Written after the upgrade's DDL committed, so the test transaction rolls them back.
+			$product_id = ProductHelper::create_simple_product()->get_id();
+			update_option( 'woocommerce_pos_settings_general', array( 'pos_only_products' => true ), false );
 			$journal = new Sync_Journal();
 			$cursor  = $journal->head_sequence();
 
