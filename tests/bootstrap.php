@@ -41,6 +41,8 @@ class Bootstrap {
 		// while.
 		\define( 'GUTENBERG_LOAD_VENDOR_SCRIPTS', false );
 
+		// The WordPress 7.1 test library's tests_add_filter() calls spl_object_hash(), deprecated in PHP 8.6; drop this mask when the WordPress pin reaches 7.2.
+		$error_level = error_reporting( E_ALL & ~E_DEPRECATED );
 		tests_add_filter( 'muplugins_loaded', array( $this, 'block_outbound_http' ) );
 		tests_add_filter( 'muplugins_loaded', array( $this, 'manually_load_plugin' ) );
 		tests_add_filter( 'muplugins_loaded', array( $this, 'install_woocommerce' ) );
@@ -52,6 +54,7 @@ class Bootstrap {
 
 		// Start up the WP testing environment.
 		tests_add_filter( 'wp_die_handler', array( $this, 'fail_if_died' ) ); // handle bootstrap errors
+		error_reporting( $error_level );
 		require $this->tests_dir . '/includes/bootstrap.php';
 
 		// WordPress has just replaced the E_ALL set above: wp-env writes WP_DEBUG false into

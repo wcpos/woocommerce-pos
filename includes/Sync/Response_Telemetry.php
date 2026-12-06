@@ -20,9 +20,9 @@ use WP_REST_Response;
  */
 final class Response_Telemetry {
 	/**
-	 * Request start times keyed by object hash.
+	 * Request start times keyed by object id.
 	 *
-	 * @var array<string, float>
+	 * @var array<int, float>
 	 */
 	private static $started = array();
 
@@ -74,7 +74,7 @@ final class Response_Telemetry {
 	 */
 	public static function start_request( $result, $server, WP_REST_Request $request ) {
 		if ( self::is_sync_route( $request->get_route() ) ) {
-			self::$started[ spl_object_hash( $request ) ] = microtime( true );
+			self::$started[ spl_object_id( $request ) ] = microtime( true );
 		}
 
 		return $result;
@@ -119,7 +119,7 @@ final class Response_Telemetry {
 	 * @return mixed
 	 */
 	private static function finish_request( $response, WP_REST_Request $request ) {
-		$key = spl_object_hash( $request );
+		$key = spl_object_id( $request );
 		if ( ! isset( self::$started[ $key ] ) ) {
 			return $response;
 		}
