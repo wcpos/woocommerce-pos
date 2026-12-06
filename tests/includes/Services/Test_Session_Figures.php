@@ -14,6 +14,7 @@ use Automattic\WooCommerce\Utilities\OrderUtil;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_Stamp;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Payments\Contract\Money;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
@@ -70,6 +71,85 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 				$this->assertNull( wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->get( $id ), "order $id is cached" );
 			}
 		}
+	}
+
+	/** As before slim rows, a corrupt null allocation in the parent's ledger is skipped and the succeeded allocation is still attributed. */
+	public function test_refund_figures_skip_a_malformed_allocation_in_the_parent_ledger(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$order   = new \WC_Order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->set_total( '20' );
+		$order->save();
+		$row = array(
+			'id'         => wp_generate_uuid4(),
+			'method_id'  => 'pos_card',
+			'kind'       => 'card',
+			'amount'     => '20',
+			'status'     => 'captured',
+			'session_id' => $session['id'],
+		);
+		Ledger_Seed::rows( $order, array( $row ), false );
+
+		$refund = new \WC_Order_Refund();
+		$refund->set_parent_id( $order->get_id() );
+		$refund->set_amount( '2' );
+		$refund->update_meta_data( '_wcpos_session', $session['id'] );
+		$refund->save();
+		$row['refunds'] = array(
+			null,
+			array(
+				'id'     => $refund->get_id(),
+				'status' => 'succeeded',
+				'amount' => '2',
+			),
+		);
+		$order = wc_get_order( $order->get_id() );
+		$order->update_meta_data(
+			Ledger::META_KEY,
+			wp_json_encode(
+				array(
+					'schema'   => Ledger::SCHEMA,
+					'payments' => array_map( array( Ledger::class, 'to_wire' ), array( $row ) ),
+				)
+			)
+		);
+		$order->save_meta_data();
+		Order_Meta_Store::forget( $order->get_id() );
+		Order_Meta_Store::forget( $refund->get_id() );
+
+		// Act.
+		$warnings = array();
+		set_error_handler(
+			static function ( $errno, $errstr ) use ( &$warnings ) {
+				$warnings[] = $errstr;
+				return true;
+			},
+			E_WARNING | E_NOTICE | E_USER_WARNING | E_USER_NOTICE | E_DEPRECATED
+		);
+		try {
+			$figures  = Session_Figures::for_session( $session );
+			$refunds  = $figures->refunds();
+			$versions = $figures->refund_versions();
+			$figures->expected();
+		} finally {
+			restore_error_handler();
+		}
+
+		// Assert.
+		$this->assertSame(
+			array(
+				array(
+					'method_id' => 'pos_card',
+					'kind'      => 'card',
+					'amount'    => Money::format( -200 ),
+					'refund_id' => $refund->get_id(),
+				),
+			),
+			$refunds[ $refund->get_id() ]['rows']
+		);
+		$this->assertSame( 1, count( $versions ) );
+		$this->assertSame( 'string', gettype( $versions[0]['allocation_version'] ) );
 	}
 
 	/** Tender rows reconcile with expected balances, including both refund sources. */
