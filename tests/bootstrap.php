@@ -42,7 +42,8 @@ class Bootstrap {
 		\define( 'GUTENBERG_LOAD_VENDOR_SCRIPTS', false );
 
 		// The WordPress 7.1 test library's tests_add_filter() calls spl_object_hash(), deprecated in PHP 8.6; drop this mask when the WordPress pin reaches 7.2.
-		$error_level = error_reporting( E_ALL & ~E_DEPRECATED );
+		$error_level = error_reporting();
+		error_reporting( $error_level & ~E_DEPRECATED );
 		tests_add_filter( 'muplugins_loaded', array( $this, 'block_outbound_http' ) );
 		tests_add_filter( 'muplugins_loaded', array( $this, 'manually_load_plugin' ) );
 		tests_add_filter( 'muplugins_loaded', array( $this, 'install_woocommerce' ) );
