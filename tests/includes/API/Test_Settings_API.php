@@ -1455,12 +1455,41 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	/** A JSON null for a till setting leaves the stored value unchanged. */
+	public function test_v2_checkout_till_settings_null_leaves_stored_value_unchanged(): void {
+		$route  = '/wcpos/v2/settings/checkout';
+		$fields = array(
+			'till_auto_show_receipt'  => false,
+			'till_auto_print_receipt' => true,
+			'till_quick_discounts'    => array( 20 ),
+			'till_locks'              => array(
+				'auto_show_receipt'  => false,
+				'auto_print_receipt' => false,
+				'quick_discounts'    => true,
+				'default_customer'   => false,
+				'currency_format'    => false,
+				'tax_display'        => false,
+			),
+		);
+		$this->assertSame( 200, $this->post_settings( $route, $fields )->get_status() );
+
+		foreach ( $fields as $key => $value ) {
+			$request = $this->wp_rest_post_request( $route );
+			$request->set_header( 'Content-Type', 'application/json' );
+			$request->set_body( wp_json_encode( array( $key => null ) ) );
+
+			$this->assertSame( 200, $this->server->dispatch( $request )->get_status(), $key );
+			$this->assertSame( $value, get_option( 'woocommerce_pos_settings_checkout' )[ $key ], $key );
+		}
+	}
+
 	/** Every malformed till setting is a 400 on the v2 checkout route. */
 	public function test_v2_checkout_till_settings_invalid_values_are_rejected(): void {
 		$route   = '/wcpos/v2/settings/checkout';
 		$invalid = array(
 			array( 'till_quick_discounts' => array( 5, 10, 15, 20 ) ),
 			array( 'till_quick_discounts' => array( 0 ) ),
+			array( 'till_quick_discounts' => array( 0.004 ) ),
 			array( 'till_quick_discounts' => array( 101 ) ),
 			array( 'till_quick_discounts' => array( '10' ) ),
 			array( 'till_locks' => array( 'quick_discounts' => 'yes' ) ),
