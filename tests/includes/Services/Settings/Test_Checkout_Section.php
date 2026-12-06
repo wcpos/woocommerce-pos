@@ -133,4 +133,115 @@ class Test_Checkout_Section extends WP_UnitTestCase {
 		$this->assertTrue( $validate( false, null, 'prevent_overselling' ) );
 		$this->assertFalse( $validate( 'false', null, 'prevent_overselling' ) );
 	}
+
+	/**
+	 * A site with no saved value reads the app's bundled till defaults with every lock open.
+	 */
+	public function test_till_settings_no_saved_value_reads_defaults(): void {
+		$settings = ( new Checkout_Section() )->read();
+
+		$this->assertTrue( $settings['till_auto_show_receipt'] );
+		$this->assertFalse( $settings['till_auto_print_receipt'] );
+		$this->assertSame( array( 5, 10, 15 ), $settings['till_quick_discounts'] );
+		$this->assertSame(
+			array(
+				'auto_show_receipt'  => false,
+				'auto_print_receipt' => false,
+				'quick_discounts'    => false,
+				'default_customer'   => false,
+				'currency_format'    => false,
+				'tax_display'        => false,
+			),
+			$settings['till_locks']
+		);
+	}
+
+	/**
+	 * A patch of the quick discounts replaces the stored list whole.
+	 */
+	public function test_till_quick_discounts_patch_replaces_list_whole(): void {
+		$section = new Checkout_Section();
+
+		$section->write( $section->merge( $section->read(), array( 'till_quick_discounts' => array( 20 ) ) ) );
+
+		$stored = get_option( 'woocommerce_pos_settings_checkout' );
+		$this->assertSame( array( 20 ), $stored['till_quick_discounts'] );
+	}
+
+	/**
+	 * An empty patch list saves an empty list (no quick discount keys).
+	 */
+	public function test_till_quick_discounts_empty_patch_saves_empty_list(): void {
+		$section = new Checkout_Section();
+
+		$section->write( $section->merge( $section->read(), array( 'till_quick_discounts' => array() ) ) );
+
+		$stored = get_option( 'woocommerce_pos_settings_checkout' );
+		$this->assertSame( array(), $stored['till_quick_discounts'] );
+	}
+
+	/**
+	 * Quick discounts are rounded to two decimals on save.
+	 */
+	public function test_till_quick_discounts_save_rounds_to_two_decimals(): void {
+		$section = new Checkout_Section();
+
+		$section->write( $section->merge( $section->read(), array( 'till_quick_discounts' => array( 12.345 ) ) ) );
+
+		$stored = get_option( 'woocommerce_pos_settings_checkout' );
+		$this->assertSame( array( 12.35 ), $stored['till_quick_discounts'] );
+	}
+
+	/** Merging null till settings preserves their stored values. */
+	public function test_till_settings_null_patch_keeps_stored_values(): void {
+		$section = new Checkout_Section();
+		$fields  = array(
+			'till_auto_show_receipt'  => false,
+			'till_auto_print_receipt' => true,
+			'till_quick_discounts'    => array( 20 ),
+			'till_locks'              => array( 'quick_discounts' => true ),
+		);
+		$section->write( $fields );
+		$merged = $section->merge( $section->read(), array_fill_keys( array_keys( $fields ), null ) );
+
+		foreach ( $fields as $key => $value ) {
+			$this->assertSame( $value, $merged[ $key ], $key );
+		}
+	}
+
+	/**
+	 * A patch of one lock leaves the other five as they were.
+	 */
+	public function test_till_locks_patch_of_one_lock_keeps_the_others(): void {
+		$section = new Checkout_Section();
+		$section->write( $section->merge( $section->read(), array( 'till_locks' => array( 'tax_display' => true ) ) ) );
+
+		$section->write( $section->merge( $section->read(), array( 'till_locks' => array( 'quick_discounts' => true ) ) ) );
+
+		$stored = get_option( 'woocommerce_pos_settings_checkout' );
+		$this->assertSame(
+			array(
+				'auto_show_receipt'  => false,
+				'auto_print_receipt' => false,
+				'quick_discounts'    => true,
+				'default_customer'   => false,
+				'currency_format'    => false,
+				'tax_display'        => true,
+			),
+			$stored['till_locks']
+		);
+	}
+
+	/**
+	 * An unknown lock key is dropped on save.
+	 */
+	public function test_till_locks_unknown_key_is_dropped(): void {
+		$section = new Checkout_Section();
+
+		$section->write( $section->merge( $section->read(), array( 'till_locks' => array( 'colour' => true ) ) ) );
+
+		$stored = get_option( 'woocommerce_pos_settings_checkout' );
+		$this->assertArrayNotHasKey( 'colour', $stored['till_locks'] );
+		$this->assertSame( array_keys( Checkout_Section::till_lock_defaults() ), array_keys( $stored['till_locks'] ) );
+	}
 }
