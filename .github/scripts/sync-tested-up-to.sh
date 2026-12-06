@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # sync-tested-up-to.sh — Syncs the "Tested up to" and "WC tested up to" plugin
-# headers to the pinned stable versions in test-matrix.json, so the versions we
-# advertise never drift behind the versions CI actually tests, and pins the local
+# headers up to the pinned stable versions in test-matrix.json, so the versions we
+# advertise never drift behind the versions CI actually tests (a header already
+# above the stable is kept, never lowered), and pins the local
 # wp-env WooCommerce to the matrix minimum, so a local run never tests below CI's floor.
 #
 # Usage: ./sync-tested-up-to.sh [path-to-test-matrix.json]
@@ -62,6 +63,15 @@ sync_header() {
   if ! grep -qE "^${pattern}" "$file"; then
     echo "::error::$file has no header line matching '^${pattern}' — cannot sync" >&2
     return 1
+  fi
+
+  # Never lower an advertised version: a header already above the pinned stable
+  # (raised by hand for a release CI does not pin yet) is kept as it is.
+  local current
+  current=$(sed -nE "s/^${pattern}[[:space:]]*//p" "$file" | head -n 1 | sed -E "s/[[:space:]]+$//")
+  if [[ "$current" =~ ^[0-9]+(\.[0-9]+)*$ && "$current" != "$value" \
+    && "$(printf '%s\n%s\n' "$value" "$current" | sort -V | tail -n 1)" == "$current" ]]; then
+    return 0
   fi
 
   local tmp

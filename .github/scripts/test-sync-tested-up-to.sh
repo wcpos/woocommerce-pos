@@ -141,6 +141,32 @@ grep -Fqx ' * WC tested up to:   11.1.0' "$HEAL_DIR/woocommerce-pos.php" \
   || fail "non-numeric WC value was not healed: $(grep 'WC tested' "$HEAL_DIR/woocommerce-pos.php")"
 
 # ---------------------------------------------------------------------------
+# A header already above the pinned stable (trailing space included) is never
+# lowered; a lower one is raised
+# ---------------------------------------------------------------------------
+AHEAD_DIR="$TMP_DIR/ahead"
+mkdir "$AHEAD_DIR"
+cp "$TMP_DIR/matrix.json" "$AHEAD_DIR/matrix.json"
+cat > "$AHEAD_DIR/readme.txt" <<'FIXTURE'
+=== Fixture ===
+Tested up to: 7.10 
+FIXTURE
+cat > "$AHEAD_DIR/woocommerce-pos.php" <<'FIXTURE'
+<?php
+/**
+ * Tested up to:      7.10
+ * WC tested up to:   10.8.0
+ */
+FIXTURE
+(cd "$AHEAD_DIR" && "$SYNC_SCRIPT" matrix.json)
+grep -Fqx 'Tested up to: 7.10 ' "$AHEAD_DIR/readme.txt" \
+  || fail "readme.txt Tested up to above the stable was lowered: $(grep 'Tested up to' "$AHEAD_DIR/readme.txt")"
+grep -Fqx ' * Tested up to:      7.10' "$AHEAD_DIR/woocommerce-pos.php" \
+  || fail "plugin Tested up to above the stable was lowered: $(grep 'Tested up to' "$AHEAD_DIR/woocommerce-pos.php")"
+grep -Fqx ' * WC tested up to:   11.1.0' "$AHEAD_DIR/woocommerce-pos.php" \
+  || fail "plugin WC tested up to below the stable was not raised: $(grep 'WC tested' "$AHEAD_DIR/woocommerce-pos.php")"
+
+# ---------------------------------------------------------------------------
 # A targeted file missing the header line must fail loudly, not no-op
 # ---------------------------------------------------------------------------
 MISSING_DIR="$TMP_DIR/missing"
