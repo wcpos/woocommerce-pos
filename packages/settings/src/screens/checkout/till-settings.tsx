@@ -30,8 +30,6 @@ const DEFAULT_QUICK_DISCOUNTS = [5, 10, 15];
 /** The server keeps at most three quick discount keys. */
 const QUICK_DISCOUNT_SLOTS = 3;
 
-type Mutate = ReturnType<typeof useSettingsApi>['mutate'];
-
 /**
  * Rounds to 2 decimals. Going through 12 significant digits first keeps 12.345 at 12.35,
  * where `12.345 * 100` alone is 1234.4999… and would round down.
@@ -46,7 +44,9 @@ function toInputs(storedKey: string): string[] {
 	return Array.from({ length: QUICK_DISCOUNT_SLOTS }, (_, i) => values[i] ?? '');
 }
 
-function QuickDiscounts({ stored, mutate }: { stored: number[]; mutate: Mutate }) {
+function QuickDiscounts({ stored }: { stored: number[] }) {
+	// Use a separate mutation observer so a switch save cannot drop the list save's onSettled.
+	const { mutate } = useSettingsApi('checkout');
 	const storedKey = stored.join(',');
 	const [inputs, setInputs] = React.useState<string[]>(() => toInputs(storedKey));
 	const [invalid, setInvalid] = React.useState<number[]>([]);
@@ -148,7 +148,7 @@ function TillSettings() {
 	const printLabel = t('checkout.till_auto_print_receipt');
 	const showToggle = storeToggle('till_auto_show_receipt', true, showLabel);
 	const printToggle = storeToggle('till_auto_print_receipt', false, printLabel);
-	const discounts = <QuickDiscounts stored={quickDiscounts} mutate={mutate} />;
+	const discounts = <QuickDiscounts stored={quickDiscounts} />;
 	const inGeneral = grey(t('checkout.till_set_in_general'));
 	const inWooCommerce = grey(t('checkout.till_set_in_woocommerce'));
 
