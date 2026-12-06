@@ -68,7 +68,7 @@ sync_header() {
   # Never lower an advertised version: a header already above the pinned stable
   # (raised by hand for a release CI does not pin yet) is kept as it is.
   local current
-  current=$(sed -nE "s/^${pattern}[[:space:]]*//p" "$file" | head -n 1)
+  current=$(sed -nE "s/^${pattern}[[:space:]]*//p" "$file" | head -n 1 | sed -E "s/[[:space:]]+$//")
   if [[ "$current" =~ ^[0-9]+(\.[0-9]+)*$ && "$current" != "$value" \
     && "$(printf '%s\n%s\n' "$value" "$current" | sort -V | tail -n 1)" == "$current" ]]; then
     return 0
