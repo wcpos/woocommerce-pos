@@ -11,6 +11,7 @@ namespace WCPOS\WooCommercePOS\API\V2\Writers;
 
 use WC_Product;
 use WCPOS\WooCommercePOS\Logger;
+use WCPOS\WooCommercePOS\Services\Stock_Edit_Guard;
 use WP_Error;
 
 /** Write stock last, relative to the compared value S0, so a concurrent sale is kept (#2853). */
@@ -42,6 +43,20 @@ class Product_Writer extends Null_Writer {
 		if ( null !== $value && '' !== $value && is_numeric( $value ) && (float) wc_stock_amount( $value ) === (float) $value ) {
 			$this->stock = array( 'pushed' => $value );
 			unset( $prepared['payload']['stock_quantity'] );
+			$prepared['context_factory'] = static function () use ( $prepared, $id, $value ) {
+				if ( is_callable( $prepared['context_factory'] ?? null ) ) {
+					$prepared = $prepared['context_factory']();
+					if ( is_wp_error( $prepared ) ) {
+						return $prepared;
+					}
+				}
+				$product = wc_get_product( $id );
+				$refused = Stock_Edit_Guard::check_quantity( $product->get_stock_quantity( 'edit' ), $value );
+				return $refused ?? array(
+					'payload' => $prepared['payload'],
+					'context' => $prepared['context'],
+				);
+			};
 		}
 		return $prepared;
 	}

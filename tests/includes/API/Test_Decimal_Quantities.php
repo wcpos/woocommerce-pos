@@ -34,6 +34,8 @@ class Test_Decimal_Quantities extends WCPOS_REST_Decimal_Quantity_Unit_Test_Case
 
 	public function setUp(): void {
 		parent::setUp();
+		// These tests write stock through a POS lane, which needs the stock permission (roadmap#626).
+		wp_get_current_user()->add_cap( 'edit_woocommerce_pos_stock' );
 
 		$this->products_endpoint   = new Products_Controller();
 		$this->variations_endpoint = new Product_Variations_Controller();

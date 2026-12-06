@@ -337,6 +337,22 @@ class Init {
 				'phase'    => 'post-latch',
 			),
 			array(
+				'hook'     => 'woocommerce_rest_pre_insert_product_object',
+				'callback' => array( Services\Stock_Edit_Guard::class, 'filter_object' ),
+				'priority' => 5,
+				'args'     => 3,
+				'reason'   => 'At 5, before the v1 barcode filter at 10; refuses a stock change without edit_woocommerce_pos_stock on a WCPOS lane. Unconditional: wc/v3 under a WCPOS token carries no marker.',
+				'phase'    => 'post-latch',
+			),
+			array(
+				'hook'     => 'woocommerce_rest_pre_insert_product_variation_object',
+				'callback' => array( Services\Stock_Edit_Guard::class, 'filter_object' ),
+				'priority' => 5,
+				'args'     => 3,
+				'reason'   => 'At 5, as above, for variations.',
+				'phase'    => 'post-latch',
+			),
+			array(
 				'hook'     => null,
 				'callback' => array( Services\Receipt_Snapshot_Cleanup::class, 'register' ),
 				'priority' => 10,

@@ -282,6 +282,9 @@ class Test_Init_Hook_Wiring extends WC_Unit_Test_Case {
 			'woocommerce_duplicate_product_exclude_meta'            => array( 10 ),
 			'wcpos_rest_api_controllers'                  => array( 10 ),
 			'woocommerce_product_duplicate_before_save'             => array( 10 ),
+			// Stock_Edit_Guard (roadmap#626): a token-authenticated wc/v3 write carries no marker.
+			'woocommerce_rest_pre_insert_product_object'            => array( 5 ),
+			'woocommerce_rest_pre_insert_product_variation_object'  => array( 5 ),
 			'woocommerce_untrash_order'                             => array( 10 ),
 			'woocommerce_update_coupon'                             => array( 10 ),
 			'wp_logout'                                             => array( 10 ),
