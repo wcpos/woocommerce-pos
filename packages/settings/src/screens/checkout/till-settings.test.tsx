@@ -1,0 +1,233 @@
+import * as React from 'react';
+
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import TillSettings from './till-settings';
+
+let settings: Record<string, unknown> = {};
+const mutate = vi.fn();
+vi.mock('../../hooks/use-settings-api', () => ({
+	default: () => ({ data: settings, mutate }),
+}));
+
+const lockRows = [
+	['Automatically show receipt after checkout', 'auto_show_receipt'],
+	['Automatically print receipt', 'auto_print_receipt'],
+	['Quick discount keys', 'quick_discounts'],
+	['Default customer', 'default_customer'],
+	['Currency and number formatting', 'currency_format'],
+	['Tax display and price suffix', 'tax_display'],
+] as const;
+
+const populatedSettings = {
+	till_auto_show_receipt: false,
+	till_auto_print_receipt: true,
+	till_quick_discounts: [7, 8],
+	till_locks: { tax_display: true },
+};
+
+const lockedLine = 'Set by your store on every till.';
+const invalidLine = 'Each discount must be more than 0 and at most 100.';
+
+function row(label: string) {
+	return screen.getByText(label).closest('tr') as HTMLElement;
+}
+
+function switchState(name: string) {
+	return screen.getByRole('switch', { name }).getAttribute('aria-checked');
+}
+
+function discountInput(number: number) {
+	return screen.getByRole('textbox', { name: `Quick discount key ${number}` }) as HTMLInputElement;
+}
+
+function enterDiscount(number: number, value: string) {
+	const input = discountInput(number);
+	fireEvent.change(input, { target: { value } });
+	fireEvent.blur(input);
+}
+
+describe('Till settings', () => {
+	beforeEach(() => {
+		settings = {};
+		mutate.mockClear();
+	});
+
+	it('reads every missing till key as its default', () => {
+		render(<TillSettings />);
+
+		expect(switchState('Automatically show receipt after checkout')).toBe('true');
+		expect(switchState('Automatically print receipt')).toBe('false');
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['5', '10', '15']);
+		lockRows.forEach(([label]) => {
+			expect(switchState(`Cashiers can change: ${label}`)).toBe('true');
+		});
+		expect(screen.queryByText(lockedLine)).toBeNull();
+	});
+
+	it('reads the stored receipt toggles, discounts and cashier locks', () => {
+		settings = populatedSettings;
+		render(<TillSettings />);
+
+		expect(switchState('Automatically show receipt after checkout')).toBe('false');
+		expect(switchState('Automatically print receipt')).toBe('true');
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['7', '8', '']);
+		lockRows.forEach(([label, lockKey]) => {
+			expect(switchState(`Cashiers can change: ${label}`)).toBe(
+				lockKey === 'tax_display' ? 'false' : 'true'
+			);
+		});
+	});
+
+	it.each(lockRows)('writes only the lock for %s and reads it on that row', (label, lockKey) => {
+		settings =
+			lockKey === 'tax_display'
+				? { ...populatedSettings, till_locks: { quick_discounts: true } }
+				: populatedSettings;
+		const { rerender } = render(<TillSettings />);
+		const name = `Cashiers can change: ${label}`;
+		fireEvent.click(screen.getByRole('switch', { name }));
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate).toHaveBeenCalledWith({ till_locks: { [lockKey]: true } });
+
+		settings = { ...settings, till_locks: { [lockKey]: true } };
+		rerender(<TillSettings />);
+		expect(within(row(label)).getByText(lockedLine)).toBeTruthy();
+		expect(screen.getAllByText(lockedLine)).toHaveLength(1);
+		expect(switchState(name)).toBe('false');
+	});
+
+	it('locks quick discounts when Cashiers can change is switched off', () => {
+		render(<TillSettings />);
+
+		const toggle = screen.getByRole('switch', { name: 'Cashiers can change: Quick discount keys' });
+		fireEvent.click(toggle);
+
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate).toHaveBeenCalledWith({ till_locks: { quick_discounts: true } });
+	});
+
+	it('says a locked setting is set by the store, on that row only', () => {
+		settings = { till_locks: { tax_display: true } };
+		render(<TillSettings />);
+
+		expect(within(row('Tax display and price suffix')).getByText(lockedLine)).toBeTruthy();
+		expect(screen.getAllByText(lockedLine)).toHaveLength(1);
+		expect(switchState('Cashiers can change: Tax display and price suffix')).toBe('false');
+	});
+
+	it('saves a changed discount rounded to 2 decimals', () => {
+		render(<TillSettings />);
+
+		enterDiscount(2, '12.345');
+
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate).toHaveBeenCalledWith(
+			{ till_quick_discounts: [5, 12.35, 15] },
+			{ onSettled: expect.any(Function) }
+		);
+	});
+
+	it('drops a cleared discount from the list', () => {
+		render(<TillSettings />);
+
+		enterDiscount(3, '');
+
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate).toHaveBeenCalledWith(
+			{ till_quick_discounts: [5, 10] },
+			{ onSettled: expect.any(Function) }
+		);
+	});
+
+	it('keeps an edit made while a discount save is in flight', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		const { rerender } = render(<TillSettings />);
+		enterDiscount(3, '');
+		expect(mutate.mock.calls[0][0]).toEqual({ till_quick_discounts: [5, 10] });
+		rerender(<TillSettings />);
+		fireEvent.change(discountInput(1), { target: { value: '7' } });
+
+		settings = { till_quick_discounts: [5, 10] };
+		rerender(<TillSettings />);
+		act(() => mutate.mock.calls[0][1].onSettled(settings, null));
+		rerender(<TillSettings />);
+		expect(discountInput(1).value).toBe('7');
+		fireEvent.blur(discountInput(1));
+		expect(mutate.mock.calls[1][0]).toEqual({ till_quick_discounts: [7, 10] });
+	});
+
+	it('does not show slots retained by the optimistic array merge', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		const { rerender } = render(<TillSettings />);
+		fireEvent.change(discountInput(1), { target: { value: '20' } });
+		fireEvent.change(discountInput(2), { target: { value: '' } });
+		enterDiscount(3, '');
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate.mock.calls[0][0]).toEqual({ till_quick_discounts: [20] });
+
+		settings = { till_quick_discounts: [20, 10, 15] };
+		rerender(<TillSettings />);
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['20', '', '']);
+		settings = { till_quick_discounts: [20] };
+		rerender(<TillSettings />);
+		act(() => mutate.mock.calls[0][1].onSettled(settings, null));
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['20', '', '']);
+	});
+
+	it('restores the stored list when a discount save fails', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		const { rerender } = render(<TillSettings />);
+		enterDiscount(3, '');
+		act(() => mutate.mock.calls[0][1].onSettled(undefined, new Error('nope')));
+		rerender(<TillSettings />);
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['5', '10', '15']);
+	});
+
+	it('sends nothing when a blur leaves the list unchanged', () => {
+		render(<TillSettings />);
+
+		fireEvent.blur(discountInput(1));
+
+		expect(mutate).not.toHaveBeenCalled();
+	});
+
+	it.each(['0', '101', '-5', 'abc'])('refuses %s and marks the input invalid', (value) => {
+		render(<TillSettings />);
+
+		enterDiscount(1, value);
+
+		expect(mutate).not.toHaveBeenCalled();
+		expect(screen.getByText(invalidLine)).toBeTruthy();
+		expect(discountInput(1)).toHaveAttribute('aria-invalid', 'true');
+		expect(discountInput(2)).not.toHaveAttribute('aria-invalid');
+	});
+
+	it('announces the validation error and describes only the invalid input', () => {
+		render(<TillSettings />);
+		enterDiscount(2, '101');
+
+		const alert = screen.getByRole('alert');
+		expect(alert).toHaveTextContent(invalidLine);
+		expect(alert.id).toBeTruthy();
+		expect(discountInput(2)).toHaveAttribute('aria-describedby', alert.id);
+		expect(discountInput(1)).not.toHaveAttribute('aria-describedby');
+	});
+
+	it('saves the show receipt toggle', () => {
+		render(<TillSettings />);
+
+		fireEvent.click(
+			screen.getByRole('switch', { name: 'Automatically show receipt after checkout' })
+		);
+
+		expect(mutate).toHaveBeenCalledWith({ till_auto_show_receipt: false });
+	});
+
+	it('saves the print receipt toggle', () => {
+		render(<TillSettings />);
+		fireEvent.click(screen.getByRole('switch', { name: 'Automatically print receipt' }));
+		expect(mutate).toHaveBeenCalledWith({ till_auto_print_receipt: true });
+	});
+});
