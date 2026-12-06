@@ -13,6 +13,7 @@ namespace WCPOS\WooCommercePOS\Templates;
 use Exception;
 use WC_Order;
 use WCPOS\WooCommercePOS\Logger;
+use WCPOS\WooCommercePOS\Orders;
 use WCPOS\WooCommercePOS\Payments\Contract\Attempts;
 use WCPOS\WooCommercePOS\Payments\Contract\Declared_Fields;
 use WCPOS\WooCommercePOS\Payments\Contract\Descriptor_Builder;
@@ -121,7 +122,7 @@ class Received {
 				? ( new Gateway_Contract() )->get_settled_order_status( $order->get_payment_method() )
 				: '';
 			$order_settled  = $order->is_paid() || ( '' !== $settled_status && $order->has_status( $settled_status ) );
-			$order_complete = $order_settled && ! \in_array( $order->get_status(), array( 'pos-open', 'pos-partial' ), true );
+			$order_complete = $order_settled && ! \in_array( $order->get_status(), Orders::POS_STATUSES, true );
 
 			if ( false === $order_json ) {
 				$order_complete = false;

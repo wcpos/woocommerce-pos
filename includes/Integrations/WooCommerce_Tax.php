@@ -80,7 +80,7 @@ class WooCommerce_Tax {
 	 *
 	 * @var string[]
 	 */
-	const OPEN_STATUSES = array( 'pending', 'pos-open', 'pos-partial' );
+	const UNRECORDED_TAX_STATUSES = array( 'pending', 'pos-open', 'pos-partial' );
 
 	/**
 	 * Plugin callbacks removed for the recalculation in progress.
@@ -305,13 +305,13 @@ class WooCommerce_Tax {
 	 * @return bool
 	 */
 	private function is_open_pos_order( WC_Abstract_Order $order ): bool {
-		if ( \in_array( $order->get_status(), self::OPEN_STATUSES, true ) ) {
+		if ( \in_array( $order->get_status(), self::UNRECORDED_TAX_STATUSES, true ) ) {
 			return true;
 		}
 
 		$intent = Order_Write_Intent::current();
 		return null !== $intent && $intent->is_subject( $order )
-			&& \in_array( $intent->requested_status(), self::OPEN_STATUSES, true );
+			&& \in_array( $intent->requested_status(), self::UNRECORDED_TAX_STATUSES, true );
 	}
 
 	/**
