@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-06T08:11:27+00:00\n"
+"POT-Creation-Date: 2026-12-06T08:53:11+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -1934,17 +1934,17 @@ msgstr ""
 
 #. translators: %s: fiscal record type (sale, refund, void, cancellation).
 #: includes/Services/Fiscal_Record_Writers.php:127
-#: includes/Services/Fiscal_Record_Writers.php:479
+#: includes/Services/Fiscal_Record_Writers.php:476
 #, php-format
 msgid "POS fiscal %s record could not be written; it will need recovery."
 msgstr ""
 
-#: includes/Services/Fiscal_Record_Writers.php:328
-#: includes/Services/Fiscal_Record_Writers.php:463
+#: includes/Services/Fiscal_Record_Writers.php:327
+#: includes/Services/Fiscal_Record_Writers.php:460
 msgid "POS fiscal sale record recovered."
 msgstr ""
 
-#: includes/Services/Fiscal_Record_Writers.php:1180
+#: includes/Services/Fiscal_Record_Writers.php:1175
 msgid "POS fiscal tender correction record could not be written; it will need recovery."
 msgstr ""
 
