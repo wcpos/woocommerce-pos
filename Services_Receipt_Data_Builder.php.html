@@ -68,7 +68,7 @@ class Receipt_Data_Builder {
 			$row['variance'] = ( new Closure_Store() )->variance( $row['counted'] ?? array(), $row['expected'] );
 			$cashiers = array();
 			foreach ( $figures->refunds() as $refund ) {
-				$id = (int) $refund['refund']->get_refunded_by();
+				$id = (int) $refund['refunded_by'];
 				if ( $id ) {
 					$cashiers[ $id ] = array(
 						'id' => $id,
