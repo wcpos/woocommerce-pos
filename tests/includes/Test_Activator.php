@@ -730,10 +730,18 @@ class Test_Activator extends WP_UnitTestCase {
 		$store_initialized->setValue( null, false );
 		try {
 			$version_check->invoke( $activator );
+			// Action Scheduler's store becomes ready on init priority 1 in a real request.
+			add_action(
+				'init',
+				static function () use ( $store_initialized ): void {
+					$store_initialized->setValue( null, true );
+				},
+				1
+			);
+			do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
 		} finally {
 			$store_initialized->setValue( null, $was_initialized );
 		}
-		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
 
 		$actions = as_get_scheduled_actions(
 			array(
