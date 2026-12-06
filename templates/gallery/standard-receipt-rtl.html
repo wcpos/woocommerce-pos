@@ -111,7 +111,7 @@ Note: Logicless output passes through wp_kses_post, which strips
 			{{/shipping}}
 			{{#discounts}}
 			<tr style="color: #15803d;">
-				<td style="padding: 10px 6px; border-bottom: 1px solid #f3f4f6;"><div style="font-weight: 600;">{{i18n.discount}}{{#label}} · {{label}}{{/label}}</div></td>
+				<td style="padding: 10px 6px; border-bottom: 1px solid #f3f4f6;"><div style="font-weight: 600;">{{#cashier_label}}{{cashier_label}}{{/cashier_label}}{{^cashier_label}}{{i18n.discount}}{{#label}} · {{label}}{{/label}}{{/cashier_label}}</div></td>
 				<td style="padding: 10px 6px; border-bottom: 1px solid #f3f4f6; text-align: end;">—</td>
 				<td style="padding: 10px 6px; border-bottom: 1px solid #f3f4f6; text-align: end; font-variant-numeric: tabular-nums;">-{{total_display}}</td>
 			</tr>

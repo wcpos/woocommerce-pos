@@ -731,6 +731,30 @@ class Settings {
 	}
 
 	/**
+	 * The store-wide till settings and locks (roadmap#629), defaults filled in
+	 * and the locks object always holding all six keys.
+	 *
+	 * @return array{till_auto_show_receipt: bool, till_auto_print_receipt: bool, till_quick_discounts: array, till_locks: array<string,bool>}
+	 */
+	public function till_settings(): array {
+		$locks = Checkout_Section::till_lock_defaults();
+		$saved = $this->section_value( 'checkout', 'till_locks' );
+		foreach ( array_keys( $locks ) as $lock ) {
+			if ( \is_array( $saved ) && \array_key_exists( $lock, $saved ) ) {
+				$locks[ $lock ] = (bool) $saved[ $lock ];
+			}
+		}
+		$discounts = $this->section_value( 'checkout', 'till_quick_discounts' );
+
+		return array(
+			'till_auto_show_receipt'  => (bool) $this->section_value( 'checkout', 'till_auto_show_receipt' ),
+			'till_auto_print_receipt' => (bool) $this->section_value( 'checkout', 'till_auto_print_receipt' ),
+			'till_quick_discounts'    => \is_array( $discounts ) ? array_values( $discounts ) : array(),
+			'till_locks'              => $locks,
+		);
+	}
+
+	/**
 	 * The user-override tax-ID write map (type => meta key).
 	 */
 	public function tax_id_write_map(): array {

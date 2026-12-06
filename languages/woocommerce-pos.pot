@@ -2,14 +2,14 @@
 # This file is distributed under the GPL-3.0+.
 msgid ""
 msgstr ""
-"Project-Id-Version: WCPOS 2.0.7\n"
+"Project-Id-Version: WCPOS 2.0.8\n"
 "Report-Msgid-Bugs-To: https://github.com/wcpos/woocommerce-pos/issues\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-04T14:51:21+00:00\n"
+"POT-Creation-Date: 2026-12-06T02:36:50+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -35,24 +35,24 @@ msgid "http://wcpos.com"
 msgstr ""
 
 #. translators: 1: Minimum PHP version, 2: Update URL.
-#: includes/Activator.php:1088
+#: includes/Activator.php:1105
 #, php-format
 msgid "<strong>WCPOS</strong> requires PHP %1$s or higher. Read more information about <a href=\"%2$s\">how you can update</a>"
 msgstr ""
 
 #. translators: 1: WooCommerce URL, 2: Minimum WC version, 3: Plugins URL.
-#: includes/Activator.php:1112
+#: includes/Activator.php:1129
 #, php-format
 msgid "<strong>WCPOS</strong> requires <a href=\"%1$s\">WooCommerce %2$s or higher</a>. Please <a href=\"%3$s\">install and activate WooCommerce</a>"
 msgstr ""
 
 #. translators: Plugin activation notice label.
-#: includes/Activator.php:1134
+#: includes/Activator.php:1151
 msgid "<strong>WooCommerce REST API</strong> requires <em>pretty</em> permalinks to work correctly"
 msgstr ""
 
 #. translators: Plugin activation notice label.
-#: includes/Activator.php:1135
+#: includes/Activator.php:1152
 msgid "Enable permalinks"
 msgstr ""
 
@@ -60,7 +60,7 @@ msgstr ""
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Receipt label for the POS cashier/operator who served the customer.
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Activator.php:1387
+#: includes/Activator.php:1422
 #: includes/Services/Receipt_Data_Schema.php:327
 #: includes/Services/Receipt_I18n_Labels.php:114
 #: includes/Services/Reports_Registry.php:188
@@ -70,7 +70,7 @@ msgid "Cashier"
 msgstr ""
 
 #. translators: 1: WCPOS Pro URL, 2: Minimum Pro version, 3: Plugins URL.
-#: includes/Activator.php:1614
+#: includes/Activator.php:1649
 #, php-format
 msgid "<strong>WCPOS</strong> requires <a href=\"%1$s\">WCPOS Pro %2$s or higher</a>. Please <a href=\"%3$s\">install and activate WCPOS Pro</a>"
 msgstr ""
@@ -161,7 +161,7 @@ msgid "Search for a cashier&hellip;"
 msgstr ""
 
 #: includes/Admin/Orders/Single_Order.php:117
-#: includes/API/V2/Writers/Order_Writer.php:967
+#: includes/API/V2/Writers/Order_Writer.php:1002
 msgid "POS cashier or store change was not applied because its change record could not be written. Try again."
 msgstr ""
 
@@ -283,7 +283,7 @@ msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
 #. translators: Checkout/payment form error message title.
-#: includes/Admin/Settings.php:60
+#: includes/Admin/Settings.php:61
 #: includes/Form_Handler.php:61
 #: includes/Form_Handler.php:73
 #: includes/Form_Handler.php:136
@@ -296,7 +296,7 @@ msgstr ""
 msgid "Error"
 msgstr ""
 
-#: includes/Admin/Settings.php:61
+#: includes/Admin/Settings.php:62
 msgid "Settings failed to load, please contact support"
 msgstr ""
 
@@ -491,39 +491,39 @@ msgstr ""
 msgid "Store not found or not accessible by this cashier."
 msgstr ""
 
-#: includes/API/V1/Checkout_Controller.php:105
+#: includes/API/V1/Checkout_Controller.php:106
 msgid "Sorry, you cannot view checkout state."
 msgstr ""
 
-#: includes/API/V1/Checkout_Controller.php:116
+#: includes/API/V1/Checkout_Controller.php:117
 msgid "Sorry, you cannot process checkout."
 msgstr ""
 
 #. translators: REST API schema field label or error message.
-#: includes/API/V1/Checkout_Controller.php:144
+#: includes/API/V1/Checkout_Controller.php:145
 msgid "Missing X-WCPOS-Idempotency-Key header."
 msgstr ""
 
 #. translators: REST API schema field label or error message.
-#: includes/API/V1/Checkout_Controller.php:155
+#: includes/API/V1/Checkout_Controller.php:156
 #: includes/API/V1/Gateway_Bootstrap_Controller.php:99
 msgid "Payment gateway not found."
 msgstr ""
 
-#: includes/API/V1/Checkout_Controller.php:163
+#: includes/API/V1/Checkout_Controller.php:164
 #: includes/API/V1/Gateway_Bootstrap_Controller.php:107
 msgid "Payment gateway is not available for POS checkout."
 msgstr ""
 
 #. translators: REST API schema field label or error message.
-#: includes/API/V1/Checkout_Controller.php:284
+#: includes/API/V1/Checkout_Controller.php:314
 #: includes/API/V1/Receipts_Controller.php:283
 #: includes/API/V2/Payments_Controller.php:522
 #: includes/Payments/Contract/Settlement.php:92
 msgid "Order not found."
 msgstr ""
 
-#: includes/API/V1/Checkout_Controller.php:294
+#: includes/API/V1/Checkout_Controller.php:324
 #: includes/API/V1/Orders_Controller.php:642
 #: includes/API/V2/Payments_Controller.php:526
 msgid "Sorry, you are not allowed to edit this order."
@@ -589,7 +589,8 @@ msgstr ""
 msgid "Sorry, you cannot bootstrap payment gateways."
 msgstr ""
 
-#: includes/API/V1/Logs.php:671
+#: includes/API/V1/Logs.php:672
+#: includes/API/V1/Logs.php:681
 msgid "You do not have permission to view logs."
 msgstr ""
 
@@ -857,7 +858,7 @@ msgid "Another print of this order is in progress; try again."
 msgstr ""
 
 #: includes/API/V1/Receipts_Controller.php:403
-#: includes/API/V2/Closures_Controller.php:400
+#: includes/API/V2/Closures_Controller.php:412
 #: includes/Templates/Receipt.php:544
 msgid "The closure request could not be completed."
 msgstr ""
@@ -1115,7 +1116,7 @@ msgstr ""
 #: includes/API/V2/Payment_Methods_Controller.php:110
 #: includes/Payments/Contract/Gateway_Handler.php:59
 #: includes/Payments/Contract/Gateway_Submission.php:131
-#: includes/Payments/Contract/Ledger.php:1721
+#: includes/Payments/Contract/Ledger.php:1729
 msgid "Payment method not found."
 msgstr ""
 
@@ -1141,7 +1142,7 @@ msgstr ""
 
 #: includes/API/V2/Payment_Methods_Controller.php:116
 #: includes/Payments/Contract/Gateway_Submission.php:52
-#: includes/Payments/Contract/Ledger.php:3373
+#: includes/Payments/Contract/Ledger.php:3396
 msgid "Payment capture mode is unsupported."
 msgstr ""
 
@@ -1171,28 +1172,32 @@ msgstr ""
 msgid "Sorry, you cannot access registers."
 msgstr ""
 
-#: includes/API/V2/Registers_Controller.php:93
-#: includes/API/V2/Registers_Controller.php:179
+#: includes/API/V2/Registers_Controller.php:92
+msgid "Sorry, you cannot view store health."
+msgstr ""
+
+#: includes/API/V2/Registers_Controller.php:106
+#: includes/API/V2/Registers_Controller.php:192
 msgid "More registers need WCPOS Pro."
 msgstr ""
 
-#: includes/API/V2/Registers_Controller.php:189
+#: includes/API/V2/Registers_Controller.php:202
 msgid "Close the register session before retiring it."
 msgstr ""
 
 #. translators: %s: register field name.
-#: includes/API/V2/Registers_Controller.php:506
+#: includes/API/V2/Registers_Controller.php:519
 #, php-format
 msgid "Invalid register field: %s."
 msgstr ""
 
-#: includes/API/V2/Registers_Controller.php:511
+#: includes/API/V2/Registers_Controller.php:524
 #: includes/Services/Report_Scope_Resolver.php:64
 #: includes/Services/Report_Scope_Resolver.php:67
 msgid "Register not found."
 msgstr ""
 
-#: includes/API/V2/Registers_Controller.php:516
+#: includes/API/V2/Registers_Controller.php:529
 msgid "Register could not be saved."
 msgstr ""
 
@@ -1230,23 +1235,27 @@ msgstr ""
 msgid "Report \"%1$s\" failed: %2$s"
 msgstr ""
 
+#: includes/API/V2/Sessions_Controller.php:423
+msgid "You are not allowed to open the drawer without a sale."
+msgstr ""
+
 #. translators: %s: name of the request field that was rejected.
-#: includes/API/V2/Sessions_Controller.php:503
+#: includes/API/V2/Sessions_Controller.php:507
 #, php-format
 msgid "Invalid parameter: %s"
 msgstr ""
 
-#: includes/API/V2/Sessions_Controller.php:505
+#: includes/API/V2/Sessions_Controller.php:509
 msgid "The session request could not be completed."
 msgstr ""
 
 #. translators: 1: line name, 2: units.
-#: includes/API/V2/Writers/Order_Writer.php:599
+#: includes/API/V2/Writers/Order_Writer.php:630
 #, php-format
 msgid "WCPOS: stock for %1$s could not be adjusted by %2$s; reconcile the product's stock manually."
 msgstr ""
 
-#: includes/API/V2/Writers/Order_Writer.php:898
+#: includes/API/V2/Writers/Order_Writer.php:933
 msgid "POS sale day change was not applied because its change record could not be written. Try again."
 msgstr ""
 
@@ -1299,6 +1308,7 @@ msgstr ""
 #. translators: POS payment gateway label shown during checkout.
 #. translators: Sample receipt label or value used in receipt template previews.
 #: includes/Gateways/Cash.php:28
+#: includes/Services/Permission_Registry.php:336
 #: includes/Services/Preview_Receipt_Builder.php:817
 #: includes/Services/Receipt_I18n_Labels.php:60
 msgid "Cash"
@@ -1318,12 +1328,12 @@ msgstr ""
 #. translators: Template-editor field label for cash returned to the customer after payment; not "change" meaning modify.
 #. translators: Receipt/payment label for cash returned to the customer when the received amount is greater than the total; not "change" meaning modify.
 #: includes/Gateways/Cash.php:93
-#: includes/Services/Receipt_Data_Schema.php:813
-#: includes/Services/Receipt_Data_Schema.php:928
-#: includes/Services/Receipt_Data_Schema.php:1638
-#: includes/Services/Receipt_Data_Schema.php:1684
+#: includes/Services/Receipt_Data_Schema.php:817
+#: includes/Services/Receipt_Data_Schema.php:932
+#: includes/Services/Receipt_Data_Schema.php:1642
+#: includes/Services/Receipt_Data_Schema.php:1688
 #: includes/Services/Receipt_I18n_Labels.php:238
-#: templates/receipt.php:367
+#: templates/receipt.php:372
 msgid "Change"
 msgstr ""
 
@@ -1396,12 +1406,12 @@ msgid "This payment capture mode does not support that operation."
 msgstr ""
 
 #. translators: 1: attempt id, 2: payment method title.
-#: includes/Payments/Contract/Attempts.php:339
+#: includes/Payments/Contract/Attempts.php:342
 #, php-format
 msgid "WCPOS payment attempt %1$s: the outcome is unknown and %2$s cannot say whether money was taken. Check the payment with the provider, then cancel the attempt at the POS if nothing was charged."
 msgstr ""
 
-#: includes/Payments/Contract/Attempts.php:420
+#: includes/Payments/Contract/Attempts.php:423
 msgid "Clearing the awaiting-customer state"
 msgstr ""
 
@@ -1409,27 +1419,27 @@ msgstr ""
 msgid "This command ID was already used with a different request."
 msgstr ""
 
-#: includes/Payments/Contract/Command_Log.php:257
+#: includes/Payments/Contract/Command_Log.php:254
 #: includes/Payments/Contract/Gateway_Submission.php:109
 msgid "This attempt was cancelled or superseded at the till."
 msgstr ""
 
-#: includes/Payments/Contract/Command_Log.php:283
+#: includes/Payments/Contract/Command_Log.php:280
 msgid "The order changed since this command was built; read it again."
 msgstr ""
 
-#: includes/Payments/Contract/Completion_Stamp.php:94
+#: includes/Payments/Contract/Completion_Stamp.php:98
 msgid "Recording the completion"
 msgstr ""
 
 #. translators: %d: completion number.
-#: includes/Payments/Contract/Completion_Stamp.php:148
+#: includes/Payments/Contract/Completion_Stamp.php:152
 #, php-format
 msgid "WCPOS: completion %d could not be recorded; reconcile manually."
 msgstr ""
 
-#: includes/Payments/Contract/Completion_Stamp.php:183
-#: includes/Payments/Contract/Completion_Stamp.php:208
+#: includes/Payments/Contract/Completion_Stamp.php:187
+#: includes/Payments/Contract/Completion_Stamp.php:212
 msgid "WCPOS: the reopen could not be recorded on the completion history; reconcile manually."
 msgstr ""
 
@@ -1543,180 +1553,180 @@ msgstr ""
 msgid "an unknown user"
 msgstr ""
 
-#: includes/Payments/Contract/Gateway_Submission.php:629
+#: includes/Payments/Contract/Gateway_Submission.php:630
 msgid "This field must be true or false."
 msgstr ""
 
-#: includes/Payments/Contract/Gateway_Submission.php:634
+#: includes/Payments/Contract/Gateway_Submission.php:635
 msgid "This field must be text."
 msgstr ""
 
-#: includes/Payments/Contract/Gateway_Submission.php:638
+#: includes/Payments/Contract/Gateway_Submission.php:639
 msgid "This field is required."
 msgstr ""
 
-#: includes/Payments/Contract/Gateway_Submission.php:642
+#: includes/Payments/Contract/Gateway_Submission.php:643
 msgid "Choose one of the listed options."
 msgstr ""
 
-#: includes/Payments/Contract/Gateway_Submission.php:656
+#: includes/Payments/Contract/Gateway_Submission.php:657
 msgid "Check the payment fields."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:568
+#: includes/Payments/Contract/Ledger.php:574
 msgid "This till asked for a reader connection the store does not allow for this payment method."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:600
-#: includes/Payments/Contract/Ledger.php:808
+#: includes/Payments/Contract/Ledger.php:606
+#: includes/Payments/Contract/Ledger.php:815
 msgid "This payment was started on a different reader connection."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:625
+#: includes/Payments/Contract/Ledger.php:631
 msgid "This payment method cannot be recorded; it has to run its own payment leg."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:631
+#: includes/Payments/Contract/Ledger.php:637
 msgid "Recorded payments must be captured or authorized."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:639
-#: includes/Payments/Contract/Ledger.php:643
+#: includes/Payments/Contract/Ledger.php:645
+#: includes/Payments/Contract/Ledger.php:649
 msgid "Tendered amount is invalid for this payment method."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:871
+#: includes/Payments/Contract/Ledger.php:878
 msgid "Payment method is disabled."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:879
-#: includes/Payments/Contract/Ledger.php:1782
-#: includes/Payments/Contract/Ledger.php:1843
+#: includes/Payments/Contract/Ledger.php:886
+#: includes/Payments/Contract/Ledger.php:1790
+#: includes/Payments/Contract/Ledger.php:1851
 msgid "The order is already paid."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:879
-#: includes/Payments/Contract/Ledger.php:1783
+#: includes/Payments/Contract/Ledger.php:886
+#: includes/Payments/Contract/Ledger.php:1791
 msgid "Payment amount exceeds the order balance."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:891
-#: includes/Payments/Contract/Ledger.php:1785
-#: includes/Payments/Contract/Ledger.php:1959
+#: includes/Payments/Contract/Ledger.php:898
+#: includes/Payments/Contract/Ledger.php:1793
+#: includes/Payments/Contract/Ledger.php:1967
 msgid "Another payment is already in progress on this order."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1135
+#: includes/Payments/Contract/Ledger.php:1142
 msgid "Tip"
 msgstr ""
 
 #. translators: 1: payment ID, 2: expected amount/currency, 3: confirmed amount/currency.
-#: includes/Payments/Contract/Ledger.php:1191
+#: includes/Payments/Contract/Ledger.php:1198
 #, php-format
 msgid "WCPOS payment %1$s amount mismatch: expected %2$s, confirmed %3$s."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1298
+#: includes/Payments/Contract/Ledger.php:1306
 msgid "Refund must belong to this order."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1301
-#: includes/Payments/Contract/Ledger.php:1316
-#: includes/Payments/Contract/Ledger.php:1371
+#: includes/Payments/Contract/Ledger.php:1309
+#: includes/Payments/Contract/Ledger.php:1324
+#: includes/Payments/Contract/Ledger.php:1379
 msgid "Refund amount cannot be allocated to this payment."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1334
+#: includes/Payments/Contract/Ledger.php:1342
 msgid "The refund could not be reserved; retry."
 msgstr ""
 
 #. translators: 1: refund ID, 2: amount with currency, 3: payment method ID
-#: includes/Payments/Contract/Ledger.php:1431
+#: includes/Payments/Contract/Ledger.php:1439
 #, php-format
 msgid "WCPOS: refund #%1$d for %2$s was sent to %3$s; confirm it with the provider before retrying."
 msgstr ""
 
 #. translators: 1: refund ID, 2: amount with currency, 3: payment method ID
-#: includes/Payments/Contract/Ledger.php:1431
+#: includes/Payments/Contract/Ledger.php:1439
 #, php-format
 msgid "WCPOS: refund #%1$d for %2$s did not go through %3$s but its reservation could not be removed; check the payment before retrying."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1506
-#: includes/Payments/Contract/Ledger.php:1696
+#: includes/Payments/Contract/Ledger.php:1514
+#: includes/Payments/Contract/Ledger.php:1704
 #: includes/Payments/Contract/Settlement.php:51
 msgid "Payment id must be a UUID."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1527
-#: includes/Payments/Contract/Ledger.php:1761
+#: includes/Payments/Contract/Ledger.php:1535
+#: includes/Payments/Contract/Ledger.php:1769
 msgid "Payment id conflicts with an existing payment."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1569
+#: includes/Payments/Contract/Ledger.php:1577
 msgid "Refund status is invalid."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1699
-#: includes/Payments/Contract/Ledger.php:1703
+#: includes/Payments/Contract/Ledger.php:1707
+#: includes/Payments/Contract/Ledger.php:1711
 msgid "Payment amount must be positive."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1708
+#: includes/Payments/Contract/Ledger.php:1716
 msgid "Payment currency must match the order."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1784
+#: includes/Payments/Contract/Ledger.php:1792
 msgid "Provider-confirmed amount or currency does not match the payment."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1890
+#: includes/Payments/Contract/Ledger.php:1898
 msgid "The order is not covered by its payments."
 msgstr ""
 
 #. translators: %s: payment row uuid.
-#: includes/Payments/Contract/Ledger.php:2036
+#: includes/Payments/Contract/Ledger.php:2044
 #, php-format
 msgid "WCPOS payment %s voided."
 msgstr ""
 
 #. translators: 1: payment row uuid, 2: void reason given by the cashier.
-#: includes/Payments/Contract/Ledger.php:2038
+#: includes/Payments/Contract/Ledger.php:2046
 #, php-format
 msgid "WCPOS payment %1$s voided: %2$s"
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:2079
+#: includes/Payments/Contract/Ledger.php:2087
 msgid "Tender correction is not available while a fiscal module is active."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:2116
+#: includes/Payments/Contract/Ledger.php:2124
 msgid "This payment cannot be corrected."
 msgstr ""
 
 #. translators: 1: payment row uuid, 2: old payment method title, 3: new payment method title, 4: amount.
-#: includes/Payments/Contract/Ledger.php:2181
+#: includes/Payments/Contract/Ledger.php:2189
 #, php-format
 msgid "WCPOS payment %1$s corrected: %2$s to %3$s (%4$s)"
 msgstr ""
 
 #. translators: 1: payment row uuid, 2: old payment method title, 3: new payment method title, 4: amount, 5: reference the cashier gave.
-#: includes/Payments/Contract/Ledger.php:2183
+#: includes/Payments/Contract/Ledger.php:2191
 #, php-format
 msgid "WCPOS payment %1$s corrected: %2$s to %3$s (%4$s), reference %5$s"
 msgstr ""
 
 #. translators: %s: what the deferred work was for.
-#: includes/Payments/Contract/Ledger.php:2947
+#: includes/Payments/Contract/Ledger.php:2970
 #, php-format
 msgid "WCPOS: %s did not complete; reconcile manually."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:3368
+#: includes/Payments/Contract/Ledger.php:3391
 msgid "Payment not found."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:3378
+#: includes/Payments/Contract/Ledger.php:3401
 msgid "Payment transition is invalid."
 msgstr ""
 
@@ -1923,16 +1933,16 @@ msgstr ""
 msgid "Reinstall the plugin to restore its files."
 msgstr ""
 
-#: includes/Services/Fiscal_Record_Store.php:352
+#: includes/Services/Fiscal_Record_Store.php:353
 msgid "Sorry, you are not allowed to read register documents."
 msgstr ""
 
-#: includes/Services/Fiscal_Record_Store.php:357
-#: includes/Services/Fiscal_Record_Store.php:365
+#: includes/Services/Fiscal_Record_Store.php:358
+#: includes/Services/Fiscal_Record_Store.php:366
 msgid "Receipt document not found."
 msgstr ""
 
-#: includes/Services/Fiscal_Record_Store.php:362
+#: includes/Services/Fiscal_Record_Store.php:363
 msgid "Invalid receipt document."
 msgstr ""
 
@@ -1954,7 +1964,7 @@ msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
 #: includes/Services/Opening_Hours_Formatter.php:200
-#: includes/Services/Receipt_Data_Schema.php:1491
+#: includes/Services/Receipt_Data_Schema.php:1495
 #: includes/Services/Receipt_I18n_Labels.php:68
 #: templates/closure.php:27
 msgid "Closed"
@@ -1966,14 +1976,20 @@ msgstr ""
 msgid "POS provenance keys cannot be changed after the sale: %s"
 msgstr ""
 
+#. translators: 1: why the change needed a permission, 2: cashier name.
+#: includes/Services/Order_Notes.php:37
+#, php-format
+msgid "Kept without permission because the sale already carries a payment: %1$s (by %2$s)"
+msgstr ""
+
 #. translators: Fallback cashier name shown when the POS cashier user cannot be found.
-#: includes/Services/Order_Notes.php:35
+#: includes/Services/Order_Notes.php:47
 msgid "Unknown"
 msgstr ""
 
 #. translators: Customer name shown in an order note for a guest checkout.
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Services/Order_Notes.php:42
+#: includes/Services/Order_Notes.php:54
 #: includes/Services/Receipt_Data_Builder.php:636
 #: includes/Templates/Payment.php:450
 #: tests/includes/Templates/Test_Receipt_Renderers.php:298
@@ -1983,128 +1999,238 @@ msgstr ""
 #. translators: %d: POS store post ID.
 #. translators: %d: Historical POS store ID that no longer exists.
 #. translators: %d: store ID.
-#: includes/Services/Order_Notes.php:61
+#: includes/Services/Order_Notes.php:73
 #: includes/Services/Receipt_Data_Builder.php:616
-#: includes/Services/Receipt_Data_Builder.php:1063
-#: tests/includes/Services/Test_Receipt_Data_Builder.php:2170
+#: includes/Services/Receipt_Data_Builder.php:1064
+#: tests/includes/Services/Test_Receipt_Data_Builder.php:2171
 #, php-format
 msgid "Store #%d"
 msgstr ""
 
 #. translators: 1: POS cashier, 2: POS store.
-#: includes/Services/Order_Notes.php:72
+#: includes/Services/Order_Notes.php:84
 #, php-format
 msgid "Order created via POS by %1$s at %2$s."
 msgstr ""
 
 #. translators: 1: old POS cashier, 2: new POS cashier.
-#: includes/Services/Order_Notes.php:83
+#: includes/Services/Order_Notes.php:95
 #, php-format
 msgid "POS cashier changed from %1$s to %2$s."
 msgstr ""
 
 #. translators: 1: corrected sale date, 2: reason.
-#: includes/Services/Order_Notes.php:96
+#: includes/Services/Order_Notes.php:108
 #, php-format
 msgid "POS sale day set to %1$s. Reason: %2$s"
 msgstr ""
 
 #. translators: 1: previous sale date, 2: corrected sale date, 3: reason.
-#: includes/Services/Order_Notes.php:99
+#: includes/Services/Order_Notes.php:111
 #, php-format
 msgid "POS sale day changed from %1$s to %2$s. Reason: %3$s"
 msgstr ""
 
 #. translators: 1: the person who attempted the change (not the previous cashier), 2: the user they tried to make the cashier, 3: the cashier who stays on the order.
-#: includes/Services/Order_Notes.php:108
+#: includes/Services/Order_Notes.php:120
 #, php-format
 msgid "%1$s tried to change the POS cashier to %2$s. This was refused: they may not assign this sale to that user. %3$s remains the cashier."
 msgstr ""
 
 #. translators: 1: old POS store, 2: new POS store.
-#: includes/Services/Order_Notes.php:120
+#: includes/Services/Order_Notes.php:132
 #, php-format
 msgid "POS store changed from %1$s to %2$s."
 msgstr ""
 
 #. translators: 1: POS cashier, 2: POS store.
-#: includes/Services/Order_Notes.php:131
+#: includes/Services/Order_Notes.php:143
 #, php-format
 msgid "Order re-opened via POS by %1$s at %2$s."
 msgstr ""
 
 #. translators: 1: old customer, 2: new customer.
-#: includes/Services/Order_Notes.php:142
+#: includes/Services/Order_Notes.php:154
 #, php-format
 msgid "Customer changed from %1$s to %2$s via WCPOS."
 msgstr ""
 
 #. translators: 1: old customer, 2: new customer.
-#: includes/Services/Order_Notes.php:153
+#: includes/Services/Order_Notes.php:165
 #, php-format
 msgid "Customer changed from %1$s to %2$s."
 msgstr ""
 
 #. translators: 1: cash amount tendered, 2: change given.
-#: includes/Services/Order_Notes.php:167
+#: includes/Services/Order_Notes.php:179
 #, php-format
 msgid "Cash payment received — amount tendered: %1$s, change given: %2$s."
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:144
+#: includes/Services/Permission_Registry.php:331
+msgid "Using the POS"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:332
+msgid "Selling"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:333
+msgid "After the sale"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:334
+#: includes/Services/Permission_Registry.php:379
+msgid "Customers"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:335
+msgid "Products"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:337
+msgid "Pages"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:348
 msgid "Use the POS"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:145
+#: includes/Services/Permission_Registry.php:349
 msgid "Manage POS settings in WP Admin"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:146
-msgid "Open and close the register, cash in and out"
+#: includes/Services/Permission_Registry.php:350
+msgid "Give a discount (cart or line)"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:147
-msgid "Reports"
+#: includes/Services/Permission_Registry.php:351
+msgid "Change a line's price"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:148
-msgid "Approve a variance or recount"
+#: includes/Services/Permission_Registry.php:352
+msgid "Apply a coupon"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:149
+#: includes/Services/Permission_Registry.php:353
+msgid "Add a custom item, fee or shipping"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:354
+msgid "Change tax or mark a sale tax exempt"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:355
+msgid "Void an open sale"
+msgstr ""
+
+#. translators: Fiscal receipt heading for a refund document (credit note).
+#: includes/Services/Permission_Registry.php:356
+#: includes/Services/Receipt_I18n_Labels.php:299
+msgid "Refund"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:357
+msgid "Reopen or edit a completed sale"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:358
+msgid "Change an order's status"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:359
 msgid "Reassign a sale's cashier"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:150
-msgid "See cost, profit and margin"
+#: includes/Services/Permission_Registry.php:360
+msgid "See other cashiers' sales"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:151
+#: includes/Services/Permission_Registry.php:361
 msgid "Add a customer"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:152
-msgid "Edit products"
-msgstr ""
-
-#: includes/Services/Permission_Registry.php:153
-msgid "Delete products"
-msgstr ""
-
-#: includes/Services/Permission_Registry.php:154
+#: includes/Services/Permission_Registry.php:362
 msgid "Edit a customer"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:155
-msgid "Manage categories"
+#: includes/Services/Permission_Registry.php:363
+msgid "See customer contact details"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:156
+#: includes/Services/Permission_Registry.php:364
+msgid "Edit products"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:365
+msgid "Change stock levels"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:366
+msgid "Delete products"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:367
+msgid "See cost, profit and margin"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:368
 msgid "Manage coupons"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:157
+#: includes/Services/Permission_Registry.php:369
 msgid "Delete coupons"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:370
+msgid "Manage categories"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:371
+msgid "Open and close the register, cash in and out"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:372
+msgid "Open the drawer without a sale"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:373
+msgid "See expected cash"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:374
+msgid "Approve a variance or recount"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:375
+msgid "Reports"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:376
+msgid "POS settings"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:377
+msgid "Store health and logs"
+msgstr ""
+
+#: includes/Services/Permission_Registry.php:378
+msgid "Orders"
+msgstr ""
+
+#. translators: Shown under a permission on the Access screen.
+#: includes/Services/Permission_Registry.php:389
+msgid "When off: your store stops sending cost, profit and margin to this role's tills."
+msgstr ""
+
+#. translators: Shown under a permission on the Access screen.
+#: includes/Services/Permission_Registry.php:391
+msgid "The till keeps the data. For a real limit, switch off See other cashiers' sales."
+msgstr ""
+
+#. translators: Shown under a permission on the Access screen.
+#: includes/Services/Permission_Registry.php:393
+msgid "The till keeps the data. To withhold contact details, switch off See customer contact details."
 msgstr ""
 
 #: includes/Services/Permission_Rules.php:536
@@ -2172,7 +2298,7 @@ msgstr ""
 #. translators: Receipt footer message thanking the customer for a completed purchase.
 #: includes/Services/Preview_Receipt_Builder.php:913
 #: includes/Services/Receipt_I18n_Labels.php:280
-#: templates/receipt.php:379
+#: templates/receipt.php:384
 msgid "Thank you for your purchase!"
 msgstr ""
 
@@ -2181,8 +2307,8 @@ msgstr ""
 #. translators: Receipt label for tax/VAT/GST amount, not a tax rate percentage.
 #: includes/Services/Preview_Receipt_Builder.php:1230
 #: includes/Services/Preview_Receipt_Builder.php:1255
-#: includes/Services/Receipt_Data_Schema.php:835
-#: includes/Services/Receipt_Data_Schema.php:1525
+#: includes/Services/Receipt_Data_Schema.php:839
+#: includes/Services/Receipt_Data_Schema.php:1529
 #: includes/Services/Receipt_I18n_Labels.php:234
 #: includes/Services/Reports_Registry.php:243
 #: templates/closure.php:47
@@ -2384,7 +2510,7 @@ msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:267
-#: includes/Services/Receipt_Data_Schema.php:1288
+#: includes/Services/Receipt_Data_Schema.php:1292
 msgid "Store ID"
 msgstr ""
 
@@ -2452,13 +2578,13 @@ msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:331
-#: includes/Services/Receipt_Data_Schema.php:1562
+#: includes/Services/Receipt_Data_Schema.php:1566
 msgid "Cashier ID"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:335
-#: includes/Services/Receipt_Data_Schema.php:1566
+#: includes/Services/Receipt_Data_Schema.php:1570
 msgid "Cashier Name"
 msgstr ""
 
@@ -2507,8 +2633,8 @@ msgstr ""
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:373
 #: includes/Services/Receipt_Data_Schema.php:395
-#: includes/Services/Receipt_Data_Schema.php:1573
-#: includes/Services/Receipt_Data_Schema.php:1952
+#: includes/Services/Receipt_Data_Schema.php:1577
+#: includes/Services/Receipt_Data_Schema.php:1956
 #: includes/Services/Receipt_I18n_Labels.php:78
 #: includes/Services/Reports_Registry.php:257
 #: templates/closure.php:96
@@ -2518,9 +2644,9 @@ msgstr ""
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:377
 #: includes/Services/Receipt_Data_Schema.php:399
-#: includes/Services/Receipt_Data_Schema.php:1269
-#: includes/Services/Receipt_Data_Schema.php:1530
-#: includes/Services/Receipt_Data_Schema.php:1862
+#: includes/Services/Receipt_Data_Schema.php:1273
+#: includes/Services/Receipt_Data_Schema.php:1534
+#: includes/Services/Receipt_Data_Schema.php:1866
 msgid "Value"
 msgstr ""
 
@@ -2534,8 +2660,8 @@ msgstr ""
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:385
 #: includes/Services/Receipt_Data_Schema.php:407
-#: includes/Services/Receipt_Data_Schema.php:1265
-#: includes/Services/Receipt_Data_Schema.php:1838
+#: includes/Services/Receipt_Data_Schema.php:1269
+#: includes/Services/Receipt_Data_Schema.php:1842
 msgid "Label"
 msgstr ""
 
@@ -2587,20 +2713,20 @@ msgstr ""
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Receipt table column heading for product SKU/reference code.
 #: includes/Services/Receipt_Data_Schema.php:450
-#: includes/Services/Receipt_Data_Schema.php:1012
+#: includes/Services/Receipt_Data_Schema.php:1016
 #: includes/Services/Receipt_I18n_Labels.php:201
 msgid "SKU"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:454
-#: includes/Services/Receipt_Data_Schema.php:1008
+#: includes/Services/Receipt_Data_Schema.php:1012
 msgid "Product Name"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:458
-#: includes/Services/Receipt_Data_Schema.php:1016
+#: includes/Services/Receipt_Data_Schema.php:1020
 msgid "Quantity"
 msgstr ""
 
@@ -2739,28 +2865,28 @@ msgstr ""
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Receipt total-row label for the order subtotal before final total adjustments.
 #: includes/Services/Receipt_Data_Schema.php:584
-#: includes/Services/Receipt_Data_Schema.php:735
-#: includes/Services/Receipt_Data_Schema.php:1971
+#: includes/Services/Receipt_Data_Schema.php:739
+#: includes/Services/Receipt_Data_Schema.php:1975
 #: includes/Services/Receipt_I18n_Labels.php:227
 msgid "Subtotal"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:588
-#: includes/Services/Receipt_Data_Schema.php:739
+#: includes/Services/Receipt_Data_Schema.php:743
 msgid "Subtotal (incl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:592
-#: includes/Services/Receipt_Data_Schema.php:743
+#: includes/Services/Receipt_Data_Schema.php:747
 msgid "Subtotal (excl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:596
 #: includes/Services/Receipt_Data_Schema.php:701
-#: includes/Services/Receipt_Data_Schema.php:1340
+#: includes/Services/Receipt_Data_Schema.php:1344
 #: includes/Services/Receipt_I18n_Labels.php:44
 msgid "Discounts"
 msgstr ""
@@ -2819,7 +2945,7 @@ msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:642
-#: includes/Services/Receipt_Data_Schema.php:1043
+#: includes/Services/Receipt_Data_Schema.php:1047
 msgid "Fee Label"
 msgstr ""
 
@@ -2827,9 +2953,9 @@ msgstr ""
 #. translators: Receipt total-row label for the final amount due/paid for the order.
 #: includes/Services/Receipt_Data_Schema.php:646
 #: includes/Services/Receipt_Data_Schema.php:680
-#: includes/Services/Receipt_Data_Schema.php:718
-#: includes/Services/Receipt_Data_Schema.php:797
-#: includes/Services/Receipt_Data_Schema.php:1614
+#: includes/Services/Receipt_Data_Schema.php:722
+#: includes/Services/Receipt_Data_Schema.php:801
+#: includes/Services/Receipt_Data_Schema.php:1618
 #: includes/Services/Receipt_I18n_Labels.php:229
 #: templates/receipt.php:229
 msgid "Total"
@@ -2838,14 +2964,14 @@ msgstr ""
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:650
 #: includes/Services/Receipt_Data_Schema.php:684
-#: includes/Services/Receipt_Data_Schema.php:722
+#: includes/Services/Receipt_Data_Schema.php:726
 msgid "Total (incl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:654
 #: includes/Services/Receipt_Data_Schema.php:688
-#: includes/Services/Receipt_Data_Schema.php:726
+#: includes/Services/Receipt_Data_Schema.php:730
 msgid "Total (excl tax)"
 msgstr ""
 
@@ -2866,13 +2992,13 @@ msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:672
-#: includes/Services/Receipt_Data_Schema.php:1070
+#: includes/Services/Receipt_Data_Schema.php:1074
 msgid "Shipping Label"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #: includes/Services/Receipt_Data_Schema.php:676
-#: includes/Services/Receipt_Data_Schema.php:1074
+#: includes/Services/Receipt_Data_Schema.php:1078
 msgid "Shipping Method ID"
 msgstr ""
 
@@ -2902,213 +3028,218 @@ msgid "Coupon Type"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:731
-#: includes/Services/Receipt_Data_Schema.php:1884
+#: includes/Services/Receipt_Data_Schema.php:718
+msgid "Cashier Label"
+msgstr ""
+
+#. translators: Label for a receipt data field in the template editor.
+#: includes/Services/Receipt_Data_Schema.php:735
+#: includes/Services/Receipt_Data_Schema.php:1888
 msgid "Totals"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:747
+#: includes/Services/Receipt_Data_Schema.php:751
 msgid "Discount Total"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:751
+#: includes/Services/Receipt_Data_Schema.php:755
 msgid "Discount Total (incl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:755
+#: includes/Services/Receipt_Data_Schema.php:759
 msgid "Discount Total (excl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:760
+#: includes/Services/Receipt_Data_Schema.php:764
 msgid "Sale Savings Total"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:765
+#: includes/Services/Receipt_Data_Schema.php:769
 msgid "Sale Savings Total (incl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:770
+#: includes/Services/Receipt_Data_Schema.php:774
 msgid "Sale Savings Total (excl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:775
+#: includes/Services/Receipt_Data_Schema.php:779
 msgid "Total Saved (sale savings + discounts)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:780
+#: includes/Services/Receipt_Data_Schema.php:784
 msgid "Total Saved (sale savings + discounts, incl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:785
+#: includes/Services/Receipt_Data_Schema.php:789
 msgid "Total Saved (sale savings + discounts, excl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:789
+#: includes/Services/Receipt_Data_Schema.php:793
 msgid "Total Saved Is Complete"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:793
+#: includes/Services/Receipt_Data_Schema.php:797
 msgid "Tax Total"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Receipt total-row label for the order total including tax/VAT/GST.
-#: includes/Services/Receipt_Data_Schema.php:801
+#: includes/Services/Receipt_Data_Schema.php:805
 #: includes/Services/Receipt_I18n_Labels.php:232
 msgid "Total (incl. tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:805
+#: includes/Services/Receipt_Data_Schema.php:809
 msgid "Total (excl. tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:809
+#: includes/Services/Receipt_Data_Schema.php:813
 msgid "Paid Total"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:817
+#: includes/Services/Receipt_Data_Schema.php:821
 msgid "Refund Total"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Receipt total-row label for total after subtracting refunds.
-#: includes/Services/Receipt_Data_Schema.php:821
+#: includes/Services/Receipt_Data_Schema.php:825
 #: includes/Services/Receipt_I18n_Labels.php:260
-#: templates/receipt.php:316
+#: templates/receipt.php:321
 msgid "Net Total"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:825
+#: includes/Services/Receipt_Data_Schema.php:829
 msgid "Total Quantity"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:829
+#: includes/Services/Receipt_Data_Schema.php:833
 msgid "Line Count"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:839
+#: includes/Services/Receipt_Data_Schema.php:843
 msgid "Tax Display Mode"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:843
+#: includes/Services/Receipt_Data_Schema.php:847
 msgid "Tax Display Is Inclusive"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:847
+#: includes/Services/Receipt_Data_Schema.php:851
 msgid "Tax Display Is Exclusive"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:851
+#: includes/Services/Receipt_Data_Schema.php:855
 msgid "Tax Breakdown Mode"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:855
+#: includes/Services/Receipt_Data_Schema.php:859
 msgid "Tax Breakdown Hidden"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:859
+#: includes/Services/Receipt_Data_Schema.php:863
 msgid "Tax Breakdown Single"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:863
+#: includes/Services/Receipt_Data_Schema.php:867
 msgid "Tax Breakdown Itemized"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:869
+#: includes/Services/Receipt_Data_Schema.php:873
 msgid "Has Tax Summary"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Receipt section heading for the tax/VAT/GST breakdown.
-#: includes/Services/Receipt_Data_Schema.php:873
+#: includes/Services/Receipt_Data_Schema.php:877
 #: includes/Services/Receipt_I18n_Labels.php:241
 msgid "Tax Summary"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:878
+#: includes/Services/Receipt_Data_Schema.php:882
 msgid "Tax Code"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:882
+#: includes/Services/Receipt_Data_Schema.php:886
 msgid "Tax Label"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:886
+#: includes/Services/Receipt_Data_Schema.php:890
 msgid "Tax Rate (%)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:890
+#: includes/Services/Receipt_Data_Schema.php:894
 msgid "Compound Tax"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:894
+#: includes/Services/Receipt_Data_Schema.php:898
 msgid "Taxable Amount (excl)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Receipt tax summary label for tax/VAT/GST amount, not a tax rate percentage.
-#: includes/Services/Receipt_Data_Schema.php:898
+#: includes/Services/Receipt_Data_Schema.php:902
 #: includes/Services/Receipt_I18n_Labels.php:243
 msgid "Tax Amount"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:902
+#: includes/Services/Receipt_Data_Schema.php:906
 msgid "Taxable Amount (incl)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:907
+#: includes/Services/Receipt_Data_Schema.php:911
 #: includes/Services/Reports_Registry.php:245
 msgid "Payments"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:912
+#: includes/Services/Receipt_Data_Schema.php:916
 msgid "Method ID"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:916
-#: includes/Services/Receipt_Data_Schema.php:1517
+#: includes/Services/Receipt_Data_Schema.php:920
+#: includes/Services/Receipt_Data_Schema.php:1521
 msgid "Payment Method"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Generic receipt column/field label for a monetary amount.
-#: includes/Services/Receipt_Data_Schema.php:920
-#: includes/Services/Receipt_Data_Schema.php:1528
+#: includes/Services/Receipt_Data_Schema.php:924
 #: includes/Services/Receipt_Data_Schema.php:1532
-#: includes/Services/Receipt_Data_Schema.php:1668
+#: includes/Services/Receipt_Data_Schema.php:1536
+#: includes/Services/Receipt_Data_Schema.php:1672
 #: includes/Services/Receipt_I18n_Labels.php:257
 #: includes/Services/Reports_Registry.php:260
 #: templates/closure.php:96
@@ -3117,22 +3248,22 @@ msgstr ""
 
 #. translators: Template-editor field label for the money received from the customer at checkout; use the target-language equivalent of "Received", not procurement tender/bid language.
 #. translators: Standalone receipt/payment label meaning money received from the customer at checkout. Use the target-language equivalent of "Received" as a concise label; do not use wording that means "Amount paid/deposited", and do not use procurement tender/bid language.
-#: includes/Services/Receipt_Data_Schema.php:924
-#: includes/Services/Receipt_Data_Schema.php:1676
+#: includes/Services/Receipt_Data_Schema.php:928
+#: includes/Services/Receipt_Data_Schema.php:1680
 #: includes/Services/Receipt_I18n_Labels.php:237
-#: templates/receipt.php:363
+#: templates/receipt.php:368
 msgid "Tendered"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:932
+#: includes/Services/Receipt_Data_Schema.php:936
 msgid "Transaction ID"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:937
-#: includes/Services/Receipt_Data_Schema.php:1346
-#: includes/Services/Receipt_Data_Schema.php:1519
+#: includes/Services/Receipt_Data_Schema.php:941
+#: includes/Services/Receipt_Data_Schema.php:1350
+#: includes/Services/Receipt_Data_Schema.php:1523
 #: includes/Services/Receipt_I18n_Labels.php:84
 #: includes/Services/Reports_Registry.php:241
 #: templates/closure.php:42
@@ -3141,186 +3272,186 @@ msgid "Refunds"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:942
+#: includes/Services/Receipt_Data_Schema.php:946
 msgid "Refund ID"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:946
+#: includes/Services/Receipt_Data_Schema.php:950
 msgid "Refund Date"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:950
+#: includes/Services/Receipt_Data_Schema.php:954
 msgid "Refund Amount"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:954
+#: includes/Services/Receipt_Data_Schema.php:958
 msgid "Refund Subtotal"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:958
+#: includes/Services/Receipt_Data_Schema.php:962
 msgid "Refund Tax Total"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:962
-#: includes/Services/Receipt_Data_Schema.php:1078
+#: includes/Services/Receipt_Data_Schema.php:966
+#: includes/Services/Receipt_Data_Schema.php:1082
 msgid "Refund Shipping Total"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:966
+#: includes/Services/Receipt_Data_Schema.php:970
 msgid "Refund Shipping Tax"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:970
+#: includes/Services/Receipt_Data_Schema.php:974
 msgid "Refund Reason"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:975
+#: includes/Services/Receipt_Data_Schema.php:979
 msgid "Refunded By (User ID)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:979
+#: includes/Services/Receipt_Data_Schema.php:983
 msgid "Refunded By (Name)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:983
+#: includes/Services/Receipt_Data_Schema.php:987
 msgid "Refunded Payment"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:987
+#: includes/Services/Receipt_Data_Schema.php:991
 msgid "Refund Destination"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:991
+#: includes/Services/Receipt_Data_Schema.php:995
 msgid "Refund Gateway ID"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:995
+#: includes/Services/Receipt_Data_Schema.php:999
 msgid "Refund Gateway Title"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:999
+#: includes/Services/Receipt_Data_Schema.php:1003
 msgid "Refund Processing Mode"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1003
+#: includes/Services/Receipt_Data_Schema.php:1007
 msgid "Refund Lines"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1020
+#: includes/Services/Receipt_Data_Schema.php:1024
 msgid "Refund Line Total"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1024
+#: includes/Services/Receipt_Data_Schema.php:1028
 msgid "Refund Line Total (incl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1028
+#: includes/Services/Receipt_Data_Schema.php:1032
 msgid "Refund Line Total (excl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1032
+#: includes/Services/Receipt_Data_Schema.php:1036
 msgid "Refund Line Taxes"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1038
+#: includes/Services/Receipt_Data_Schema.php:1042
 msgid "Refund Fees"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1047
+#: includes/Services/Receipt_Data_Schema.php:1051
 msgid "Refund Fee Total"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1051
+#: includes/Services/Receipt_Data_Schema.php:1055
 msgid "Refund Fee Total (incl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1055
+#: includes/Services/Receipt_Data_Schema.php:1059
 msgid "Refund Fee Total (excl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1059
+#: includes/Services/Receipt_Data_Schema.php:1063
 msgid "Refund Fee Taxes"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1065
+#: includes/Services/Receipt_Data_Schema.php:1069
 msgid "Refund Shipping"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1082
+#: includes/Services/Receipt_Data_Schema.php:1086
 msgid "Refund Shipping Total (incl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1086
+#: includes/Services/Receipt_Data_Schema.php:1090
 msgid "Refund Shipping Total (excl tax)"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1090
+#: includes/Services/Receipt_Data_Schema.php:1094
 msgid "Refund Shipping Taxes"
 msgstr ""
 
 #. translators: Receipt section in the template editor.
 #. translators: Fiscal receipt label preceding the software name and version that produced the receipt.
-#: includes/Services/Receipt_Data_Schema.php:1097
+#: includes/Services/Receipt_Data_Schema.php:1101
 #: includes/Services/Receipt_I18n_Labels.php:304
 msgid "Software"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1101
+#: includes/Services/Receipt_Data_Schema.php:1105
 msgid "Software Name"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1106
+#: includes/Services/Receipt_Data_Schema.php:1110
 msgid "Plugin Version"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1111
+#: includes/Services/Receipt_Data_Schema.php:1115
 msgid "App Version"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1116
+#: includes/Services/Receipt_Data_Schema.php:1120
 msgid "App Build"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1121
+#: includes/Services/Receipt_Data_Schema.php:1125
 msgid "Platform"
 msgstr ""
 
 #. translators: Receipt section in the template editor.
 #. translators: Fiscal receipt label for the till (register) that rang the sale.
-#: includes/Services/Receipt_Data_Schema.php:1127
+#: includes/Services/Receipt_Data_Schema.php:1131
 #: includes/Services/Receipt_I18n_Labels.php:297
 #: includes/Services/Register_Store.php:150
 #: includes/Services/Register_Store.php:305
@@ -3330,519 +3461,519 @@ msgid "Register"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1131
-#: includes/Services/Receipt_Data_Schema.php:1318
+#: includes/Services/Receipt_Data_Schema.php:1135
+#: includes/Services/Receipt_Data_Schema.php:1322
 msgid "Register ID"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1136
-#: includes/Services/Receipt_Data_Schema.php:1326
+#: includes/Services/Receipt_Data_Schema.php:1140
+#: includes/Services/Receipt_Data_Schema.php:1330
 msgid "Register Name"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1142
+#: includes/Services/Receipt_Data_Schema.php:1146
 msgid "Fiscal"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Fiscal receipt label for document type/category.
-#: includes/Services/Receipt_Data_Schema.php:1146
+#: includes/Services/Receipt_Data_Schema.php:1150
 #: includes/Services/Receipt_I18n_Labels.php:293
 msgid "Document Type"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1151
+#: includes/Services/Receipt_Data_Schema.php:1155
 msgid "Sale Time"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1158
+#: includes/Services/Receipt_Data_Schema.php:1162
 msgid "Received At"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1165
+#: includes/Services/Receipt_Data_Schema.php:1169
 msgid "Sale Timezone"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1170
+#: includes/Services/Receipt_Data_Schema.php:1174
 msgid "Sale Counter"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Receipt label preceding the identity of the sale corrected by a refund.
-#: includes/Services/Receipt_Data_Schema.php:1176
+#: includes/Services/Receipt_Data_Schema.php:1180
 #: includes/Services/Receipt_I18n_Labels.php:300
 #: templates/receipt.php:190
 msgid "Corrects"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1181
+#: includes/Services/Receipt_Data_Schema.php:1185
 msgid "Is Sale Document"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1186
+#: includes/Services/Receipt_Data_Schema.php:1190
 msgid "Is Refund Document"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1191
+#: includes/Services/Receipt_Data_Schema.php:1195
 msgid "Is Void Document"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1196
+#: includes/Services/Receipt_Data_Schema.php:1200
 msgid "Is Cancellation Document"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1201
+#: includes/Services/Receipt_Data_Schema.php:1205
 msgid "Is Closure Document"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1206
+#: includes/Services/Receipt_Data_Schema.php:1210
 #: includes/Services/Receipt_I18n_Labels.php:61
 msgid "Hand-over slip"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1211
+#: includes/Services/Receipt_Data_Schema.php:1215
 msgid "Is X Report"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1216
+#: includes/Services/Receipt_Data_Schema.php:1220
 msgid "Immutable ID"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1220
+#: includes/Services/Receipt_Data_Schema.php:1224
 msgid "Receipt Number"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1224
+#: includes/Services/Receipt_Data_Schema.php:1228
 msgid "Sequence"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1228
+#: includes/Services/Receipt_Data_Schema.php:1232
 msgid "Hash"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1232
+#: includes/Services/Receipt_Data_Schema.php:1236
 msgid "QR Payload"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1236
+#: includes/Services/Receipt_Data_Schema.php:1240
 msgid "Tax Agency Code"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1240
+#: includes/Services/Receipt_Data_Schema.php:1244
 msgid "Signed At"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1244
+#: includes/Services/Receipt_Data_Schema.php:1248
 msgid "Signature Excerpt"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1248
+#: includes/Services/Receipt_Data_Schema.php:1252
 msgid "Document Label"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1252
+#: includes/Services/Receipt_Data_Schema.php:1256
 msgid "Is Reprint"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1256
+#: includes/Services/Receipt_Data_Schema.php:1260
 msgid "Reprint Count"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1260
+#: includes/Services/Receipt_Data_Schema.php:1264
 msgid "Extra Fields"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1276
+#: includes/Services/Receipt_Data_Schema.php:1280
 msgid "Labels (i18n)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1292
+#: includes/Services/Receipt_Data_Schema.php:1296
 #: includes/Services/Receipt_I18n_Labels.php:66
 #: includes/Templates.php:598
 #: includes/Templates/Gallery_Registry.php:634
 msgid "Closure"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1315
+#: includes/Services/Receipt_Data_Schema.php:1319
 msgid "Closure ID"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1316
+#: includes/Services/Receipt_Data_Schema.php:1320
 msgid "Closure Number"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1317
+#: includes/Services/Receipt_Data_Schema.php:1321
 msgid "Printed Number"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1319
-#: includes/Services/Receipt_Data_Schema.php:1902
+#: includes/Services/Receipt_Data_Schema.php:1323
+#: includes/Services/Receipt_Data_Schema.php:1906
 msgid "Session ID"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1320
-#: includes/Services/Receipt_Data_Schema.php:1898
+#: includes/Services/Receipt_Data_Schema.php:1324
+#: includes/Services/Receipt_Data_Schema.php:1902
 msgid "Business Day"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1321
+#: includes/Services/Receipt_Data_Schema.php:1325
 msgid "Opened (UTC)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1322
+#: includes/Services/Receipt_Data_Schema.php:1326
 msgid "Closed (UTC)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1323
+#: includes/Services/Receipt_Data_Schema.php:1327
 msgid "Currency recorded at closure (older documents use current store currency)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1324
+#: includes/Services/Receipt_Data_Schema.php:1328
 msgid "Timezone recorded at closure (older documents use current store timezone)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1325
+#: includes/Services/Receipt_Data_Schema.php:1329
 msgid "Printed By"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1327
+#: includes/Services/Receipt_Data_Schema.php:1331
 msgid "Opened By"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1328
+#: includes/Services/Receipt_Data_Schema.php:1332
 msgid "Closed By"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1329
+#: includes/Services/Receipt_Data_Schema.php:1333
 msgid "Approved By"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1330
+#: includes/Services/Receipt_Data_Schema.php:1334
 msgid "Counted Cash"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1331
+#: includes/Services/Receipt_Data_Schema.php:1335
 msgid "Counted Card"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1332
+#: includes/Services/Receipt_Data_Schema.php:1336
 msgid "Expected Cash"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1333
+#: includes/Services/Receipt_Data_Schema.php:1337
 msgid "Expected Card"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1334
+#: includes/Services/Receipt_Data_Schema.php:1338
 msgid "Cash Variance"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1335
+#: includes/Services/Receipt_Data_Schema.php:1339
 msgid "Card Variance"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1336
+#: includes/Services/Receipt_Data_Schema.php:1340
 msgid "Expected Opening Float"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1337
+#: includes/Services/Receipt_Data_Schema.php:1341
 msgid "Counted Opening Float"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1338
+#: includes/Services/Receipt_Data_Schema.php:1342
 msgid "Opening Variance"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1339
+#: includes/Services/Receipt_Data_Schema.php:1343
 msgid "Discount count"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1341
+#: includes/Services/Receipt_Data_Schema.php:1345
 #: includes/Services/Receipt_I18n_Labels.php:45
 msgid "Items sold"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1342
+#: includes/Services/Receipt_Data_Schema.php:1346
 #: includes/Services/Receipt_I18n_Labels.php:46
 msgid "Average sale"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1343
+#: includes/Services/Receipt_Data_Schema.php:1347
 #: includes/Services/Receipt_I18n_Labels.php:47
 msgid "Drawer openings"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1344
+#: includes/Services/Receipt_Data_Schema.php:1348
 #: includes/Services/Receipt_I18n_Labels.php:48
 msgid "Difference note"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1345
+#: includes/Services/Receipt_Data_Schema.php:1349
 #: includes/Services/Receipt_I18n_Labels.php:83
 #: templates/closure.php:109
 msgid "Transactions"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1347
+#: includes/Services/Receipt_Data_Schema.php:1351
 msgid "Unsynced Sales"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1348
+#: includes/Services/Receipt_Data_Schema.php:1352
 msgid "Unsynced Total"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1349
+#: includes/Services/Receipt_Data_Schema.php:1353
 msgid "Period Sales"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1350
+#: includes/Services/Receipt_Data_Schema.php:1354
 msgid "Period Refunds"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1351
+#: includes/Services/Receipt_Data_Schema.php:1355
 msgid "Net Sales"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1352
+#: includes/Services/Receipt_Data_Schema.php:1356
 msgid "Perpetual Sales"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1353
+#: includes/Services/Receipt_Data_Schema.php:1357
 msgid "Perpetual Refunds"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1354
+#: includes/Services/Receipt_Data_Schema.php:1358
 msgid "Software Version"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1355
+#: includes/Services/Receipt_Data_Schema.php:1359
 msgid "Printed At (UTC)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1356
+#: includes/Services/Receipt_Data_Schema.php:1360
 msgid "Print Count"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1357
+#: includes/Services/Receipt_Data_Schema.php:1361
 msgid "Last Printed At (UTC)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1366
+#: includes/Services/Receipt_Data_Schema.php:1370
 msgid "Money format recorded at closure"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1370
+#: includes/Services/Receipt_Data_Schema.php:1374
 msgid "Currency Position"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1371
+#: includes/Services/Receipt_Data_Schema.php:1375
 msgid "Currency Symbol"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1372
+#: includes/Services/Receipt_Data_Schema.php:1376
 msgid "Decimal Separator"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1373
+#: includes/Services/Receipt_Data_Schema.php:1377
 msgid "Thousand Separator"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1374
+#: includes/Services/Receipt_Data_Schema.php:1378
 msgid "Number of Decimals"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1382
+#: includes/Services/Receipt_Data_Schema.php:1386
 #: includes/Services/Receipt_I18n_Labels.php:74
 msgid "Tenders"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1387
+#: includes/Services/Receipt_Data_Schema.php:1391
 #: includes/Services/Receipt_I18n_Labels.php:75
 #: templates/closure.php:73
 msgid "Tender"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1391
+#: includes/Services/Receipt_Data_Schema.php:1395
 #: includes/Services/Receipt_I18n_Labels.php:71
 #: templates/closure.php:73
 #: templates/closure.php:84
 msgid "Expected"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1395
+#: includes/Services/Receipt_Data_Schema.php:1399
 #: includes/Services/Receipt_I18n_Labels.php:72
 #: templates/closure.php:73
 #: templates/closure.php:83
 msgid "Counted"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1399
+#: includes/Services/Receipt_Data_Schema.php:1403
 #: includes/Services/Receipt_I18n_Labels.php:73
 #: templates/closure.php:73
 #: templates/closure.php:85
 msgid "Variance"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1404
+#: includes/Services/Receipt_Data_Schema.php:1408
 msgid "Counted by Tender"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1405
+#: includes/Services/Receipt_Data_Schema.php:1409
 msgid "Expected by Tender"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1406
+#: includes/Services/Receipt_Data_Schema.php:1410
 msgid "Variance by Tender"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1407
+#: includes/Services/Receipt_Data_Schema.php:1411
 msgid "Payment Methods"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1408
+#: includes/Services/Receipt_Data_Schema.php:1412
 msgid "Tax Rates"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1409
+#: includes/Services/Receipt_Data_Schema.php:1413
 msgid "Cash Movements"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1410
+#: includes/Services/Receipt_Data_Schema.php:1414
 msgid "Denominations"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1411
-#: includes/Services/Receipt_Data_Schema.php:1557
+#: includes/Services/Receipt_Data_Schema.php:1415
+#: includes/Services/Receipt_Data_Schema.php:1561
 #: includes/Services/Receipt_I18n_Labels.php:87
 #: templates/closure.php:119
 msgid "Cashiers"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1422
-#: includes/Services/Receipt_Data_Schema.php:1520
+#: includes/Services/Receipt_Data_Schema.php:1426
+#: includes/Services/Receipt_Data_Schema.php:1524
 #: includes/Services/Receipt_I18n_Labels.php:85
 #: templates/closure.php:65
 msgid "Corrections"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1426
+#: includes/Services/Receipt_Data_Schema.php:1430
 msgid "Record ID"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1430
+#: includes/Services/Receipt_Data_Schema.php:1434
 msgid "Correction Type"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1434
+#: includes/Services/Receipt_Data_Schema.php:1438
 msgid "Actor ID"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1438
+#: includes/Services/Receipt_Data_Schema.php:1442
 msgid "Actor Name"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1442
+#: includes/Services/Receipt_Data_Schema.php:1446
 msgid "Approver ID"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1446
+#: includes/Services/Receipt_Data_Schema.php:1450
 msgid "Approver Name"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1450
-#: includes/Services/Receipt_Data_Schema.php:1575
+#: includes/Services/Receipt_Data_Schema.php:1454
+#: includes/Services/Receipt_Data_Schema.php:1579
 #: includes/Services/Receipt_I18n_Labels.php:79
 #: includes/Services/Reports_Registry.php:258
 #: templates/closure.php:96
 msgid "Reason"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1454
-#: includes/Services/Receipt_Data_Schema.php:1576
+#: includes/Services/Receipt_Data_Schema.php:1458
+#: includes/Services/Receipt_Data_Schema.php:1580
 msgid "Created (UTC)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1458
+#: includes/Services/Receipt_Data_Schema.php:1462
 msgid "Correction Figures"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1462
+#: includes/Services/Receipt_Data_Schema.php:1466
 msgid "Expected Delta by Tender"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1466
+#: includes/Services/Receipt_Data_Schema.php:1470
 msgid "Late Sale Sales Delta"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1470
+#: includes/Services/Receipt_Data_Schema.php:1474
 msgid "Refunds Delta"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1474
+#: includes/Services/Receipt_Data_Schema.php:1478
 msgid "Late Movement Cash Delta"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1478
+#: includes/Services/Receipt_Data_Schema.php:1482
 msgid "Recount Counted by Tender"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1482
+#: includes/Services/Receipt_Data_Schema.php:1486
 msgid "Recount Variance by Tender"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1490
+#: includes/Services/Receipt_Data_Schema.php:1494
 #: includes/Services/Receipt_I18n_Labels.php:67
 #: templates/closure.php:26
 msgid "Opened"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1500
+#: includes/Services/Receipt_Data_Schema.php:1504
 msgid "Variance Label (Over / Short / Exact)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1504
+#: includes/Services/Receipt_Data_Schema.php:1508
 msgid "Tender Title"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1508
+#: includes/Services/Receipt_Data_Schema.php:1512
 msgid "Non-zero Variance"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1512
+#: includes/Services/Receipt_Data_Schema.php:1516
 msgid "Absolute Variance (Formatted)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1516
+#: includes/Services/Receipt_Data_Schema.php:1520
 msgid "Tender Key"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1518
+#: includes/Services/Receipt_Data_Schema.php:1522
 #: includes/Services/Receipt_I18n_Labels.php:80
 #: includes/Services/Reports_Registry.php:203
 #: includes/Services/Reports_Registry.php:239
@@ -3850,156 +3981,156 @@ msgstr ""
 msgid "Sales"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1523
+#: includes/Services/Receipt_Data_Schema.php:1527
 msgid "Tax Rate"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1524
+#: includes/Services/Receipt_Data_Schema.php:1528
 #: includes/Services/Receipt_I18n_Labels.php:90
 #: includes/Services/Reports_Registry.php:242
 #: templates/closure.php:46
 msgid "Net"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1526
+#: includes/Services/Receipt_Data_Schema.php:1530
 #: includes/Services/Receipt_I18n_Labels.php:91
 #: includes/Services/Reports_Registry.php:240
 #: templates/closure.php:48
 msgid "Gross"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1531
+#: includes/Services/Receipt_Data_Schema.php:1535
 #: includes/Services/Receipt_I18n_Labels.php:50
 msgid "Pieces"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1550
+#: includes/Services/Receipt_Data_Schema.php:1554
 msgid "Non-zero Corrections"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1554
+#: includes/Services/Receipt_Data_Schema.php:1558
 msgid "Any Tender Corrected"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1574
+#: includes/Services/Receipt_Data_Schema.php:1578
 msgid "Movement Label"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1585
+#: includes/Services/Receipt_Data_Schema.php:1589
 #: includes/Services/Receipt_I18n_Labels.php:99
 #: templates/closure.php:101
 msgid "Voided"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1589
+#: includes/Services/Receipt_Data_Schema.php:1593
 msgid "Created"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1598
-#: includes/Services/Receipt_Data_Schema.php:1866
+#: includes/Services/Receipt_Data_Schema.php:1602
+#: includes/Services/Receipt_Data_Schema.php:1870
 msgid "Formatted"
 msgstr ""
 
 #. translators: Gallery template name shown in the admin Template Gallery.
-#: includes/Services/Receipt_Data_Schema.php:1606
+#: includes/Services/Receipt_Data_Schema.php:1610
 #: includes/Templates/Gallery_Registry.php:92
 msgid "Ledger"
 msgstr ""
 
 #. translators: Receipt label for order/document status.
-#: includes/Services/Receipt_Data_Schema.php:1610
-#: includes/Services/Receipt_Data_Schema.php:1664
+#: includes/Services/Receipt_Data_Schema.php:1614
+#: includes/Services/Receipt_Data_Schema.php:1668
 #: includes/Services/Receipt_I18n_Labels.php:307
 msgid "Status"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1618
+#: includes/Services/Receipt_Data_Schema.php:1622
 msgid "Total (raw)"
 msgstr ""
 
 #. translators: Receipt payment-section heading for amounts already paid by the customer.
-#: includes/Services/Receipt_Data_Schema.php:1622
+#: includes/Services/Receipt_Data_Schema.php:1626
 #: includes/Services/Receipt_I18n_Labels.php:235
-#: templates/receipt.php:355
+#: templates/receipt.php:360
 msgid "Paid"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1626
+#: includes/Services/Receipt_Data_Schema.php:1630
 msgid "Paid (raw)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1630
+#: includes/Services/Receipt_Data_Schema.php:1634
 msgid "Due"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1634
+#: includes/Services/Receipt_Data_Schema.php:1638
 msgid "Due (raw)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1642
-#: includes/Services/Receipt_Data_Schema.php:1688
+#: includes/Services/Receipt_Data_Schema.php:1646
+#: includes/Services/Receipt_Data_Schema.php:1692
 msgid "Change (raw)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1647
+#: includes/Services/Receipt_Data_Schema.php:1651
 msgid "Ledger payments"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1652
+#: includes/Services/Receipt_Data_Schema.php:1656
 msgid "ID"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1656
+#: includes/Services/Receipt_Data_Schema.php:1660
 #: includes/Services/Reports_Registry.php:244
 msgid "Method"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1660
+#: includes/Services/Receipt_Data_Schema.php:1664
 msgid "Kind"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1672
+#: includes/Services/Receipt_Data_Schema.php:1676
 msgid "Amount (raw)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1680
+#: includes/Services/Receipt_Data_Schema.php:1684
 msgid "Tendered (raw)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1693
+#: includes/Services/Receipt_Data_Schema.php:1697
 msgid "Assets"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1697
+#: includes/Services/Receipt_Data_Schema.php:1701
 msgid "Plugin image folder URL (example pictures)"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1702
+#: includes/Services/Receipt_Data_Schema.php:1706
 msgid "Payment"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1706
+#: includes/Services/Receipt_Data_Schema.php:1710
 msgid "State"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1710
+#: includes/Services/Receipt_Data_Schema.php:1714
 msgid "Message"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1746
+#: includes/Services/Receipt_Data_Schema.php:1750
 msgid "Date & Time"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Receipt label for the sale/order date.
-#: includes/Services/Receipt_Data_Schema.php:1750
+#: includes/Services/Receipt_Data_Schema.php:1754
 #: includes/Services/Receipt_I18n_Labels.php:109
 msgid "Date"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1754
+#: includes/Services/Receipt_Data_Schema.php:1758
 #: includes/Services/Receipt_I18n_Labels.php:77
 #: includes/Services/Reports_Registry.php:256
 #: templates/closure.php:96
@@ -4007,197 +4138,197 @@ msgid "Time"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1758
+#: includes/Services/Receipt_Data_Schema.php:1762
 msgid "Short Date & Time"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1762
+#: includes/Services/Receipt_Data_Schema.php:1766
 msgid "Long Date & Time"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1766
+#: includes/Services/Receipt_Data_Schema.php:1770
 msgid "Full Date & Time"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1770
+#: includes/Services/Receipt_Data_Schema.php:1774
 msgid "Short Date"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1774
+#: includes/Services/Receipt_Data_Schema.php:1778
 msgid "Long Date"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1778
+#: includes/Services/Receipt_Data_Schema.php:1782
 msgid "Full Date"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1782
+#: includes/Services/Receipt_Data_Schema.php:1786
 msgid "YYYY-MM-DD"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1786
+#: includes/Services/Receipt_Data_Schema.php:1790
 msgid "DD/MM/YYYY"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1790
+#: includes/Services/Receipt_Data_Schema.php:1794
 msgid "MM/DD/YYYY"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1794
+#: includes/Services/Receipt_Data_Schema.php:1798
 msgid "Weekday Short"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1798
+#: includes/Services/Receipt_Data_Schema.php:1802
 msgid "Weekday Long"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1802
+#: includes/Services/Receipt_Data_Schema.php:1806
 msgid "Day"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1806
+#: includes/Services/Receipt_Data_Schema.php:1810
 msgid "Month Number"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1810
+#: includes/Services/Receipt_Data_Schema.php:1814
 msgid "Month Short"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1814
+#: includes/Services/Receipt_Data_Schema.php:1818
 msgid "Month Long"
 msgstr ""
 
 #. translators: Label for a receipt data field in the template editor.
-#: includes/Services/Receipt_Data_Schema.php:1818
+#: includes/Services/Receipt_Data_Schema.php:1822
 msgid "Year"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1834
+#: includes/Services/Receipt_Data_Schema.php:1838
 msgid "Key"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1843
+#: includes/Services/Receipt_Data_Schema.php:1847
 msgid "First entry"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1848
+#: includes/Services/Receipt_Data_Schema.php:1852
 msgid "Cells"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1854
+#: includes/Services/Receipt_Data_Schema.php:1858
 msgid "Column label"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1858
+#: includes/Services/Receipt_Data_Schema.php:1862
 msgid "Repeats the row heading"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1872
-#: includes/Services/Receipt_Data_Schema.php:1956
+#: includes/Services/Receipt_Data_Schema.php:1876
+#: includes/Services/Receipt_Data_Schema.php:1960
 msgid "Alignment"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1879
+#: includes/Services/Receipt_Data_Schema.php:1883
 msgid "Rows"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1890
+#: includes/Services/Receipt_Data_Schema.php:1894
 msgid "Mode"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1906
+#: includes/Services/Receipt_Data_Schema.php:1910
 msgid "Session Number"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1910
+#: includes/Services/Receipt_Data_Schema.php:1914
 msgid "Opened At"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1911
+#: includes/Services/Receipt_Data_Schema.php:1915
 msgid "Closed At"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1912
+#: includes/Services/Receipt_Data_Schema.php:1916
 msgid "From"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1913
+#: includes/Services/Receipt_Data_Schema.php:1917
 msgid "To"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1922
+#: includes/Services/Receipt_Data_Schema.php:1926
 #: includes/Templates.php:598
 #: includes/Templates/Gallery_Registry.php:590
 msgid "Report"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1927
+#: includes/Services/Receipt_Data_Schema.php:1931
 msgid "Title"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1931
+#: includes/Services/Receipt_Data_Schema.php:1935
 msgid "Subtitle"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1935
+#: includes/Services/Receipt_Data_Schema.php:1939
 msgid "Scope"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1941
+#: includes/Services/Receipt_Data_Schema.php:1945
 msgid "Group By"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1947
+#: includes/Services/Receipt_Data_Schema.php:1951
 msgid "Columns"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1962
+#: includes/Services/Receipt_Data_Schema.php:1966
 msgid "Column Count"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1968
+#: includes/Services/Receipt_Data_Schema.php:1972
 msgid "Groups"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1977
+#: includes/Services/Receipt_Data_Schema.php:1981
 msgid "Count"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1981
+#: includes/Services/Receipt_Data_Schema.php:1985
 msgid "Has Groups"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1985
+#: includes/Services/Receipt_Data_Schema.php:1989
 msgid "Has Rows"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1989
+#: includes/Services/Receipt_Data_Schema.php:1993
 msgid "Generated At"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1994
+#: includes/Services/Receipt_Data_Schema.php:1998
 msgid "Is Partial"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:1998
+#: includes/Services/Receipt_Data_Schema.php:2002
 msgid "Partial Reason"
 msgstr ""
 
-#: includes/Services/Receipt_Data_Schema.php:2004
+#: includes/Services/Receipt_Data_Schema.php:2008
 msgid "Is Report Document"
 msgstr ""
 
@@ -4824,7 +4955,7 @@ msgstr ""
 
 #. translators: Receipt section heading for products returned/refunded from the order.
 #: includes/Services/Receipt_I18n_Labels.php:256
-#: templates/receipt.php:325
+#: templates/receipt.php:330
 msgid "Returned Items"
 msgstr ""
 
@@ -4949,14 +5080,9 @@ msgstr ""
 msgid "Sale time"
 msgstr ""
 
-#. translators: Fiscal receipt heading for a refund document (credit note).
-#: includes/Services/Receipt_I18n_Labels.php:299
-msgid "Refund"
-msgstr ""
-
 #. translators: Refund receipt payment-section heading identifying where money was returned.
 #: includes/Services/Receipt_I18n_Labels.php:301
-#: templates/receipt.php:355
+#: templates/receipt.php:360
 msgid "Refunded to"
 msgstr ""
 
@@ -5117,7 +5243,7 @@ msgid "Taxable: %s"
 msgstr ""
 
 #. translators: %d: receipt sequence number.
-#: includes/Services/Receipt_Snapshot_Cleanup.php:184
+#: includes/Services/Receipt_Snapshot_Cleanup.php:178
 #, php-format
 msgid "POS fiscal receipt snapshot created (receipt #%d)."
 msgstr ""
@@ -5214,6 +5340,14 @@ msgstr ""
 msgid "The session, register and store must describe the same scope."
 msgstr ""
 
+#: includes/Services/Selling_Guard.php:115
+msgid "You are not allowed to give discounts."
+msgstr ""
+
+#: includes/Services/Selling_Guard.php:116
+msgid "You are not allowed to apply coupons."
+msgstr ""
+
 #: includes/Services/Session_Carry.php:83
 msgid "Invalid parameter."
 msgstr ""
@@ -5273,6 +5407,10 @@ msgstr ""
 #: includes/Services/Star_Online_Client.php:228
 #, php-format
 msgid "Star Online request failed with status %d."
+msgstr ""
+
+#: includes/Services/Stock_Edit_Guard.php:65
+msgid "You are not allowed to change stock levels."
 msgstr ""
 
 #. translators: %d: Number of order line items without enough stock.

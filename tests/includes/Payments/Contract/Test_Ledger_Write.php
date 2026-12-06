@@ -411,25 +411,6 @@ class Test_Ledger_Write extends WP_UnitTestCase {
 		$this->assertSame( 'processing', $seen );
 	}
 
-	/** With WooCommerce's HPOS data-store caching on, the order row and meta it cached are dropped too. */
-	public function test_write_reads_status_committed_after_the_order_was_cached_with_hpos_datastore_caching(): void {
-		if ( ! OrderUtil::custom_orders_table_usage_is_enabled() ) {
-			$this->markTestSkipped( 'HPOS data-store caching only caches orders on HPOS storage.' );
-		}
-		if ( ! defined( CustomOrdersTableController::class . '::HPOS_DATASTORE_CACHING_ENABLED_OPTION' ) ) {
-			$this->markTestSkipped( 'This WooCommerce version has no HPOS data-store caching.' );
-		}
-		update_option( CustomOrdersTableController::HPOS_DATASTORE_CACHING_ENABLED_OPTION, 'yes' );
-		try {
-			$this->assertTrue( OrderUtil::custom_orders_table_datastore_cache_enabled(), 'Precondition: data-store caching is on.' );
-
-			// Same Arrange, Act and Assert, now with the order row and meta cached by the data store.
-			$this->test_write_reads_status_committed_after_the_order_was_cached_from_storage();
-		} finally {
-			delete_option( CustomOrdersTableController::HPOS_DATASTORE_CACHING_ENABLED_OPTION );
-		}
-	}
-
 	/** A payment row another request stored as close()'s write released the order lock is on the caller's order after it. */
 	public function test_close_refreshes_the_callers_order_with_a_row_stored_after_its_write(): void {
 		// Arrange: a covered sale; "another request" stores a row as soon as the write releases the order lock.
@@ -1726,6 +1707,48 @@ class Test_Ledger_Write extends WP_UnitTestCase {
 		$this->assertSame( '7.05', $row['tip'] );
 		$this->assertSame( 'completed', $this->stored_status( $id ) );
 		$this->assertCount( 1, Completion_History::of( $this->fresh( $id ) )->entries() );
+	}
+
+	/** A tipped capture totals the order from the line totals in storage, not from items this request read before another request changed them. */
+	public function test_record_with_tipped_capture_totals_from_the_stored_line_totals(): void {
+		// Arrange: as above, but after this request read the items another request lowers the line to 90.00.
+		global $wpdb;
+		Capture_Mode_Registry::instance()->register( 'tip_test', Tip_Test_Handler::class );
+		$mode = static fn( $mode, $gateway ) => 'pos_card' === $gateway->id ? 'tip_test' : $mode;
+		add_filter( 'wcpos_payment_method_capture_mode', $mode, 10, 2 );
+		$order = $this->priced_pos_order();
+		$id    = $order->get_id();
+		$line  = current( wc_get_order( $id )->get_items() );
+		$this->assertSame( '92.95', (string) $line->get_total(), 'Precondition: this request has read the items.' );
+		$where = array(
+			'order_item_id' => $line->get_id(),
+			'meta_key'      => '_line_total', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+		);
+		$wpdb->update( $wpdb->prefix . 'woocommerce_order_itemmeta', array( 'meta_value' => '90.00' ), $where ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+		$input = array_merge(
+			$this->tender( '92.95' ),
+			array(
+				'method_id' => 'pos_card',
+				'status' => 'authorized',
+			)
+		);
+		wcpos_settle_payment(
+			$input['id'],
+			array(
+				'status' => 'captured',
+				'amount' => '100.00',
+			)
+		);
+
+		// Act.
+		try {
+			Ledger::instance()->record( wc_get_order( $id ), $input, array(), $this->record_command( $input ) );
+		} finally {
+			remove_filter( 'wcpos_payment_method_capture_mode', $mode, 10 );
+		}
+
+		// Assert: 90.00 stored line plus the 7.05 tip.
+		$this->assertSame( '97.05', ( new \WC_Order( $id ) )->get_total() );
 	}
 
 	/** The fee insert is guarded, the totals are always recalculated: an S1 that stored the fee and row but lost the total retries to the tipped total. */

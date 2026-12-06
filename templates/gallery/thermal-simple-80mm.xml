@@ -101,7 +101,7 @@ star columns with hard-coded widths.
   {{/shipping}}
   {{#discounts}}
   <row>
-    <col width="*">{{i18n.discount}}{{#label}}: {{label}}{{/label}}</col>
+    <col width="*">{{#cashier_label}}{{cashier_label}}{{/cashier_label}}{{^cashier_label}}{{i18n.discount}}{{#label}}: {{label}}{{/label}}{{/cashier_label}}</col>
     <col width="14" align="right">-{{total_display}}</col>
   </row>
   {{/discounts}}

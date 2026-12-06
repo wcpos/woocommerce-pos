@@ -425,6 +425,94 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertTrue( get_role( 'shop_manager' )->has_cap( 'view_woocommerce_pos_costs' ) );
 	}
 
+	/** Upgrading a 2.1 site grants and records the four page permissions. */
+	public function test_version_upgrade_grants_page_permissions_to_pos_roles(): void {
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		$capabilities = array(
+			'view_woocommerce_pos_settings',
+			'view_woocommerce_pos_health',
+			'view_woocommerce_pos_orders_page',
+			'view_woocommerce_pos_customers_page',
+		);
+
+		$activator->single_activate( false, false );
+
+		$marker = get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'];
+		foreach ( $capabilities as $capability ) {
+			foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
+				$this->assertSame( true, get_role( $role )->has_cap( $capability ), $role . ': ' . $capability );
+			}
+			$this->assertSame( '2.2.0', $marker[ $capability ] );
+		}
+	}
+
+	/** Upgrading a 2.1 site grants and records the eleven 2.1.0 rows that are not splits. */
+	public function test_version_upgrade_grants_new_action_rows_to_every_pos_role(): void {
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		$capabilities = array(
+			'apply_woocommerce_pos_discounts',
+			'edit_woocommerce_pos_prices',
+			'apply_woocommerce_pos_coupons',
+			'add_woocommerce_pos_custom_lines',
+			'edit_woocommerce_pos_taxes',
+			'void_woocommerce_pos_sales',
+			'refund_woocommerce_pos_sales',
+			'reopen_woocommerce_pos_sales',
+			'edit_woocommerce_pos_order_status',
+			'view_others_woocommerce_pos_sales',
+			'view_woocommerce_pos_customer_details',
+		);
+
+		$activator->single_activate( false, false );
+
+		$marker = get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'];
+		foreach ( $capabilities as $capability ) {
+			foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
+				$this->assertSame( true, get_role( $role )->has_cap( $capability ), $role . ': ' . $capability );
+			}
+			$this->assertSame( '2.2.0', $marker[ $capability ] );
+		}
+	}
+
+	/**
+	 * A split reaches only the roles that held its parent when a 2.1 site upgrades.
+	 *
+	 * @dataProvider split_rows
+	 *
+	 * @param string $capability Split capability.
+	 * @param string $parent     Capability it was split from.
+	 * @param string $restricted Role the parent is removed from before the upgrade.
+	 */
+	public function test_version_upgrade_keeps_a_restricted_role_restricted_for_each_split( string $capability, string $parent, string $restricted ): void {
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		get_role( $restricted )->remove_cap( $parent );
+
+		$activator->single_activate( false, false );
+
+		$this->assertSame( false, get_role( $restricted )->has_cap( $parent ), $restricted . ': ' . $parent );
+		$this->assertSame( false, get_role( $restricted )->has_cap( $capability ), $restricted . ': ' . $capability );
+		foreach ( array_diff( array( 'administrator', 'shop_manager', 'cashier' ), array( $restricted ) ) as $role ) {
+			$this->assertSame( true, get_role( $role )->has_cap( $capability ), $role . ': ' . $capability );
+		}
+		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'][ $capability ] );
+	}
+
+	/**
+	 * Each 2.1.0 split, its parent, and the role that loses the parent.
+	 *
+	 * @return array<string,array{string,string,string}>
+	 */
+	public function split_rows(): array {
+		return array(
+			'stock'         => array( 'edit_woocommerce_pos_stock', 'edit_products', 'cashier' ),
+			'drawer'        => array( 'open_woocommerce_pos_drawer', 'manage_woocommerce_pos_cash', 'cashier' ),
+			'expected cash' => array( 'view_woocommerce_pos_expected_cash', 'view_woocommerce_pos_reports', 'shop_manager' ),
+		);
+	}
+
 	/** A grant whose marker could not be written is skipped, so a later removal sticks. */
 	public function test_failed_marker_write_cannot_regrant_removed_capability(): void {
 		$activator = new Activator();
@@ -503,19 +591,22 @@ class Test_Activator extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A 2.1 site: roles synced, the marker recording every 2.0.0 capability, no cost grant yet.
+	 * A 2.1 site: roles synced, with no grants or markers yet for the 2.2.0 capabilities.
 	 *
 	 * @param Activator $activator Activator.
 	 */
 	private function arrange_two_point_one_install( Activator $activator ): void {
 		$activator->single_activate( false );
-		foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
-			get_role( $role )->remove_cap( 'view_woocommerce_pos_costs' );
-		}
 		$synced = get_option( self::ROLE_CAPS_SYNCED_OPTION );
-		unset( $synced['_introduced']['view_woocommerce_pos_costs'] );
+		$new_caps = array_keys( $synced['_introduced'], '2.2.0', true );
+		foreach ( $new_caps as $capability ) {
+			unset( $synced['_introduced'][ $capability ] );
+		}
 		foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
-			$synced[ $role ] = array_values( array_diff( $synced[ $role ], array( 'view_woocommerce_pos_costs' ) ) );
+			foreach ( $new_caps as $capability ) {
+				get_role( $role )->remove_cap( $capability );
+			}
+			$synced[ $role ] = array_values( array_diff( $synced[ $role ], $new_caps ) );
 		}
 		update_option( self::ROLE_CAPS_SYNCED_OPTION, $synced );
 		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
@@ -900,6 +991,53 @@ class Test_Activator extends WP_UnitTestCase {
 		);
 	}
 
+	/**
+	 * An \Error from a third-party hook inside the deferred upgrade is logged, not fatal: the
+	 * plugin-version latch is put back so the next request retries, and the lock is released.
+	 *
+	 * @covers ::version_check
+	 */
+	public function test_deferred_upgrade_when_a_hook_throws_error_restores_latch_logs_and_releases_lock(): void {
+		update_option( self::DB_VERSION_OPTION, '2.0.0' );
+
+		$activator     = new Activator();
+		$reflection    = new ReflectionClass( $activator );
+		$version_check = $reflection->getMethod( 'version_check' );
+		$version_check->setAccessible( true );
+		$version_check->invoke( $activator );
+
+		// Armed after version_check() read the schema latch, so the throw lands inside db_upgrade().
+		$throw_error = static function () {
+			throw new \Error( 'Simulated third-party fatal' );
+		};
+		$arm         = static function () use ( $throw_error ): void {
+			add_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, $throw_error );
+		};
+		add_action( 'woocommerce_init', $arm, 9 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+
+		$logged      = array();
+		$capture_log = static function ( bool $enabled, string $message ) use ( &$logged ): bool {
+			$logged[] = $message;
+			return $enabled;
+		};
+		\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		add_filter( 'wcpos_logging', $capture_log, 10, 2 );
+
+		try {
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+		} finally {
+			remove_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, $throw_error );
+			remove_filter( 'wcpos_logging', $capture_log, 10 );
+			\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		}
+
+		$this->assertSame( '2.0.0', get_option( self::DB_VERSION_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+		$failures = array_values( array_filter( $logged, static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS database upgrade failed: Simulated third-party fatal' ) ) );
+		$this->assertCount( 1, $failures );
+		$this->assertStringContainsString( '"exception":"Error"', $failures[0] );
+	}
+
 	/** Both activation and the versioned upgrade install the missing session table, and never a movements table. */
 	public function test_activation_and_upgrade_install_session_table_without_movement_table(): void {
 		global $wpdb;
@@ -1245,6 +1383,46 @@ class Test_Activator extends WP_UnitTestCase {
 		}
 	}
 
+	/** An \Error inside the closure fold's transaction rolls it back, so the request does not go on inside it. */
+	public function test_closure_fold_error_inside_transaction_rolls_back_the_copy(): void {
+		// Arrange.
+		global $wpdb;
+		$fixture  = $this->arrange_schema_nine_with_legacy_closures();
+		$thrown   = false;
+		$throw_on = static function ( $sql ) use ( $fixture, &$thrown ) {
+			if ( ! $thrown && 0 === strpos( $sql, "UPDATE {$fixture['legacy']} SET print_count = print_count -" ) ) {
+				$thrown = true;
+				throw new \Error( 'Simulated third-party fatal' );
+			}
+			return $sql;
+		};
+		$activator = new Activator();
+		try {
+			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, '9' );
+			add_filter( 'query', $throw_on );
+			try {
+				$activator->install_sync_schema();
+				$this->fail( 'Expected the \Error to reach the caller.' );
+			} catch ( \Error $error ) {
+				$this->assertSame( 'Simulated third-party fatal', $error->getMessage() );
+			}
+			remove_filter( 'query', $throw_on );
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table; the id is prepared.
+			$number = $wpdb->get_var( $wpdb->prepare( "SELECT number FROM {$fixture['sessions_table']} WHERE id = %s", $fixture['sessions'][0] ) );
+
+			// Act.
+			$activator->install_sync_schema();
+
+			// Assert.
+			$this->assertNull( $number );
+			$this->assertSame( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_VERSION, get_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION ) );
+			$this->assertSame( 2, ( new \WCPOS\WooCommercePOS\Services\Closure_Store() )->get( $fixture['closures'][0] )['print_count'] );
+		} finally {
+			remove_filter( 'query', $throw_on );
+			$this->restore_closure_schema( $fixture );
+		}
+	}
+
 	/** Both names present (a run stopped after the rename, then the table came back): the run finishes both and latches. */
 	public function test_closure_fold_with_both_legacy_names_finishes_and_latches(): void {
 		// Arrange.
@@ -1400,6 +1578,38 @@ class Test_Activator extends WP_UnitTestCase {
 			remove_filter( 'query', $refuse );
 			remove_filter( 'wcpos_logging', $capture, 10 );
 			$wpdb->suppress_errors( $previous );
+			$this->restore_closure_schema( $fixture );
+		}
+	}
+
+	/** An \Error from the legacy-table probe after the latch write restores the old latch too. */
+	public function test_closure_fold_probe_error_after_latch_write_restores_latch(): void {
+		// Arrange.
+		$fixture = $this->arrange_schema_nine_with_legacy_closures();
+		$latched = false;
+		$break   = static function ( $sql ) use ( $fixture, &$latched ) {
+			$latched = $latched || self::writes_latest_schema_latch( $sql );
+			if ( $latched && false !== strpos( $sql, "SHOW TABLES LIKE '" . $GLOBALS['wpdb']->esc_like( $fixture['legacy'] ) . "'" ) ) {
+				throw new \Error( 'Simulated third-party fatal' );
+			}
+			return $sql;
+		};
+		add_filter( 'query', $break );
+		try {
+			// Act.
+			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, '9' );
+			try {
+				( new Activator() )->install_sync_schema();
+				$this->fail( 'Expected the probe \Error to reach the caller.' );
+			} catch ( \Error $error ) {
+				$this->assertSame( 'Simulated third-party fatal', $error->getMessage() );
+			}
+
+			// Assert.
+			$this->assertTrue( $latched );
+			$this->assertSame( '9', get_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION ) );
+		} finally {
+			remove_filter( 'query', $break );
 			$this->restore_closure_schema( $fixture );
 		}
 	}
@@ -2214,6 +2424,43 @@ class Test_Activator extends WP_UnitTestCase {
 		} finally {
 			remove_filter( 'query', $fail_second );
 			$wpdb->suppress_errors( $previous );
+			$this->restore_movement_schema( $fixture );
+		}
+	}
+
+	/** An \Error at the movement copy's COMMIT rolls the copy back, so the request does not go on inside its transaction. */
+	public function test_movement_fold_error_at_commit_rolls_back_the_copy(): void {
+		// Arrange.
+		global $wpdb;
+		$fixture  = $this->arrange_schema_ten_with_legacy_movements();
+		$copied   = false;
+		$thrown   = false;
+		$throw_on = static function ( $sql ) use ( $fixture, &$copied, &$thrown ) {
+			if ( 0 === strpos( $sql, "UPDATE {$fixture['sessions_table']} SET movements" ) ) {
+				$copied = true;
+			} elseif ( $copied && ! $thrown && 'COMMIT' === $sql ) {
+				$thrown = true;
+				throw new \Error( 'Simulated third-party fatal' );
+			}
+			return $sql;
+		};
+		try {
+			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, '10' );
+			add_filter( 'query', $throw_on );
+			try {
+				// Act.
+				( new Activator() )->install_sync_schema();
+				$this->fail( 'Expected the \Error to reach the caller.' );
+			} catch ( \Error $error ) {
+				$this->assertSame( 'Simulated third-party fatal', $error->getMessage() );
+			}
+			remove_filter( 'query', $throw_on );
+
+			// Assert: read on the same connection, so an open transaction would show its own uncommitted copy.
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table, fixed predicate.
+			$this->assertSame( '0', $wpdb->get_var( "SELECT COUNT(*) FROM {$fixture['sessions_table']} WHERE register_id = '{$fixture['register_id']}' AND movements IS NOT NULL" ) );
+		} finally {
+			remove_filter( 'query', $throw_on );
 			$this->restore_movement_schema( $fixture );
 		}
 	}

@@ -151,6 +151,7 @@ trait Session_Expected_Tests {
 				Session_Figures::for_session( $session )->expected()
 			);
 			$this->assertSame( 2, Session_Figures::for_session( $session )->sales_count() );
+			wp_get_current_user()->add_cap( 'view_woocommerce_pos_expected_cash' );
 			$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/sessions/' . $session['id'] ) );
 			$this->assertSame( 200, $response->get_status() );
 			$this->assertSame( Session_Figures::for_session( $session )->expected(), $response->get_data()['expected'] );

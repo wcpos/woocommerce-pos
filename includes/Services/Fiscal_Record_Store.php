@@ -347,8 +347,9 @@ final class Fiscal_Record_Store {
 	 */
 	public function resolve_document( int $order_id, string $document, ?\WP_REST_Request $request = null ) {
 		if ( preg_match( '/\A(closure|xreport|handover):([0-9a-fA-F-]{36})\z/', $document, $match ) ) {
-			// The X-report and the Z are reports: a cashier counting blind reads neither.
-			if ( ! current_user_can( 'view_woocommerce_pos_reports' ) ) {
+			// The X-report and the Z are reports that carry the expected figures, so they also need
+			// view_woocommerce_pos_expected_cash: a cashier counting blind reads neither.
+			if ( ! current_user_can( 'view_woocommerce_pos_reports' ) || ! current_user_can( 'view_woocommerce_pos_expected_cash' ) ) {
 				return new \WP_Error( 'rest_forbidden', __( 'Sorry, you are not allowed to read register documents.', 'woocommerce-pos' ), array( 'status' => rest_authorization_required_code() ) );
 			}
 			$row = 'closure' === $match[1] ? ( new Closure_Store() )->get( strtolower( $match[2] ) ) : ( new Register_Session_Store() )->get( strtolower( $match[2] ) );

@@ -628,6 +628,7 @@ class Test_Registers_Controller extends WCPOS_REST_Unit_Test_Case {
 	public function test_health_pos_user_receives_diagnostics(): void {
 		$cashier = self::factory()->user->create( array( 'role' => 'subscriber' ) );
 		get_user_by( 'id', $cashier )->add_cap( 'access_woocommerce_pos' );
+		get_user_by( 'id', $cashier )->add_cap( 'view_woocommerce_pos_health' );
 		wp_set_current_user( $cashier );
 		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/registers/health' ) );
 		$this->assertSame( 200, $response->get_status() );
@@ -640,6 +641,29 @@ class Test_Registers_Controller extends WCPOS_REST_Unit_Test_Case {
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
 		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/registers/health' ) );
 		$this->assertSame( 403, $response->get_status() );
+	}
+
+	/** POS access alone does not grant store diagnostics. */
+	public function test_health_without_health_capability_returns_forbidden(): void {
+		$cashier = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		get_user_by( 'id', $cashier )->add_cap( 'access_woocommerce_pos' );
+		wp_set_current_user( $cashier );
+
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/registers/health' ) );
+
+		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( 'rest_forbidden', $response->get_data()['code'] );
+	}
+
+	/** POS access still grants the register list without store diagnostics. */
+	public function test_register_list_does_not_require_health_capability(): void {
+		$cashier = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		get_user_by( 'id', $cashier )->add_cap( 'access_woocommerce_pos' );
+		wp_set_current_user( $cashier );
+
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/registers' ) );
+
+		$this->assertSame( 200, $response->get_status() );
 	}
 
 	/** Health literal is not an item id and is protocol exempt. */

@@ -8,8 +8,8 @@
 namespace WCPOS\WooCommercePOS\Services\Settings;
 
 /**
- * The Checkout Settings Section: receipt mode, email toggles, and POS
- * checkout-page asset dequeues.
+ * The Checkout Settings Section: receipt mode, email toggles, POS
+ * checkout-page asset dequeues, and the store-wide till settings and locks.
  */
 class Checkout_Section extends Abstract_Section {
 	/**
@@ -60,7 +60,54 @@ class Checkout_Section extends Abstract_Section {
 			),
 			'disable_wp_head'   => false,
 			'disable_wp_footer' => false,
+			// Store-wide till settings and locks (roadmap#629). Defaults match the
+			// app's bundled defaults and every lock starts open, so an existing
+			// install changes nothing on a till until the owner sets one.
+			'till_auto_show_receipt'  => true,
+			'till_auto_print_receipt' => false,
+			'till_quick_discounts'    => array( 5, 10, 15 ),
+			'till_locks'              => self::till_lock_defaults(),
 		);
+	}
+
+	/**
+	 * The six till locks, all open. `true` means the store's value is locked.
+	 *
+	 * @return array<string,bool>
+	 */
+	public static function till_lock_defaults(): array {
+		return array(
+			'auto_show_receipt'  => false,
+			'auto_print_receipt' => false,
+			'quick_discounts'    => false,
+			'default_customer'   => false,
+			'currency_format'    => false,
+			'tax_display'        => false,
+		);
+	}
+
+	/**
+	 * Replace the quick discount list whole on PATCH; everything else,
+	 * including the locks, keeps the default recursive merge.
+	 *
+	 * @param array $existing Existing settings view.
+	 * @param array $patch    Incoming partial payload.
+	 *
+	 * @return array
+	 */
+	public function merge( array $existing, array $patch ): array {
+		// WordPress skips validate_callback for null, so null leaves the stored value unchanged.
+		foreach ( array( 'till_auto_show_receipt', 'till_auto_print_receipt', 'till_quick_discounts', 'till_locks' ) as $key ) {
+			if ( ! isset( $patch[ $key ] ) ) {
+				unset( $patch[ $key ] );
+			}
+		}
+
+		if ( \array_key_exists( 'till_quick_discounts', $patch ) ) {
+			unset( $existing['till_quick_discounts'] );
+		}
+
+		return parent::merge( $existing, $patch );
 	}
 
 	/**
@@ -97,6 +144,25 @@ class Checkout_Section extends Abstract_Section {
 		unset( $settings['auto_print_receipt'], $settings['default_gateway'], $settings['gateways'] );
 		if ( \array_key_exists( 'prevent_overselling', $settings ) ) {
 			$settings['prevent_overselling'] = rest_sanitize_boolean( $settings['prevent_overselling'] );
+		}
+		if ( \array_key_exists( 'till_quick_discounts', $settings ) && \is_array( $settings['till_quick_discounts'] ) ) {
+			$settings['till_quick_discounts'] = array_values(
+				array_map(
+					function ( $value ) {
+						return \is_int( $value ) ? $value : round( (float) $value, 2 );
+					},
+					$settings['till_quick_discounts']
+				)
+			);
+		}
+		if ( \array_key_exists( 'till_locks', $settings ) && \is_array( $settings['till_locks'] ) ) {
+			$locks = array();
+			foreach ( array_keys( self::till_lock_defaults() ) as $lock ) {
+				if ( \array_key_exists( $lock, $settings['till_locks'] ) ) {
+					$locks[ $lock ] = (bool) $settings['till_locks'][ $lock ];
+				}
+			}
+			$settings['till_locks'] = $locks;
 		}
 
 		if ( \array_key_exists( 'order_status', $settings ) ) {
@@ -147,6 +213,45 @@ class Checkout_Section extends Abstract_Section {
 			'cashier_emails' => array(
 				'validate_callback' => function ( $param, $request, $key ) {
 					return \is_array( $param );
+				},
+			),
+			'till_auto_show_receipt' => array(
+				'validate_callback' => function ( $param, $request, $key ) {
+					return \is_bool( $param );
+				},
+			),
+			'till_auto_print_receipt' => array(
+				'validate_callback' => function ( $param, $request, $key ) {
+					return \is_bool( $param );
+				},
+			),
+			'till_quick_discounts' => array(
+				'validate_callback' => function ( $param, $request, $key ) {
+					if ( ! \is_array( $param ) || \count( $param ) > 3 ) {
+						return false;
+					}
+					foreach ( $param as $value ) {
+						if ( ! ( \is_int( $value ) || \is_float( $value ) ) || round( (float) $value, 2 ) <= 0 || $value > 100 ) {
+							return false;
+						}
+					}
+
+					return true;
+				},
+			),
+			'till_locks' => array(
+				'validate_callback' => function ( $param, $request, $key ) {
+					if ( ! \is_array( $param ) ) {
+						return false;
+					}
+					$known = self::till_lock_defaults();
+					foreach ( $param as $lock => $value ) {
+						if ( ! \array_key_exists( $lock, $known ) || ! \is_bool( $value ) ) {
+							return false;
+						}
+					}
+
+					return true;
 				},
 			),
 		);

@@ -803,7 +803,8 @@ class Receipt_Data_Builder {
 					'incl' => $coupon_incl,
 					'excl' => $coupon_excl,
 				),
-				$display_incl
+				$display_incl,
+				...( isset( $intent['label'] ) ? array( $label ) : array() )
 			);
 		}
 

@@ -27,6 +27,12 @@ use WCPOS\WooCommercePOS\Tests\Helpers\Ledger_Seed;
 class Test_Closure_Receipts extends WCPOS_REST_Unit_Test_Case {
 	use Closure_Test_Fixture;
 
+	/** The administrator reads register documents, which carry the expected cash. */
+	public function setUp(): void {
+		parent::setUp();
+		wp_get_current_user()->add_cap( 'view_woocommerce_pos_expected_cash' );
+	}
+
 	/** An unreadable restriction must not coerce into an unassigned closure's store. */
 	public function test_document_unreadable_store_restriction_denies_an_unassigned_closure(): void {
 		// Arrange.
@@ -532,10 +538,37 @@ class Test_Closure_Receipts extends WCPOS_REST_Unit_Test_Case {
 			$this->assertSame( 'rest_forbidden', $response->get_data()['code'], $document );
 		}
 		$blind->add_cap( 'view_woocommerce_pos_reports' );
+		$blind->add_cap( 'view_woocommerce_pos_expected_cash' );
 		// wp_set_current_user() is a no-op for the same id; re-set so the cached caps reload.
 		wp_set_current_user( 0 );
 		wp_set_current_user( $blind->ID );
 		$this->assertSame( 200, $this->document( 'closure:' . $row['id'] )->get_status() );
+	}
+
+	/** Register documents carry the expected figures, so reports alone do not read them. */
+	public function test_register_documents_with_reports_without_expected_cash_are_forbidden(): void {
+		// Arrange.
+		$row = ( new Closure_Store() )->create( $this->closure_fields( $this->closure_session(), 3 ) );
+		$open = $this->closure_session( null, 'open' );
+		$reader = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$reader->add_cap( 'access_woocommerce_pos' );
+		$reader->add_cap( 'view_woocommerce_pos_reports' );
+		wp_set_current_user( $reader->ID );
+		$documents = array( 'closure:' . $row['id'], 'xreport:' . $open['id'], 'handover:' . $open['id'] );
+
+		// Act / Assert: reports alone are refused with the existing code.
+		foreach ( $documents as $document ) {
+			$response = $this->document( $document );
+			$this->assertSame( 403, $response->get_status(), $document );
+			$this->assertSame( 'rest_forbidden', $response->get_data()['code'], $document );
+		}
+		$reader->add_cap( 'view_woocommerce_pos_expected_cash' );
+		// wp_set_current_user() is a no-op for the same id; re-set so the cached caps reload.
+		wp_set_current_user( 0 );
+		wp_set_current_user( $reader->ID );
+		foreach ( $documents as $document ) {
+			$this->assertSame( 200, $this->document( $document )->get_status(), $document );
+		}
 	}
 
 	/** Refund counts use captured session payment rows, not orders or pending rows. */
@@ -809,6 +842,7 @@ class Test_Closure_Receipts extends WCPOS_REST_Unit_Test_Case {
 		$user->add_cap( 'manage_woocommerce_pos' );
 		$user->add_cap( 'manage_woocommerce_pos_cash' );
 		$user->add_cap( 'view_woocommerce_pos_reports' );
+		$user->add_cap( 'view_woocommerce_pos_expected_cash' );
 		Templates::set_virtual_template_disabled( Templates::TEMPLATE_PLUGIN_CORE, true, 'closure' );
 		try {
 			$page = $this->render_receipt_page(
@@ -833,6 +867,7 @@ class Test_Closure_Receipts extends WCPOS_REST_Unit_Test_Case {
 		$user->add_cap( 'manage_woocommerce_pos' );
 		$user->add_cap( 'manage_woocommerce_pos_cash' );
 		$user->add_cap( 'view_woocommerce_pos_reports' );
+		$user->add_cap( 'view_woocommerce_pos_expected_cash' );
 		$queries = array();
 		$observe = static function ( $query ) use ( &$queries ) {
 			$queries[] = $query;
@@ -869,6 +904,7 @@ class Test_Closure_Receipts extends WCPOS_REST_Unit_Test_Case {
 		$viewer = wp_set_current_user( self::factory()->user->create() );
 		$viewer->add_cap( 'access_woocommerce_pos' );
 		$viewer->add_cap( 'view_woocommerce_pos_reports' );
+		$viewer->add_cap( 'view_woocommerce_pos_expected_cash' );
 		foreach ( array(
 			'closure:' . $row['id'] => 'Closure 1',
 			'xreport:' . $session['id'] => 'X-report',
@@ -922,6 +958,7 @@ class Test_Closure_Receipts extends WCPOS_REST_Unit_Test_Case {
 		$viewer = wp_set_current_user( self::factory()->user->create() );
 		$viewer->add_cap( 'access_woocommerce_pos' );
 		$viewer->add_cap( 'view_woocommerce_pos_reports' );
+		$viewer->add_cap( 'view_woocommerce_pos_expected_cash' );
 		foreach ( array( '', '/pdf' ) as $suffix ) {
 			$request = $this->wp_rest_get_request( '/wcpos/v2/receipts/0' . $suffix );
 			$request->set_query_params(

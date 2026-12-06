@@ -32,6 +32,7 @@ class Test_Permissions_Stamp extends WCPOS_REST_Unit_Test_Case {
 	/** Restore the store setting and in-memory role state. */
 	public function tearDown(): void {
 		update_option( 'woocommerce_currency', $this->currency );
+		delete_option( 'woocommerce_pos_settings_checkout' );
 		remove_role( 'wcpos_test_deny_role' );
 		wp_set_current_user( 0 );
 		unset( $GLOBALS['wp_user_roles'] );
@@ -97,6 +98,26 @@ class Test_Permissions_Stamp extends WCPOS_REST_Unit_Test_Case {
 		$before = Permissions_Stamp::for_user( $user );
 
 		update_option( 'woocommerce_currency', 'USD' === $this->currency ? 'EUR' : 'USD' );
+
+		$this->assertNotSame( $before, Permissions_Stamp::for_user( $user ) );
+	}
+
+	/** A fresh accessible store reflects a changed till lock. */
+	public function test_stamp_changes_when_a_till_lock_changes(): void {
+		$user   = new WP_User( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$before = Permissions_Stamp::for_user( $user );
+
+		update_option( 'woocommerce_pos_settings_checkout', array( 'till_locks' => array( 'tax_display' => true ) ) );
+
+		$this->assertNotSame( $before, Permissions_Stamp::for_user( $user ) );
+	}
+
+	/** A fresh accessible store reflects changed quick discounts. */
+	public function test_stamp_changes_when_the_quick_discounts_change(): void {
+		$user   = new WP_User( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$before = Permissions_Stamp::for_user( $user );
+
+		update_option( 'woocommerce_pos_settings_checkout', array( 'till_quick_discounts' => array( 25 ) ) );
 
 		$this->assertNotSame( $before, Permissions_Stamp::for_user( $user ) );
 	}

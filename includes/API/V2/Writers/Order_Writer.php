@@ -22,6 +22,7 @@ use WCPOS\WooCommercePOS\Services\Order_Notes;
 use WCPOS\WooCommercePOS\Services\Order_Write_Intent;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
+use WCPOS\WooCommercePOS\Services\Selling_Guard;
 use WCPOS\WooCommercePOS\Services\Settings as SettingsService;
 use WCPOS\WooCommercePOS\Services\Stock_Validator;
 use WCPOS\WooCommercePOS\Sync\Meta_Entry;
@@ -80,6 +81,9 @@ class Order_Writer extends Null_Writer {
 		if ( is_wp_error( $forward ) ) {
 			return $forward;
 		}
+		// A v2 push cannot create a paid sale, so a create is always the open case.
+		$judged    = Selling_Guard::judge_coupons( null, $forward, false );
+		$forward   = $judged['forward'];
 		$meta_data = isset( $payload['meta_data'] ) && is_array( $payload['meta_data'] ) ? $payload['meta_data'] : array();
 		$till_meta = Pos_Order_Audit::till_meta_from_payload( $meta_data );
 		if ( isset( $till_meta['_wcpos_sale_time'] ) ) {
@@ -95,6 +99,7 @@ class Order_Writer extends Null_Writer {
 				'operation' => 'create',
 				'created_gmt' => $created_gmt,
 				'fill_meta' => $till_meta,
+				'selling_refused' => $judged['refused'],
 			),
 		);
 	}
@@ -310,6 +315,32 @@ class Order_Writer extends Null_Writer {
 				$order->set_billing_email( '' );
 				$order->get_data_store()->update( $order );
 			}
+		}
+		$this->report_kept_selling_changes( $id, $context['selling_refused'] ?? array() );
+	}
+
+	/**
+	 * Record each unpermitted selling change kept on a sale that already carries a payment:
+	 * one order note and one POS log line per permission. An open-sale refusal was dropped
+	 * from the forward and is reported in the ack only.
+	 *
+	 * @param int   $id      Order ID.
+	 * @param array $refused Selling_Guard refusals for this push.
+	 */
+	private function report_kept_selling_changes( int $id, array $refused ): void {
+		$kept = array_filter(
+			$refused,
+			static function ( $entry ) {
+				return is_array( $entry ) && ! empty( $entry['kept'] );
+			}
+		);
+		$order = $kept ? wc_get_order( $id ) : null;
+		if ( ! $order instanceof \WC_Order ) {
+			return;
+		}
+		foreach ( $kept as $entry ) {
+			Order_Notes::add_unpermitted_change_note( $order, $entry['message'], get_current_user_id() );
+			Logger::warning( sprintf( 'WCPOS order #%d: %s kept without %s because the sale carries a payment.', $id, $entry['code'], $entry['permission'] ), array( 'order_id' => $id ) );
 		}
 	}
 
@@ -636,6 +667,9 @@ class Order_Writer extends Null_Writer {
 		if ( is_wp_error( $forward ) ) {
 			return $forward;
 		}
+		// Judged before lines_changed(), money_gate() and the coupon recalculation, so they see the stripped forward.
+		$judged  = Selling_Guard::judge_coupons( $order instanceof \WC_Order ? $order : null, $forward, $order ? Ledger::instance()->sale_state( $order )->has_money() : false );
+		$forward = $judged['forward'];
 		$reassignment = array();
 		$sale_day = null;
 		$clear_register = false;
@@ -715,6 +749,7 @@ class Order_Writer extends Null_Writer {
 			'fill_meta' => $fill_meta,
 			'fill_provenance' => $fill_provenance,
 			'provenance_refused' => $provenance_refused,
+			'selling_refused' => $judged['refused'],
 		);
 		if ( null !== $restart_gmt ) {
 			$context['restart_gmt'] = $restart_gmt;

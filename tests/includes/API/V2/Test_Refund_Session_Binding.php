@@ -75,6 +75,7 @@ class Test_Refund_Session_Binding extends WCPOS_REST_Unit_Test_Case {
 		parent::setUp();
 		wp_get_current_user()->add_cap( 'manage_woocommerce_pos_cash' );
 		wp_get_current_user()->add_cap( 'manage_woocommerce_pos_closures' );
+		wp_get_current_user()->add_cap( 'view_woocommerce_pos_expected_cash' );
 		add_action( 'woocommerce_order_refunded', array( Fiscal_Record_Writers::instance(), 'handle_refund' ), 10, 2 );
 		add_action( 'wcpos_refund_allocated', array( Fiscal_Record_Writers::instance(), 'handle_allocation' ), 10, 4 );
 	}

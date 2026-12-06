@@ -3,7 +3,7 @@
  * Plugin Name:       WCPOS – Point of Sale for WooCommerce
  * Plugin URI:        https://wordpress.org/plugins/woocommerce-pos/
  * Description:       A simple front-end for taking WooCommerce orders at the Point of Sale. Requires <a href="http://wordpress.org/plugins/woocommerce/">WooCommerce</a>.
- * Version:           2.0.7
+ * Version:           2.0.8
  * Author:            kilbot
  * Author URI:        http://wcpos.com
  * Text Domain:       woocommerce-pos
@@ -25,7 +25,7 @@ namespace WCPOS\WooCommercePOS;
 
 // Define plugin constants (use define() with checks to avoid conflicts when Pro plugin is active).
 if ( ! \defined( __NAMESPACE__ . '\VERSION' ) ) {
-	\define( __NAMESPACE__ . '\VERSION', '2.0.7' );
+	\define( __NAMESPACE__ . '\VERSION', '2.0.8' );
 }
 
 /*
@@ -45,7 +45,7 @@ API\V2\Ping::maybe_serve();
 if ( ! \defined( __NAMESPACE__ . '\TRANSLATION_VERSION' ) ) {
 	// On next, this is wcpos/translations' moving jsDelivr branch ref, refreshed by the CDN within about 12 hours.
 	// On main, the release workflow replaces it with a CalVer tag; resolve this one-line conflict in main's favour when merging next.
-	\define( __NAMESPACE__ . '\TRANSLATION_VERSION', '2026.11.29' );
+	\define( __NAMESPACE__ . '\TRANSLATION_VERSION', '2026.12.0' );
 }
 if ( ! \defined( __NAMESPACE__ . '\PLUGIN_NAME' ) ) {
 	\define( __NAMESPACE__ . '\PLUGIN_NAME', 'woocommerce-pos' );
@@ -198,8 +198,9 @@ add_action(
  * @return bool
  */
 function woocommerce_pos_is_uncacheable_request( string $request_uri, string $home_path ): bool {
-	$path      = (string) wp_parse_url( $request_uri, PHP_URL_PATH );
-	$home_path = '/' . trim( $home_path, '/' );
+	// Decode both sides so an encoded (/caf%C3%A9) or raw (/café) home path matches either request form.
+	$path      = rawurldecode( (string) wp_parse_url( $request_uri, PHP_URL_PATH ) );
+	$home_path = '/' . trim( rawurldecode( $home_path ), '/' );
 
 	if ( '/' !== $home_path && 0 === stripos( $path, $home_path . '/' ) ) {
 		$path = substr( $path, strlen( $home_path ) );
@@ -208,17 +209,28 @@ function woocommerce_pos_is_uncacheable_request( string $request_uri, string $ho
 	return 1 === preg_match( '#^(wcpos-auth|wcpos-checkout)(/|$)#i', trim( $path, '/' ) );
 }
 
+/**
+ * Check whether the current request must bypass page caching.
+ *
+ * @return bool
+ */
+function woocommerce_pos_current_request_is_uncacheable(): bool {
+	if ( ! isset( $_SERVER['REQUEST_URI'] ) ) {
+		return false;
+	}
+
+	// Not sanitised: sanitize_text_field() strips percent-encoded octets, so an encoded home path would never match.
+	$request_uri = (string) wp_unslash( $_SERVER['REQUEST_URI'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- matched against a fixed pattern only, never output or stored.
+
+	return woocommerce_pos_is_uncacheable_request( $request_uri, (string) wp_parse_url( home_url(), PHP_URL_PATH ) );
+}
+
 // Caching can cause all sorts of issues with the POS, so we attempt to disable caching for POS templates.
 add_action(
 	'plugins_loaded',
 	function (): void {
-		// Check request URI as early as possible.
-		if ( ! isset( $_SERVER['REQUEST_URI'] ) ) {
-			return;
-		}
-
 		// The auth page renders a per-request CSRF state and must never be served from a page cache.
-		if ( woocommerce_pos_is_uncacheable_request( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ), (string) wp_parse_url( home_url(), PHP_URL_PATH ) ) ) {
+		if ( woocommerce_pos_current_request_is_uncacheable() ) {
 			// 1) Hard kill all LSCache features (cache + optimisation).
 			if ( ! \defined( 'LITESPEED_DISABLE_ALL' ) ) {
 				\define( 'LITESPEED_DISABLE_ALL', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- third-party constant.

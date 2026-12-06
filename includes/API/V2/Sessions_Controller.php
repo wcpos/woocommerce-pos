@@ -225,8 +225,8 @@ class Sessions_Controller extends \WP_REST_Controller {
 				// Server-clock boundary of this snapshot (see above); never the device clock.
 				'as_of_gmt' => $as_of_gmt,
 			);
-			// The expected figure and its terms are a report: a cashier counting blind never receives them.
-			if ( current_user_can( 'view_woocommerce_pos_reports' ) ) {
+			// The expected figure and its terms follow the expected-cash permission: a cashier counting blind never receives them.
+			if ( current_user_can( 'view_woocommerce_pos_expected_cash' ) ) {
 				$detail['expected'] = $figures->expected();
 				// The drawer equation's terms, from the snapshot expected() summed, so they add up to its cash.
 				$detail['terms'] = $figures->terms();
@@ -257,7 +257,7 @@ class Sessions_Controller extends \WP_REST_Controller {
 		return new WP_REST_Response( array_map( array( $this, 'visible_row' ), $store->list( Store_Reach::for_request( $request )->narrow( $filtered ) ) ) );
 	}
 
-	/** Keep the count blind: without the report capability a session or movement row omits every figure.
+	/** Keep the count blind: without view_woocommerce_pos_expected_cash a session or movement row omits every figure.
 	 *
 	 * A cashier who saw the floats, the opening variance or the movement amounts and reasons could
 	 * add them up to the expected drawer; approval figures stay blind even when a manager approved.
@@ -267,7 +267,7 @@ class Sessions_Controller extends \WP_REST_Controller {
 	 * @throws \RuntimeException On closure read failure.
 	 */
 	private function visible_row( array $row ): array {
-		if ( ! current_user_can( 'view_woocommerce_pos_reports' ) ) {
+		if ( ! current_user_can( 'view_woocommerce_pos_expected_cash' ) ) {
 			unset( $row['approved_expected'], $row['counted_float'], $row['expected_float'], $row['opening_variance'], $row['amount'], $row['reason'] );
 			if ( ! empty( $row['closure_id'] ) && 'store_switch' === ( ( new Closure_Store() )->get( $row['closure_id'] )['reason'] ?? null ) ) {
 				unset( $row['counted'] );
@@ -417,6 +417,10 @@ class Sessions_Controller extends \WP_REST_Controller {
 		}
 		if ( ! in_array( $request['type'], array( 'paid_in', 'paid_out', 'no_sale', 'void' ), true ) ) {
 			return $this->error( 'rest_invalid_param', 400, 'type' );
+		}
+		// Opening the drawer without a sale is its own permission; voiding one follows the void rules.
+		if ( 'no_sale' === $request['type'] && ! current_user_can( 'open_woocommerce_pos_drawer' ) ) {
+			return new WP_Error( 'wcpos_cannot_open_drawer', __( 'You are not allowed to open the drawer without a sale.', 'woocommerce-pos' ), array( 'status' => 403 ) );
 		}
 		if ( ! Pos_Order_Audit::is_valid_till_value( '_wcpos_sale_time', $request['created_at'] ) ) {
 			return $this->error( 'rest_invalid_param', 400, 'created_at' );

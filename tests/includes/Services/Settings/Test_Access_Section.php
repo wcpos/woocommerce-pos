@@ -445,6 +445,37 @@ class Test_Access_Section extends WP_UnitTestCase {
 		}
 	}
 
+	/** Administrators retain permission to use the POS. */
+	public function test_write_keeps_administrator_access_woocommerce_pos(): void {
+		$administrator = get_role( 'administrator' );
+		try {
+			$result = $this->section->write(
+				array( 'administrator' => array( 'capabilities' => array( 'wcpos' => array( 'access_woocommerce_pos' => false ) ) ) )
+			);
+
+			$this->assertIsArray( $result );
+			$this->assertTrue( $administrator->has_cap( 'access_woocommerce_pos' ) );
+		} finally {
+			$administrator->add_cap( 'access_woocommerce_pos' );
+		}
+	}
+
+	/** A locked capability can still be restored to the administrator. */
+	public function test_write_grants_a_locked_capability_back_to_administrator(): void {
+		$administrator = get_role( 'administrator' );
+		$administrator->remove_cap( 'access_woocommerce_pos' );
+		try {
+			$result = $this->section->write(
+				array( 'administrator' => array( 'capabilities' => array( 'wcpos' => array( 'access_woocommerce_pos' => true ) ) ) )
+			);
+
+			$this->assertIsArray( $result );
+			$this->assertTrue( $administrator->has_cap( 'access_woocommerce_pos' ) );
+		} finally {
+			$administrator->add_cap( 'access_woocommerce_pos' );
+		}
+	}
+
 	/**
 	 * Without edit_users + promote_users, write() refuses with a 403 WP_Error
 	 * and mutates nothing.

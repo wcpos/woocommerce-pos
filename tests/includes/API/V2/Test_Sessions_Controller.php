@@ -53,12 +53,14 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
-	/** Install owners and grant cash management. */
+	/** Install owners and grant cash management, the expected cash and the no-sale drawer. */
 	public function setUp(): void {
 		parent::setUp();
 		$this->sale_sequence = get_option( 'wcpos_fiscal_sequence_sale', null );
 		( new Register_Session_Store() )->install();
 		wp_get_current_user()->add_cap( 'manage_woocommerce_pos_cash' );
+		wp_get_current_user()->add_cap( 'view_woocommerce_pos_expected_cash' );
+		wp_get_current_user()->add_cap( 'open_woocommerce_pos_drawer' );
 	}
 
 	/** Dispatch a v2 write.
@@ -974,7 +976,7 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 		$reader->add_cap( 'access_woocommerce_pos' );
 		wp_set_current_user( $reader->ID );
 		foreach ( array( false, true ) as $can_report ) {
-			wp_get_current_user()->add_cap( 'view_woocommerce_pos_reports', $can_report );
+			wp_get_current_user()->add_cap( 'view_woocommerce_pos_expected_cash', $can_report );
 			// Act.
 			$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/sessions/' . $id ) );
 			// Assert.
@@ -1161,7 +1163,7 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $refund->get_id(), $data['refunds'][0]['id'] );
 		$this->assertNull( $data['refunds'][0]['allocation_version'] );
 		$this->assertArrayNotHasKey( 'expected', $data );
-		wp_get_current_user()->add_cap( 'view_woocommerce_pos_reports' );
+		wp_get_current_user()->add_cap( 'view_woocommerce_pos_expected_cash' );
 		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/sessions/' . $id ) );
 		$this->assertSame( 500, $response->get_status() );
 		$this->assertSame( 'wcpos_session_read_failed', $response->get_data()['code'] );
@@ -1447,6 +1449,115 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array( '100.0000', '95.0000', '5.0000' ), array( $opened['counted_float'], $opened['expected_float'], $opened['opening_variance'] ) );
 		$this->assertSame( array( '20.0000', 'Change' ), array( $seen['movements'][0]['amount'], $seen['movements'][0]['reason'] ) );
 		$this->assertSame( array( 'cash' => '120.0000' ), $seen['detail']['expected'] );
+	}
+
+	/** A cashier who may read reports but not the expected cash still counts blind. */
+	public function test_blind_count_reports_without_expected_cash_omit_figures(): void {
+		// Arrange.
+		list( $session_id ) = $this->session_with_committed_void();
+		$cashier = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$cashier->add_cap( 'access_woocommerce_pos' );
+		$cashier->add_cap( 'manage_woocommerce_pos_cash' );
+		$cashier->add_cap( 'view_woocommerce_pos_reports' );
+		wp_set_current_user( $cashier->ID );
+
+		// Act.
+		$seen = $this->till_responses( $session_id );
+
+		// Assert.
+		foreach ( $seen['sessions'] as $row ) {
+			$this->assert_keys( array_diff( self::SESSION_KEYS, self::BLIND_KEYS ), $row );
+		}
+		foreach ( $seen['movements'] as $row ) {
+			$this->assert_keys( array_diff( self::MOVEMENT_KEYS, self::BLIND_KEYS ), $row );
+		}
+		$this->assert_keys( array_merge( array_diff( self::SESSION_KEYS, self::BLIND_KEYS ), self::DETAIL_KEYS ), $seen['detail'] );
+	}
+
+	/** The expected cash permission alone shows every figure, the detail's expected drawer and terms included. */
+	public function test_blind_count_expected_cash_without_reports_carries_every_figure(): void {
+		// Arrange.
+		list( $session_id ) = $this->session_with_committed_void();
+		$cashier = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$cashier->add_cap( 'access_woocommerce_pos' );
+		$cashier->add_cap( 'manage_woocommerce_pos_cash' );
+		$cashier->add_cap( 'view_woocommerce_pos_expected_cash' );
+		wp_set_current_user( $cashier->ID );
+
+		// Act.
+		$seen = $this->till_responses( $session_id );
+
+		// Assert.
+		foreach ( $seen['sessions'] as $row ) {
+			$this->assert_keys( self::SESSION_KEYS, $row );
+		}
+		foreach ( $seen['movements'] as $row ) {
+			$this->assert_keys( self::MOVEMENT_KEYS, $row );
+		}
+		$this->assert_keys( array_merge( self::SESSION_KEYS, self::DETAIL_KEYS, array( 'expected', 'terms' ) ), $seen['detail'] );
+		$this->assertSame( array( 'cash' => '120.0000' ), $seen['detail']['expected'] );
+		$this->assertSame( array( '20.0000', 'Change' ), array( $seen['movements'][0]['amount'], $seen['movements'][0]['reason'] ) );
+	}
+
+	/** Opening the drawer without a sale needs its own permission; paid in and paid out do not. */
+	public function test_no_sale_without_drawer_capability_is_refused_and_stores_nothing(): void {
+		// Arrange.
+		$session_id = $this->post( 'sessions', $this->fields() )->get_data()['id'];
+		$cashier = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$cashier->add_cap( 'access_woocommerce_pos' );
+		$cashier->add_cap( 'manage_woocommerce_pos_cash' );
+		wp_set_current_user( $cashier->ID );
+
+		// Act.
+		$refused = $this->post(
+			'movements',
+			array(
+				'id' => wp_generate_uuid4(),
+				'session_id' => $session_id,
+				'type' => 'no_sale',
+				'amount' => '0',
+				'reason' => 'Change for a customer',
+				'created_at' => '2026-09-11T10:00:00Z',
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 403, $refused->get_status() );
+		$this->assertSame( 'wcpos_cannot_open_drawer', $refused->get_data()['code'] );
+		$this->assertSame( array(), ( new Cash_Movement_Store() )->list( $session_id ) );
+		$this->movement( $session_id, 'paid_in', '20', 'Float top-up' );
+		$this->movement( $session_id, 'paid_out', '5', 'Milk' );
+		$types = array_column( ( new Cash_Movement_Store() )->list( $session_id ), 'type' );
+		sort( $types );
+		$this->assertSame( array( 'paid_in', 'paid_out' ), $types );
+	}
+
+	/** With the cash and drawer permissions a no-sale is recorded. */
+	public function test_no_sale_with_drawer_capability_is_recorded(): void {
+		// Arrange.
+		$session_id = $this->post( 'sessions', $this->fields() )->get_data()['id'];
+		$cashier = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$cashier->add_cap( 'access_woocommerce_pos' );
+		$cashier->add_cap( 'manage_woocommerce_pos_cash' );
+		$cashier->add_cap( 'open_woocommerce_pos_drawer' );
+		wp_set_current_user( $cashier->ID );
+
+		// Act.
+		$response = $this->post(
+			'movements',
+			array(
+				'id' => wp_generate_uuid4(),
+				'session_id' => $session_id,
+				'type' => 'no_sale',
+				'amount' => '0',
+				'reason' => 'Change for a customer',
+				'created_at' => '2026-09-11T10:00:00Z',
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status() );
+		$this->assertSame( array( 'no_sale' ), array_column( ( new Cash_Movement_Store() )->list( $session_id ), 'type' ) );
 	}
 
 	/** Post one movement on a session and return its id.
@@ -1853,7 +1964,7 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 			)
 		);
 		$cashier = wp_get_current_user();
-		$cashier->add_cap( 'view_woocommerce_pos_reports', false );
+		$cashier->add_cap( 'view_woocommerce_pos_expected_cash', false );
 		$manager = self::factory()->user->create_and_get(
 			array(
 				'role' => 'subscriber',
@@ -1904,7 +2015,7 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertArrayNotHasKey( 'approved_expected', $response->get_data() );
 		$this->assertSame( array( 'cash' => '100.0000' ), ( new Register_Session_Store() )->get( $id )['approved_expected'] );
 		foreach ( array( false, true ) as $reports ) {
-			$cashier->add_cap( 'view_woocommerce_pos_reports', $reports );
+			$cashier->add_cap( 'view_woocommerce_pos_expected_cash', $reports );
 			$responses = array( $this->post( 'sessions', array( 'id' => $id ) ) );
 			foreach ( array( 'sessions/' . $id, 'sessions' ) as $resource ) {
 				$responses[] = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/' . $resource ) );

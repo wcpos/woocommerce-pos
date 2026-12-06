@@ -224,7 +224,7 @@ class Access_Section implements Settings_Section_Interface {
 	 * this mirrors the single-role update semantics of the original REST
 	 * controller.
 	 *
-	 * The administrator read and manage_woocommerce_pos capabilities are never removed.
+	 * The administrator's read capability and capabilities in Permission_Registry::ADMINISTRATOR_ROWS are never removed.
 	 *
 	 * @param array $settings Incoming payload keyed by role slug.
 	 *
@@ -279,14 +279,20 @@ class Access_Section implements Settings_Section_Interface {
 				$flattened_caps = array_intersect_key( $flattened_caps, array_flip( $allowed_caps ) );
 				$flattened_caps = array_map( 'wp_validate_boolean', $flattened_caps );
 
+				$locked = array();
+				foreach ( Permission_Registry::entries() as $entry ) {
+					if ( in_array( $entry['row'], Permission_Registry::ADMINISTRATOR_ROWS, true ) ) {
+						$locked[] = $entry['capability'];
+					}
+				}
+
 				// Apply each allowed capability grant/revoke.
 				foreach ( $flattened_caps as $cap => $grant ) {
 					// Sanity check: administrator role must always keep the `read` capability.
 					if ( 'administrator' === $slug && 'read' === $cap ) {
 						continue;
 					}
-					// Administrators must retain access to capability management.
-					if ( 'administrator' === $slug && 'manage_woocommerce_pos' === $cap && ! $grant ) {
+					if ( 'administrator' === $slug && ! $grant && in_array( $cap, $locked, true ) ) {
 						continue;
 					}
 					if ( $grant ) {

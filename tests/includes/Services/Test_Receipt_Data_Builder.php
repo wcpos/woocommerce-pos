@@ -47,6 +47,7 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 		);
 		$user->add_cap( 'access_woocommerce_pos' );
 		$user->add_cap( 'view_woocommerce_pos_reports' );
+		$user->add_cap( 'view_woocommerce_pos_expected_cash' );
 		wp_set_current_user( $user->ID );
 
 		$data = ( new Fiscal_Record_Store() )->resolve_document( 0, 'handover:' . $session['id'] );
@@ -2873,6 +2874,7 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 		foreach ( $payload['discounts'] as $discount ) {
 			$this->assertArrayHasKey( 'code', $discount );
 			$this->assertArrayHasKey( 'discount_type', $discount );
+			$this->assertSame( '', $discount['cashier_label'] );
 			$this->assertArrayNotHasKey( 'codes', $discount );
 		}
 
@@ -2952,6 +2954,32 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 
 		$this->assertSame( 'fixed_cart', $payload['discounts'][0]['discount_type'] );
 		$this->assertSame( 'Discount', $payload['discounts'][0]['label'] );
+		$this->assertSame( '', $payload['discounts'][0]['cashier_label'] );
+	}
+
+	public function test_build_labelled_fixed_discount_exposes_cashier_label(): void {
+		$order = wc_create_order();
+		$item = new \WC_Order_Item_Coupon();
+		$item->set_code( 'pos-discount' );
+		$item->add_meta_data( '_wcpos_quick_discount', array( 'discount_type' => 'fixed_cart', 'amount' => '10', 'label' => 'Staff discount' ) );
+		$order->add_item( $item );
+		$order->save();
+
+		$payload = $this->builder->build( $order, 'live' );
+		$this->assertSame( 'Staff discount', $payload['discounts'][0]['cashier_label'] );
+	}
+
+	public function test_build_labelled_percent_discount_includes_rate_in_cashier_label(): void {
+		$order = wc_create_order();
+		$item = new \WC_Order_Item_Coupon();
+		$item->set_code( 'pos-discount' );
+		$item->add_meta_data( '_wcpos_quick_discount', array( 'discount_type' => 'percent', 'amount' => '10', 'label' => 'Staff discount' ) );
+		$order->add_item( $item );
+		$order->save();
+
+		$payload = $this->builder->build( $order, 'live' );
+		$this->assertSame( 'Staff discount (10%)', $payload['discounts'][0]['cashier_label'] );
+		$this->assertSame( $payload['discounts'][0]['label'], $payload['discounts'][0]['cashier_label'] );
 	}
 
 	public function test_build_virtual_discounts_use_cashier_label(): void {

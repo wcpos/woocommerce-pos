@@ -55,7 +55,7 @@ class Registers_Controller extends WP_REST_Controller {
 				$endpoints[] = array(
 					'methods' => $method,
 					'callback' => array( $this, $callback ),
-					'permission_callback' => array( $this, 'registers_permissions_check' ),
+					'permission_callback' => array( $this, 'get_health' === $callback ? 'health_permissions_check' : 'registers_permissions_check' ),
 				);
 			}
 			$endpoints['schema'] = array( $this, '/' . $this->rest_base . '/health' === $route ? 'get_health_schema' : 'get_public_item_schema' );
@@ -77,6 +77,19 @@ class Registers_Controller extends WP_REST_Controller {
 	public function registers_permissions_check( $request ) {
 		$capability = in_array( $request->get_method(), array( 'POST', 'PATCH', 'DELETE' ), true ) ? 'manage_woocommerce_pos' : 'access_woocommerce_pos';
 		return current_user_can( $capability ) ? true : new WP_Error( 'rest_forbidden', __( 'Sorry, you cannot access registers.', 'woocommerce-pos' ), array( 'status' => rest_authorization_required_code() ) );
+	}
+
+	/**
+	 * Require POS access and permission to view store health.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return bool|WP_Error
+	 */
+	public function health_permissions_check( $request ) {
+		if ( current_user_can( 'access_woocommerce_pos' ) && current_user_can( 'view_woocommerce_pos_health' ) ) {
+			return true;
+		}
+		return new WP_Error( 'rest_forbidden', __( 'Sorry, you cannot view store health.', 'woocommerce-pos' ), array( 'status' => rest_authorization_required_code() ) );
 	}
 
 	/**
