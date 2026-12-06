@@ -258,6 +258,7 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 			'checkout',
 			array(
 				'till_auto_show_receipt' => false,
+				'till_auto_print_receipt' => true,
 				'till_quick_discounts'   => array( 7.5 ),
 				'till_locks'             => array( 'quick_discounts' => true ),
 			)
@@ -266,6 +267,7 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 		try {
 			$store = new Store();
 			$this->assertFalse( $store->get_auto_show_receipt() );
+			$this->assertTrue( $store->get_auto_print_receipt() );
 			$this->assertSame( array( 7.5 ), $store->get_quick_discounts() );
 			$this->assertSame(
 				array(

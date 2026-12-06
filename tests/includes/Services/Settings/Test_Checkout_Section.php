@@ -192,6 +192,23 @@ class Test_Checkout_Section extends WP_UnitTestCase {
 		$this->assertSame( array( 12.35 ), $stored['till_quick_discounts'] );
 	}
 
+	/** Merging null till settings preserves their stored values. */
+	public function test_till_settings_null_patch_keeps_stored_values(): void {
+		$section = new Checkout_Section();
+		$fields  = array(
+			'till_auto_show_receipt'  => false,
+			'till_auto_print_receipt' => true,
+			'till_quick_discounts'    => array( 20 ),
+			'till_locks'              => array( 'quick_discounts' => true ),
+		);
+		$section->write( $fields );
+		$merged = $section->merge( $section->read(), array_fill_keys( array_keys( $fields ), null ) );
+
+		foreach ( $fields as $key => $value ) {
+			$this->assertSame( $value, $merged[ $key ], $key );
+		}
+	}
+
 	/**
 	 * A patch of one lock leaves the other five as they were.
 	 */

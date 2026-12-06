@@ -96,6 +96,13 @@ class Checkout_Section extends Abstract_Section {
 	 * @return array
 	 */
 	public function merge( array $existing, array $patch ): array {
+		// WordPress skips validate_callback for null, so null leaves the stored value unchanged.
+		foreach ( array( 'till_auto_show_receipt', 'till_auto_print_receipt', 'till_quick_discounts', 'till_locks' ) as $key ) {
+			if ( ! isset( $patch[ $key ] ) ) {
+				unset( $patch[ $key ] );
+			}
+		}
+
 		if ( \array_key_exists( 'till_quick_discounts', $patch ) ) {
 			unset( $existing['till_quick_discounts'] );
 		}
@@ -224,7 +231,7 @@ class Checkout_Section extends Abstract_Section {
 						return false;
 					}
 					foreach ( $param as $value ) {
-						if ( ! ( \is_int( $value ) || \is_float( $value ) ) || $value <= 0 || $value > 100 ) {
+						if ( ! ( \is_int( $value ) || \is_float( $value ) ) || round( (float) $value, 2 ) <= 0 || $value > 100 ) {
 							return false;
 						}
 					}
