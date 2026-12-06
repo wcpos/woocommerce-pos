@@ -64,7 +64,8 @@ final class Selling_Guard {
 			}
 			$code_key = Quick_Discount::set_key( $code, null );
 			if ( null === $intent ) {
-				if ( isset( $stored_codes[ $code_key ] ) ) {
+				// Only a stored store coupon is exempt; a quick discount's code does not represent a store coupon.
+				if ( isset( $stored_codes[ $code_key ] ) && ! isset( $stored_quick[ $code_key ] ) ) {
 					continue;
 				}
 				$cap     = self::COUPONS;

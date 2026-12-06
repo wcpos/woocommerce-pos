@@ -204,26 +204,39 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$order_id = $this->make_order( 'pos-open', 2 );
 		$item_id  = array_key_first( wc_get_order( $order_id )->get_items() );
 		$this->deny( 'apply_woocommerce_pos_discounts' );
+		$logged  = array();
+		$capture = static function ( $enabled, $message ) use ( &$logged ) {
+			$logged[] = $message;
+			return $enabled;
+		};
+		add_filter( 'wcpos_logging', $capture, 10, 2 );
 
 		// Act.
-		$response = $this->push_coupons(
-			$order_id,
-			array( $this->quick_line( '2' ) ),
-			array(
-				'line_items' => array(
-					array(
-						'id'       => $item_id,
-						'quantity' => 3,
+		try {
+			$response = $this->push_coupons(
+				$order_id,
+				array( $this->quick_line( '2' ) ),
+				array(
+					'line_items' => array(
+						array(
+							'id'       => $item_id,
+							'quantity' => 3,
+						),
 					),
-				),
-			)
-		);
+				)
+			);
+		} finally {
+			remove_filter( 'wcpos_logging', $capture, 10 );
+		}
 
 		// Assert.
 		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
 		$this->assertSame( 3, wc_get_order( $order_id )->get_item( $item_id )->get_quantity() );
 		$this->assertSame( array(), $this->coupons( $order_id ) );
 		$this->assertSame( array( $this->refusal( 'apply_woocommerce_pos_discounts', false ) ), $response->get_data()['refused'] );
+		$this->assertCount( 0, $this->notes_starting( $order_id, 'Kept without permission' ) );
+		$lines = wp_json_encode( $logged );
+		$this->assertStringNotContainsString( 'not_permitted', $lines, 'Logged: ' . $lines );
 	}
 
 	public function test_selling_coupon_open_sale_without_permission_keeps_the_permitted_discount(): void {
@@ -243,6 +256,37 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '2', Quick_Discount::intent_from_item( $coupons[0] )['amount'] );
 		$this->assertSame( '18.00', wc_get_order( $order_id )->get_total() );
 		$this->assertSame( array( $this->refusal( 'apply_woocommerce_pos_coupons', false ) ), $response->get_data()['refused'] );
+	}
+
+	public function test_selling_coupon_on_a_stored_quick_discount_code_without_permission_is_refused(): void {
+		// Arrange.
+		$order_id = $this->make_order( 'pos-open', 2 );
+		$this->seed_discount( $order_id, '1' );
+		$coupon = new WC_Coupon();
+		$coupon->set_code( 'pos-discount' );
+		$coupon->set_discount_type( 'fixed_cart' );
+		$coupon->set_amount( 15 );
+		$coupon->save();
+		$this->deny( 'apply_woocommerce_pos_coupons' );
+		$this->deny( 'apply_woocommerce_pos_discounts' );
+
+		// Swapping the stored quick discount for a coupon under its code: the removal needs no permission, the coupon is refused.
+		// Act.
+		$response = $this->push_coupons(
+			$order_id,
+			array(
+				array(
+					'code'          => 'pos-discount',
+					'discount_type' => 'percent',
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( 'apply_woocommerce_pos_coupons', false ) ), $response->get_data()['refused'] );
+		$this->assertSame( '20.00', wc_get_order( $order_id )->get_total() );
+		$this->assertSame( array(), $this->coupons( $order_id ) );
 	}
 
 	public function test_selling_discount_change_without_permission_restores_the_stored_discount(): void {
