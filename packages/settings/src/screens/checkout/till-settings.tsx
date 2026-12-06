@@ -30,7 +30,7 @@ const DEFAULT_QUICK_DISCOUNTS = [5, 10, 15];
 /** The server keeps at most three quick discount keys. */
 const QUICK_DISCOUNT_SLOTS = 3;
 
-type Mutate = (data: Record<string, any>) => void;
+type Mutate = ReturnType<typeof useSettingsApi>['mutate'];
 
 /**
  * Rounds to 2 decimals. Going through 12 significant digits first keeps 12.345 at 12.35,
@@ -50,14 +50,20 @@ function QuickDiscounts({ stored, mutate }: { stored: number[]; mutate: Mutate }
 	const storedKey = stored.join(',');
 	const [inputs, setInputs] = React.useState<string[]>(() => toInputs(storedKey));
 	const [invalid, setInvalid] = React.useState<number[]>([]);
+	const invalidId = React.useId();
+	const [settledSaves, setSettledSaves] = React.useState(0);
+	// Don't replace a typing owner's draft or show an optimistic array merge.
+	const editedSinceBlur = React.useRef(false);
+	const listSaveInFlight = React.useRef(false);
 
-	// A new stored list (a save landed) replaces the inputs.
 	React.useEffect(() => {
+		if (editedSinceBlur.current || listSaveInFlight.current) return;
 		setInputs(toInputs(storedKey));
 		setInvalid([]);
-	}, [storedKey]);
+	}, [storedKey, settledSaves]);
 
 	const handleBlur = () => {
+		editedSinceBlur.current = false;
 		const filled = inputs
 			.map((value, index) => ({ index, value: value.trim() }))
 			.filter(({ value }) => value !== '');
@@ -73,7 +79,16 @@ function QuickDiscounts({ stored, mutate }: { stored: number[]; mutate: Mutate }
 
 		const list = filled.map(({ value }) => roundToCents(Number(value)));
 		if (list.join(',') !== storedKey) {
-			mutate({ till_quick_discounts: list });
+			listSaveInFlight.current = true;
+			mutate(
+				{ till_quick_discounts: list },
+				{
+					onSettled: () => {
+						listSaveInFlight.current = false;
+						setSettledSaves((count) => count + 1);
+					},
+				}
+			);
 		}
 	};
 
@@ -85,10 +100,12 @@ function QuickDiscounts({ stored, mutate }: { stored: number[]; mutate: Mutate }
 						<div className="wcpos:w-14">
 							<TextInput
 								aria-label={t('checkout.till_quick_discount_key', { number: index + 1 })}
+								aria-describedby={invalid.includes(index) ? invalidId : undefined}
 								inputMode="decimal"
 								value={value}
 								error={invalid.includes(index)}
 								onChange={(event) => {
+									editedSinceBlur.current = true;
 									const next = [...inputs];
 									next[index] = event.target.value;
 									setInputs(next);
@@ -101,7 +118,7 @@ function QuickDiscounts({ stored, mutate }: { stored: number[]; mutate: Mutate }
 				))}
 			</div>
 			{invalid.length > 0 && (
-				<div className="wcpos:mt-1 wcpos:text-xs wcpos:text-gray-500">
+				<div id={invalidId} role="alert" className="wcpos:mt-1 wcpos:text-xs wcpos:text-gray-500">
 					{t('checkout.till_quick_discounts_invalid')}
 				</div>
 			)}
