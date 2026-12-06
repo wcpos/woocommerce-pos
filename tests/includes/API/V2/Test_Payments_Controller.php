@@ -19,6 +19,7 @@ use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
 use WCPOS\WooCommercePOS\Services\Session_Figures;
+use WCPOS\WooCommercePOS\Sync\Order_Serializer;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WCPOS\WooCommercePOS\Tests\Helpers\Money_Route_Envelope;
 use WCPOS\WooCommercePOS\Tests\Helpers\Ledger_Seed;
@@ -2925,6 +2926,118 @@ class Test_Payments_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 'wcpos_revision_stale', $stale->get_data()['code'] );
 		$this->assertSame( 200, $current->get_status(), wp_json_encode( $current->get_data() ) );
 		$this->assertSame( 'failed', $current->get_data()['payment']['status'] );
+	}
+
+	/** A refusal on an order without a ledger leaves the till's revision usable. */
+	public function test_a_refused_intent_on_an_order_without_a_ledger_keeps_its_revision(): void {
+		// Arrange.
+		$this->use_route_handler();
+		Route_Handler::$intent_errors = array( new \WP_Error( 'wcpos_provider_error', 'Declined', array( 'status' => 502 ) ) );
+		$order   = $this->create_pos_order();
+		$payment = $this->payment( 'pos_cash', '92.95' );
+		$before  = Order_Serializer::current_state( $order->get_id() );
+		$context = array( 'reader' => 'reader-1' );
+
+		// Act.
+		$body     = $this->envelope( $order, array( 'payment' => $payment, 'context' => $context ) );
+		$declined = $this->command( $this->payment_path( $order, $payment['id'] ) . '/intent', $body );
+		$after    = Order_Serializer::current_state( $order->get_id() );
+
+		// Assert.
+		$this->assertSame( 502, $declined->get_status(), wp_json_encode( $declined->get_data() ) );
+		$this->assertSame( null, $this->stored_meta( $order->get_id(), Ledger::META_KEY ) );
+		$this->assertSame( $before['revision'], $after['revision'], wp_json_encode( Order_Serializer::canonical_diff( $before['document'], $after['document'] ) ) );
+
+		$second = $this->payment( 'pos_cash', '92.95' );
+		$body   = array( 'command_id' => wp_generate_uuid4(), 'revision' => $before['revision'], 'payment' => $second, 'context' => $context );
+		$next   = $this->command( $this->payment_path( $order, $second['id'] ) . '/intent', $body );
+		$this->assertSame( 200, $next->get_status(), wp_json_encode( $next->get_data() ) );
+		$this->assertSame( 'pending', $next->get_data()['payment']['status'], wp_json_encode( $next->get_data() ) );
+	}
+
+	/** Refusing the next leg of a split leaves the recorded cash leg and revision alone. */
+	public function test_a_refused_intent_beside_a_recorded_payment_keeps_its_revision(): void {
+		// Arrange.
+		$order    = $this->create_pos_order();
+		$recorded = $this->record( $order, $this->payment( 'pos_cash', '20.00', array( 'tendered' => '20.00' ) ) );
+		$this->assertSame( 200, $recorded->get_status(), wp_json_encode( $recorded->get_data() ) );
+		$before = Order_Serializer::current_state( $order->get_id() );
+		$meta   = $this->stored_meta( $order->get_id(), Ledger::META_KEY );
+		$this->use_route_handler();
+		Route_Handler::$intent_errors = array( new \WP_Error( 'wcpos_provider_error', 'Declined', array( 'status' => 502 ) ) );
+		$payment = $this->payment( 'pos_cash', '72.95' );
+		$body    = $this->envelope( $order, array( 'payment' => $payment, 'context' => array( 'reader' => 'reader-1' ) ) );
+
+		// Act.
+		$declined = $this->command( $this->payment_path( $order, $payment['id'] ) . '/intent', $body );
+		$after    = Order_Serializer::current_state( $order->get_id() );
+
+		// Assert.
+		$this->assertSame( 502, $declined->get_status(), wp_json_encode( $declined->get_data() ) );
+		$this->assertSame( $meta, $this->stored_meta( $order->get_id(), Ledger::META_KEY ) );
+		$this->assertSame( $before['revision'], $after['revision'], wp_json_encode( Order_Serializer::canonical_diff( $before['document'], $after['document'] ) ) );
+	}
+
+	/** An existing empty ledger is part of the revision the till holds. */
+	public function test_a_refused_intent_keeps_an_empty_ledger_the_order_already_had(): void {
+		// Arrange.
+		$this->use_route_handler();
+		Route_Handler::$intent_errors = array( new \WP_Error( 'wcpos_provider_error', 'Declined', array( 'status' => 502 ) ) );
+		$order = $this->create_pos_order();
+		$order->update_meta_data( Ledger::META_KEY, '{"schema":1,"payments":[]}' );
+		$order->save();
+		$order   = wc_get_order( $order->get_id() );
+		$before  = Order_Serializer::current_state( $order->get_id() );
+		$payment = $this->payment( 'pos_cash', '92.95' );
+		$body    = $this->envelope( $order, array( 'payment' => $payment, 'context' => array( 'reader' => 'reader-1' ) ) );
+
+		// Act.
+		$declined = $this->command( $this->payment_path( $order, $payment['id'] ) . '/intent', $body );
+		$after    = Order_Serializer::current_state( $order->get_id() );
+
+		// Assert.
+		$this->assertSame( 502, $declined->get_status(), wp_json_encode( $declined->get_data() ) );
+		$this->assertSame( array( 'schema' => 1, 'payments' => array() ), $this->stored_meta( $order->get_id(), Ledger::META_KEY ) );
+		$this->assertSame( $before['revision'], $after['revision'], wp_json_encode( Order_Serializer::canonical_diff( $before['document'], $after['document'] ) ) );
+	}
+
+	/** A timeout leaves one pending leg: a fresh command can resume it, not start another. */
+	public function test_an_unanswered_intent_resumes_on_the_current_revision_with_one_row(): void {
+		// Arrange.
+		$this->use_route_handler();
+		Route_Handler::$intent_errors = array( new \WP_Error( 'wcpos_provider_timeout', 'No answer', array( 'status' => 504, 'indeterminate' => true ) ) );
+		$order   = $this->create_pos_order();
+		$payment = $this->payment( 'pos_cash', '92.95' );
+		$path    = $this->payment_path( $order, $payment['id'] ) . '/intent';
+		$body    = $this->envelope( $order, array( 'payment' => $payment, 'context' => array( 'reader' => 'reader-1' ) ) );
+
+		// Act: a new command on the old revision cannot resume the unanswered intent.
+		$lost = $this->command( $path, $body );
+		$body['command_id'] = wp_generate_uuid4();
+		$stale = $this->command( $path, $body );
+
+		// Assert.
+		$this->assertSame( 504, $lost->get_status(), wp_json_encode( $lost->get_data() ) );
+		$this->assertSame( 'pending', $this->stored_row( $order->get_id(), $payment['id'] )['status'], wp_json_encode( $lost->get_data() ) );
+		$this->assertSame( 409, $stale->get_status(), wp_json_encode( $stale->get_data() ) );
+		$this->assertSame( 'wcpos_revision_stale', $stale->get_data()['code'], wp_json_encode( $stale->get_data() ) );
+		$revision = $stale->get_data()['data']['currentRevision'] ?? null;
+		$this->assertSame( true, is_string( $revision ) && '' !== $revision, wp_json_encode( $stale->get_data() ) );
+
+		// Act: resume on the returned revision, then try a different payment id.
+		$body['command_id'] = wp_generate_uuid4();
+		$body['revision']   = $revision;
+		$resumed = $this->command( $path, $body );
+		$second  = $this->payment( 'pos_cash', '92.95' );
+		$body    = $this->envelope( $order, array( 'payment' => $second, 'context' => $body['context'] ) );
+		$blocked = $this->command( $this->payment_path( $order, $second['id'] ) . '/intent', $body );
+
+		// Assert.
+		$this->assertSame( 200, $resumed->get_status(), wp_json_encode( $resumed->get_data() ) );
+		$this->assertSame( 'pending', $resumed->get_data()['payment']['status'], wp_json_encode( $resumed->get_data() ) );
+		$this->assertSame( 409, $blocked->get_status(), wp_json_encode( $blocked->get_data() ) );
+		$this->assertSame( 'wcpos_payment_in_flight', $blocked->get_data()['code'] );
+		$this->assertSame( 1, count( $this->stored_meta( $order->get_id(), Ledger::META_KEY )['payments'] ) );
 	}
 
 	/**
