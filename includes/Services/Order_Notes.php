@@ -29,6 +29,18 @@ class Order_Notes {
 		);
 	}
 
+	/** Add the note for a change kept without its permission because the sale already carries a payment. */
+	public static function add_unpermitted_change_note( WC_Order $order, string $reason, int $user_id ): void {
+		$order->add_order_note(
+			sprintf(
+				/* translators: 1: why the change needed a permission, 2: cashier name. */
+				__( 'Kept without permission because the sale already carries a payment: %1$s (by %2$s)', 'woocommerce-pos' ),
+				$reason,
+				self::cashier_name( $user_id )
+			)
+		);
+	}
+
 	/** Resolve a cashier display name. */
 	public static function cashier_name( $user_id ): string {
 		$user = get_userdata( (int) $user_id );
