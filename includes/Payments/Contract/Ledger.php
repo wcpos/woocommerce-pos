@@ -931,6 +931,7 @@ class Ledger {
 			)
 		);
 		// Persist before contacting the provider: a lost answer must not erase the leg.
+		$had_ledger = null !== $this->stored( $order->get_id(), false );
 		$this->write( $order, static fn( Ledger_Draft $draft ) => $draft->put( $row ), self::MODE_HOLD, $command );
 		$this->refresh( $order );
 		$handler = Capture_Mode_Registry::instance()->resolve( $row['capture_mode'], $row['provider'] );
@@ -945,10 +946,13 @@ class Ledger {
 			// Unanswered, the leg stays with a warning and the order projects it; refused, only this intent goes.
 			$this->write(
 				$order,
-				static function ( Ledger_Draft $draft ) use ( $row, $indeterminate, $event ): void {
+				static function ( Ledger_Draft $draft ) use ( $row, $indeterminate, $event, $had_ledger ): void {
 					$stored = $draft->row( $row['id'] );
 					if ( ! $indeterminate ) {
 						$draft->drop( $row['id'] );
+						if ( ! $had_ledger ) {
+							$draft->unledger();
+						}
 					} elseif ( $stored ) {
 						$stored['events'][] = $event;
 						$draft->put( $stored );
@@ -2694,6 +2698,14 @@ class Ledger {
 		$ledgered = $rows || $projection['completes'] || '' !== $order->get_meta( self::META_KEY );
 		if ( $ledgered ) {
 			$this->stage( $order, $rows );
+		}
+		// An empty map on an order that had none moves the revision the till holds.
+		if ( $draft->unledgers() && ! $rows && ! $projection['completes'] ) {
+			if ( ! $ledgered ) {
+				$this->stage( $order, array() );
+			}
+			$order->delete_meta_data( self::META_KEY );
+			$ledgered = false;
 		}
 		// What storage must hold afterwards, as sets (HPOS reuses meta ids): taken now, as the save re-reads the meta.
 		$values = static function ( WC_Order $read, string $key ): array {
