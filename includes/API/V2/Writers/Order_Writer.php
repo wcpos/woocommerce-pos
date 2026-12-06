@@ -948,8 +948,8 @@ class Order_Writer extends Null_Writer {
 		}
 		$cashier_changed = null !== $new_user && $cashier_allowed && (string) $old_user !== (string) $new_user;
 		$store_changed = $context['store_authorized'] && (string) $old_store !== (string) $change['_pos_store'];
-		$reopens = 'pos-open' === ( $data['status'] ?? '' ) && 'pos-open' !== ( $current['status'] ?? '' );
-		if ( ( $cashier_changed || $store_changed ) && ! $reopens && ! Fiscal_Record_Writers::instance()->record_reattribution(
+		$enters_cart = $this->enters_pos_cart( $data, $current );
+		if ( ( $cashier_changed || $store_changed ) && ! $enters_cart && ! Fiscal_Record_Writers::instance()->record_reattribution(
 			$order,
 			$current_user,
 			(int) $old_user,
@@ -975,7 +975,7 @@ class Order_Writer extends Null_Writer {
 		if ( $cashier_changed || $store_changed ) {
 			$order->save();
 		}
-		if ( $reopens ) {
+		if ( $enters_cart ) {
 			Order_Notes::add_reopen_note( $order, $current_user, $order->get_meta( '_pos_store' ) );
 		} else {
 			if ( $cashier_changed ) {
@@ -988,6 +988,18 @@ class Order_Writer extends Null_Writer {
 		if ( array_key_exists( 'customer_id', $current ) && array_key_exists( 'customer_id', $data ) && (int) $current['customer_id'] !== (int) $data['customer_id'] ) {
 			Order_Notes::add_pos_customer_change_note( $order, $current['customer_id'], $data['customer_id'] );
 		}
+	}
+
+	/**
+	 * Whether this push moves the order into the POS cart: `pos-open` requested from any other status.
+	 * The audit question (the re-open note, and no reattribution record). Not Sale_State::reopens(),
+	 * the money question (a locked sale moving into an open status): the two can disagree.
+	 *
+	 * @param array $data    The pushed order data.
+	 * @param array $current The order as it was before the push.
+	 */
+	private function enters_pos_cart( array $data, array $current ): bool {
+		return 'pos-open' === ( $data['status'] ?? '' ) && 'pos-open' !== ( $current['status'] ?? '' );
 	}
 
 	/** Persist server-owned order audit metadata. */

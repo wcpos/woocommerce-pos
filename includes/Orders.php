@@ -40,6 +40,13 @@ class Orders {
 	private const MYPARCEL_CALLER_FRAMES = 10;
 
 	/**
+	 * WCPOS's own two order statuses, without the wc- prefix: "is this one of ours?".
+	 *
+	 * @var string[]
+	 */
+	public const POS_STATUSES = array( 'pos-open', 'pos-partial' );
+
+	/**
 	 * Map of temporary product IDs to category IDs for coupon validation.
 	 *
 	 * Static because multiple Orders instances may register hooks on the same
@@ -133,7 +140,7 @@ class Orders {
 	 */
 	public function order_needs_payment( $needs_payment, WC_Abstract_Order $order, array $valid_order_statuses ) {
 		// If the order total is zero and status is a POS status, then allow payment to be taken, ie: Gift Card.
-		if ( 0 == $order->get_total() && \in_array( $order->get_status(), array( 'pos-open', 'pos-partial' ), true ) ) {
+		if ( 0 == $order->get_total() && \in_array( $order->get_status(), self::POS_STATUSES, true ) ) {
 			return true;
 		}
 
@@ -151,7 +158,7 @@ class Orders {
 	 * @return bool
 	 */
 	public function order_is_editable( $is_editable, WC_Abstract_Order $order ) {
-		return \in_array( $order->get_status(), array( 'pos-open', 'pos-partial' ), true ) ? true : $is_editable;
+		return \in_array( $order->get_status(), self::POS_STATUSES, true ) ? true : $is_editable;
 	}
 
 	/**
@@ -163,8 +170,7 @@ class Orders {
 	 * @return array
 	 */
 	public function valid_order_statuses_for_payment( array $order_statuses, WC_Abstract_Order $order ): array {
-		$order_statuses[] = 'pos-open';
-		$order_statuses[] = 'pos-partial';
+		array_push( $order_statuses, ...self::POS_STATUSES );
 
 		return $order_statuses;
 	}
@@ -178,8 +184,7 @@ class Orders {
 	 * @return array
 	 */
 	public function valid_order_statuses_for_payment_complete( array $order_statuses, WC_Abstract_Order $order ): array {
-		$order_statuses[] = 'pos-open';
-		$order_statuses[] = 'pos-partial';
+		array_push( $order_statuses, ...self::POS_STATUSES );
 
 		return $order_statuses;
 	}
@@ -237,7 +242,7 @@ class Orders {
 	 * @return array
 	 */
 	private function add_pos_statuses( array $statuses ): array {
-		foreach ( array( 'pos-open', 'pos-partial' ) as $status ) {
+		foreach ( self::POS_STATUSES as $status ) {
 			if ( ! \in_array( $status, $statuses, true ) ) {
 				$statuses[] = $status;
 			}
