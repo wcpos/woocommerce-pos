@@ -47,6 +47,7 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 		);
 		$user->add_cap( 'access_woocommerce_pos' );
 		$user->add_cap( 'view_woocommerce_pos_reports' );
+		$user->add_cap( 'view_woocommerce_pos_expected_cash' );
 		wp_set_current_user( $user->ID );
 
 		$data = ( new Fiscal_Record_Store() )->resolve_document( 0, 'handover:' . $session['id'] );
