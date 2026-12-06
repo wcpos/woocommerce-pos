@@ -11,6 +11,7 @@ use ReflectionClass;
 use WP_UnitTestCase;
 use WCPOS\WooCommercePOS\Activator;
 use WCPOS\WooCommercePOS\Admin\Consent;
+use WCPOS\WooCommercePOS\Services\Font_Pack_Loader;
 
 /**
  * Tests for Activator behavior.
@@ -707,6 +708,49 @@ class Test_Activator extends WP_UnitTestCase {
 		$failures = array_values( array_filter( $logged, static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS database upgrade failed: Simulated third-party fatal' ) ) );
 		$this->assertCount( 1, $failures );
 		$this->assertStringContainsString( '"exception":"Error"', $failures[0] );
+	}
+
+	/**
+	 * An upgrade queues the font pack refresh once Action Scheduler's store is ready.
+	 *
+	 * @covers ::version_check
+	 */
+	public function test_version_upgrade_schedules_font_pack_refresh_once_action_scheduler_is_ready(): void {
+		remove_all_actions( 'init' );
+		as_unschedule_all_actions( Font_Pack_Loader::ACTION );
+		update_option( self::DB_VERSION_OPTION, '1.10.0' );
+
+		$activator     = new Activator();
+		$reflection    = new ReflectionClass( $activator );
+		$version_check = $reflection->getMethod( 'version_check' );
+		wcpos_tests_reflection_access( $version_check );
+		$store_initialized = new \ReflectionProperty( \ActionScheduler::class, 'data_store_initialized' );
+		wcpos_tests_reflection_access( $store_initialized );
+		$was_initialized = $store_initialized->getValue();
+		$store_initialized->setValue( null, false );
+		try {
+			$version_check->invoke( $activator );
+			// Action Scheduler's store becomes ready on init priority 1 in a real request.
+			add_action(
+				'init',
+				static function () use ( $store_initialized ): void {
+					$store_initialized->setValue( null, true );
+				},
+				1
+			);
+			do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
+		} finally {
+			$store_initialized->setValue( null, $was_initialized );
+		}
+
+		$actions = as_get_scheduled_actions(
+			array(
+				'hook'   => Font_Pack_Loader::ACTION,
+				'status' => \ActionScheduler_Store::STATUS_PENDING,
+			),
+			OBJECT
+		);
+		$this->assertSame( array( array( 'refresh' => true ) ), array_values( array_map( static fn( $a ) => $a->get_args(), $actions ) ) );
 	}
 
 	/** A fresh install creates the closure columns and indexes; installing the sync schema then issues no DDL. */
