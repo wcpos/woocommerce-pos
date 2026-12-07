@@ -42,6 +42,36 @@ abstract class Abstract_POS_Gateway extends WC_Payment_Gateway implements Gatewa
 	}
 
 	/**
+	 * Note that a refund outside WCPOS was recorded without sending money.
+	 *
+	 * @param int                   $order_id Order ID.
+	 * @param float|int|string|null $amount   Refund amount.
+	 */
+	protected function add_recorded_refund_note( $order_id, $amount ): void {
+		if ( wcpos_request() ) {
+			return;
+		}
+
+		$order = wc_get_order( $order_id );
+		if ( ! $order instanceof WC_Order ) {
+			return;
+		}
+
+		if ( is_numeric( $amount ) ) {
+			$note = sprintf(
+				/* translators: %s: refund amount in the order currency. */
+				__( 'Refund of %s recorded only. Nothing was sent to a payment provider: return the money to the customer outside WCPOS.', 'woocommerce-pos' ),
+				wc_price( $amount, array( 'currency' => $order->get_currency() ) )
+			);
+		} else {
+			/* translators: Manual refund recorded without a specified amount. */
+			$note = __( 'Refund recorded only. Nothing was sent to a payment provider: return the money to the customer outside WCPOS.', 'woocommerce-pos' );
+		}
+
+		$order->add_order_note( $note, 0, true );
+	}
+
+	/**
 	 * Provider family identifier.
 	 *
 	 * @param WP_REST_Request|null $request Request object.
