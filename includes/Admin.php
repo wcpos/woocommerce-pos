@@ -26,6 +26,7 @@ use WCPOS\WooCommercePOS\Admin\Products\Single_Product;
 use WCPOS\WooCommercePOS\Admin\Settings;
 use WCPOS\WooCommercePOS\Admin\Templates\Single_Template;
 use WCPOS\WooCommercePOS\Admin\User_Identity_Tool;
+use WCPOS\WooCommercePOS\Admin\User_Profile_Pin;
 use WP_Screen;
 
 /**
@@ -82,6 +83,8 @@ class Admin {
 			'shop_order'                 => Single_Order::class,
 			'edit-shop_order'            => List_Orders::class,
 			'plugins'                    => Plugins::class,
+			'profile'                    => User_Profile_Pin::class,
+			'user-edit'                  => User_Profile_Pin::class,
 			'wcpos_template'             => Single_Template::class,
 			'woocommerce_page_wc-orders' => array( $this, 'handle_wc_hpos_orders_screen' ),
 			'woocommerce_page_wc-admin'  => array( $this, 'handle_wc_analytics_screen' ),

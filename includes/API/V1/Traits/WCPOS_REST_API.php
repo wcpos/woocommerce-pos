@@ -10,6 +10,7 @@ namespace WCPOS\WooCommercePOS\API\V1\Traits;
 use WC_Data;
 use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Services\Barcode_Field;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Settings;
@@ -70,6 +71,12 @@ trait WCPOS_REST_API {
 				);
 			}
 			if ( null === $key || ! array_key_exists( 'value', $meta ) ) {
+				continue;
+			}
+			// Only the WP Admin profile save may write the cashier PIN record. The record's mac
+			// already makes a forged write inert; dropping it here keeps a request from deleting
+			// or replacing a working PIN. Meta keys match case-insensitively in MySQL.
+			if ( 0 === strcasecmp( $key, Cashier_Pin::META_KEY ) ) {
 				continue;
 			}
 			$sanitized[] = $meta;

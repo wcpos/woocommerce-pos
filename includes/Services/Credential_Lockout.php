@@ -10,9 +10,9 @@ namespace WCPOS\WooCommercePOS\Services;
 use WCPOS\WooCommercePOS\Logger;
 
 /**
- * One failure counter for every place WCPOS checks a typed password: the POS login page and
- * the manager-approval routes. A failure on any of them counts toward one lockout, and a
- * locked account is refused on all of them. The *_bucket_* methods are the atomic counter under
+ * One failure counter for every place WCPOS checks a typed password: the POS login page, the
+ * manager-approval routes and the cashier PIN route (`/wcpos/v1/auth/pin`). A failure on any of
+ * them counts toward one lockout, and a locked account is refused on all of them. The *_bucket_* methods are the atomic counter under
  * it, also used by the login page's per-peer rate limit.
  */
 final class Credential_Lockout {

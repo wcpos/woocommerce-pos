@@ -9,6 +9,7 @@ namespace WCPOS\WooCommercePOS\Tests\Services;
 
 use WCPOS\WooCommercePOS\Activator;
 use WCPOS\WooCommercePOS\Rest_Cors;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Permissions_Stamp;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WP_User;
@@ -120,6 +121,40 @@ class Test_Permissions_Stamp extends WCPOS_REST_Unit_Test_Case {
 		update_option( 'woocommerce_pos_settings_checkout', array( 'till_quick_discounts' => array( 25 ) ) );
 
 		$this->assertNotSame( $before, Permissions_Stamp::for_user( $user ) );
+	}
+
+	/** Setting, changing and clearing the signed-in user's PIN each move their stamp. */
+	public function test_stamp_changes_when_the_users_pin_is_set_changed_or_cleared(): void {
+		$user  = new WP_User( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		wp_set_current_user( $user->ID );
+		$stamps = array( Permissions_Stamp::for_user( $user ) );
+
+		Cashier_Pin::set( $user->ID, '4821', $admin );
+		$stamps[] = Permissions_Stamp::for_user( $user );
+		Cashier_Pin::set( $user->ID, '4821', $admin );
+		$stamps[] = Permissions_Stamp::for_user( $user );
+		Cashier_Pin::clear( $user->ID, $admin );
+		$stamps[] = Permissions_Stamp::for_user( $user );
+
+		$this->assertNotSame( $stamps[0], $stamps[1], 'Setting a PIN moves the stamp.' );
+		$this->assertNotSame( $stamps[1], $stamps[2], 'Changing the PIN moves the stamp.' );
+		$this->assertNotSame( $stamps[2], $stamps[3], 'Clearing the PIN moves the stamp.' );
+		$this->assertSame( $stamps[0], $stamps[3], 'A cleared PIN is the same state as never having one.' );
+	}
+
+	/** Another user's PIN change leaves the signed-in user's stamp alone. */
+	public function test_stamp_unchanged_when_another_users_pin_changes(): void {
+		$user   = new WP_User( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$other  = self::factory()->user->create( array( 'role' => 'cashier' ) );
+		$admin  = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$before = Permissions_Stamp::for_user( $user );
+
+		Cashier_Pin::set( $other, '4821', $admin );
+		Cashier_Pin::clear( $other, $admin );
+		Cashier_Pin::set( $other, '1357', $admin );
+
+		$this->assertSame( $before, Permissions_Stamp::for_user( $user ) );
 	}
 
 	/** Error responses carry no permissions stamp. */
