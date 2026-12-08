@@ -58,6 +58,18 @@ final class Withheld_Fields {
 	private const CUSTOMER_DETAIL_META = array( '_billing_address_index', '_shipping_address_index' );
 
 	/**
+	 * WP_User_Query var that marks a /wp/v2/users query run for a user whose email is withheld
+	 * from the requester (#2980), so the search-column filter touches that query only.
+	 */
+	private const NO_EMAIL_QUERY = 'wcpos_withhold_user_email';
+
+	/**
+	 * Columns a /wp/v2/users search uses when withholding leaves none: core's REST columns
+	 * without user_email (a term with `@` searches the email column alone).
+	 */
+	private const NON_EMAIL_SEARCH_COLUMNS = array( 'ID', 'user_login', 'user_nicename', 'display_name' );
+
+	/**
 	 * Keys withheld from a user. User 0 lacks every permission (fail closed).
 	 *
 	 * Flat entries name a key anywhere. Customer-detail entries are scoped: `parent.key` names a
@@ -186,6 +198,13 @@ final class Withheld_Fields {
 		if ( ! $request instanceof WP_REST_Request || ! self::applies_to( $request ) ) {
 			return $response;
 		}
+		// The /wp/v2/users hooks run inside the callback, so they are added here, before it; each
+		// checks its own request or query.
+		if ( self::withholds_user_email( $request ) && ! has_filter( 'rest_user_query', array( self::class, 'filter_user_query' ) ) ) {
+			add_filter( 'rest_prepare_user', array( self::class, 'filter_user' ), 999, 3 );
+			add_filter( 'rest_user_query', array( self::class, 'filter_user_query' ), 999, 2 );
+			add_filter( 'user_search_columns', array( self::class, 'filter_user_search_columns' ), PHP_INT_MAX, 3 );
+		}
 		$withheld = array_flip( self::withheld_for( get_current_user_id() ) );
 		if ( array() === $withheld ) {
 			return $response;
@@ -217,6 +236,74 @@ final class Withheld_Fields {
 			}
 		}
 		return $response;
+	}
+
+	/**
+	 * Whether /wp/v2/users withholds other users' email from this request (#2980): a POS-token
+	 * request from a user without the customer-details permission. Cookie, application-password
+	 * and other auth keep core's behaviour.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 */
+	private static function withholds_user_email( WP_REST_Request $request ): bool {
+		return self::applies_to( $request ) && ! user_can( get_current_user_id(), self::CUSTOMER_DETAILS );
+	}
+
+	/**
+	 * Drop another user's `email` from a /wp/v2/users record, in every context. The user's own
+	 * email stays.
+	 *
+	 * @param mixed $response Prepared user.
+	 * @param mixed $user     User.
+	 * @param mixed $request  Request.
+	 * @return mixed
+	 */
+	public static function filter_user( $response, $user, $request ) {
+		if ( ! $response instanceof \WP_REST_Response || ! $user instanceof \WP_User || ! $request instanceof WP_REST_Request
+			|| get_current_user_id() === (int) $user->ID || ! self::withholds_user_email( $request ) ) {
+			return $response;
+		}
+		$data = $response->get_data();
+		if ( \is_array( $data ) && array_key_exists( 'email', $data ) ) {
+			unset( $data['email'] );
+			$response->set_data( $data );
+		}
+		return $response;
+	}
+
+	/**
+	 * Mark a /wp/v2/users query whose email is withheld, and ignore `orderby=email`, an ordering
+	 * oracle: the query falls back to the route's default order, by name.
+	 *
+	 * @param mixed $args    WP_User_Query args.
+	 * @param mixed $request Request.
+	 * @return mixed
+	 */
+	public static function filter_user_query( $args, $request ) {
+		if ( ! \is_array( $args ) || ! $request instanceof WP_REST_Request || ! self::withholds_user_email( $request ) ) {
+			return $args;
+		}
+		$args[ self::NO_EMAIL_QUERY ] = true;
+		if ( \is_string( $args['orderby'] ?? null ) && \in_array( strtolower( $args['orderby'] ), array( 'email', 'user_email' ), true ) ) {
+			$args['orderby'] = 'display_name';
+		}
+		return $args;
+	}
+
+	/**
+	 * Take user_email out of a marked query's search, so a term cannot match by email.
+	 *
+	 * @param mixed  $columns Search columns.
+	 * @param string $search  Search term.
+	 * @param mixed  $query   WP_User_Query.
+	 * @return mixed
+	 */
+	public static function filter_user_search_columns( $columns, $search, $query ) {
+		if ( ! \is_array( $columns ) || ! $query instanceof \WP_User_Query || true !== $query->get( self::NO_EMAIL_QUERY ) ) {
+			return $columns;
+		}
+		$columns = array_values( array_diff( $columns, array( 'user_email' ) ) );
+		return array() === $columns ? self::NON_EMAIL_SEARCH_COLUMNS : $columns;
 	}
 
 	/**
