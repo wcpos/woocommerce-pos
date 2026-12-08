@@ -891,16 +891,18 @@ final class Digest_Index {
 		 * side, and to the products fast path. Write it as an exclusion (`{$id_expr} NOT IN (…)`) so that
 		 * ids with no row in the extension's table, including deleted ones, stay in scope. It must be
 		 * deterministic within a request. Do not use `$wpdb->prepare` placeholders: escape values yourself
-		 * (`esc_sql`, `absint`). A literal `%` is handled. Return '' for no scope.
+		 * (`esc_sql`, `absint`). A literal `%` is handled. Combine with an incoming non-empty $scope rather
+		 * than replacing it. Return '' for no scope.
 		 *
 		 * Example, keeping only the store language of a WPML site:
 		 *
 		 *     add_filter( 'wcpos_product_digest_scope_sql', function ( $scope, $id_expr ) {
 		 *         global $wpdb;
-		 *         $lang = apply_filters( 'wpml_default_language', null );
-		 *         return "{$id_expr} NOT IN (SELECT element_id FROM {$wpdb->prefix}icl_translations"
+		 *         $lang   = apply_filters( 'wpml_default_language', null );
+		 *         $clause = "{$id_expr} NOT IN (SELECT element_id FROM {$wpdb->prefix}icl_translations"
 		 *             . " WHERE element_type IN ('post_product','post_product_variation')"
 		 *             . " AND language_code <> '" . esc_sql( $lang ) . "')";
+		 *         return '' === $scope ? $clause : "({$scope}) AND {$clause}";
 		 *     }, 10, 2 );
 		 *
 		 * @since 2.0.10
