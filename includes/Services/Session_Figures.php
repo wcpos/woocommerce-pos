@@ -246,11 +246,24 @@ final class Session_Figures {
 				Order_Meta_Store::forget( (int) $this->refund_records()[ $id ]['parent_id'] );
 			}
 		}
+		// One sum per rate equals the old per-line running sums: sum() casts every part to
+		// DECIMAL(65,4) before adding, and its chunked re-sum adds already-exact chunk totals.
+		foreach ( $rates as $id => $rate ) {
+			$net = Closure_Store::sum( $rate['net_parts'] );
+			$tax = Closure_Store::sum( $rate['tax_parts'] );
+			$rates[ $id ] = array(
+				'rate' => $rate['rate'],
+				'name' => $rate['name'],
+				'net' => $net,
+				'tax' => $tax,
+				'gross' => Closure_Store::sum( array( $net, $tax ) ),
+			);
+		}
 		$this->memo['tax_rates'] = $rates;
 		return $rates;
 	}
 
-	/** Add a sale's or refund's signed tax amounts to the session rates.
+	/** Collect a sale's or refund's signed tax and net amounts per rate; tax_rates() sums them.
 	 *
 	 * @param \WC_Abstract_Order $order Sale or refund.
 	 * @param array              $rates Accumulated rates.
@@ -264,18 +277,17 @@ final class Session_Figures {
 		}
 		foreach ( $order->get_items( 'tax' ) as $line ) {
 			$id = $line->get_rate_id();
-			$amount = Closure_Store::sum( array( $line->get_tax_total(), $line->get_shipping_tax_total() ) );
-			$net = Closure_Store::sum( $net_by_rate[ $id ] ?? array() );
 			$rates[ $id ] = $rates[ $id ] ?? array(
 				'rate' => $id,
 				'name' => $line->get_label(),
-				'net' => '0.0000',
-				'tax' => '0.0000',
-				'gross' => '0.0000',
+				'net_parts' => array(),
+				'tax_parts' => array(),
 			);
-			$rates[ $id ]['net'] = Closure_Store::sum( array( $rates[ $id ]['net'], $net ) );
-			$rates[ $id ]['tax'] = Closure_Store::sum( array( $rates[ $id ]['tax'], $amount ) );
-			$rates[ $id ]['gross'] = Closure_Store::sum( array( $rates[ $id ]['net'], $rates[ $id ]['tax'] ) );
+			$rates[ $id ]['tax_parts'][] = $line->get_tax_total();
+			$rates[ $id ]['tax_parts'][] = $line->get_shipping_tax_total();
+			foreach ( $net_by_rate[ $id ] ?? array() as $net ) {
+				$rates[ $id ]['net_parts'][] = $net;
+			}
 		}
 	}
 

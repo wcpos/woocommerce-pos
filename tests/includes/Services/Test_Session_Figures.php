@@ -428,6 +428,65 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $expected[2], $rates[1]['gross'] );
 	}
 
+	/** Tax-rate figures cost a fixed number of decimal sums per rate, however many sales carry it. */
+	public function test_tax_rates_sum_queries_do_not_grow_with_the_sale_count(): void {
+		$expected = array(
+			2 => array( '20.0000', '5.0000', '25.0000' ),
+			5 => array( '50.0000', '12.5000', '62.5000' ),
+		);
+		$casts = array();
+		foreach ( $expected as $sales => list( $net, $tax, $gross ) ) {
+			$session = $this->closure_session();
+			for ( $i = 0; $i < $sales; ++$i ) {
+				$order = $this->order_with_legs( array( array( 'session_id' => $session['id'] ) ) );
+				$item = new \WC_Order_Item_Product();
+				$item->set_total( '10' );
+				$item->set_subtotal( '10' );
+				$item->set_taxes(
+					array(
+						'total' => array( 1 => '2' ),
+						'subtotal' => array( 1 => '2' ),
+					)
+				);
+				$order->add_item( $item );
+				$line = new \WC_Order_Item_Tax();
+				$line->set_rate_id( 1 );
+				$line->set_label( 'VAT 20%' );
+				$line->set_tax_total( '2' );
+				$line->set_shipping_tax_total( '0.50' );
+				$order->add_item( $line );
+				$order->save();
+			}
+			$figures = Session_Figures::for_session( $session );
+			$this->assertSame( $sales, $figures->sales_count() );
+			$casts[ $sales ] = 0;
+			$observe = static function ( $sql ) use ( &$casts, $sales ) {
+				$casts[ $sales ] += 0 === strpos( $sql, 'SELECT CAST(' ) ? 1 : 0;
+				return $sql;
+			};
+			add_filter( 'query', $observe );
+			try {
+				$rates = $figures->tax_rates();
+			} finally {
+				remove_filter( 'query', $observe );
+			}
+
+			$this->assertSame(
+				array(
+					1 => array(
+						'rate' => 1,
+						'name' => 'VAT 20%',
+						'net' => $net,
+						'tax' => $tax,
+						'gross' => $gross,
+					),
+				),
+				$rates
+			);
+		}
+		$this->assertSame( $casts[2], $casts[5] );
+	}
+
 	/** Re-completed sales with no legs in this session still contribute their quantities. */
 	public function test_items_sold_includes_completion_history_only_orders(): void {
 		$first = $this->closure_session( null, 'open' );
