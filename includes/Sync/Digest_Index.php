@@ -888,20 +888,38 @@ final class Digest_Index {
 		 * extension writes them through direct `$wpdb`, drift for good and the scan never matches.
 		 *
 		 * The predicate is applied at read time to every digest read, on both the stored and the current
-		 * side, and to the products fast path. Write it as an exclusion (`{$id_expr} NOT IN (…)`) so that
-		 * ids with no row in the extension's table, including deleted ones, stay in scope. It must be
-		 * deterministic within a request. Do not use `$wpdb->prepare` placeholders: escape values yourself
-		 * (`esc_sql`, `absint`). A literal `%` is handled. Combine with an incoming non-empty $scope rather
-		 * than replacing it. Return '' for no scope.
+		 * side, and to the products fast path. It must select exactly the rows the hydrated products and
+		 * variations pull serves for the request being answered; a predicate that differs from the pull
+		 * makes the till prune and re-pull rows on every reconcile. On a multi-store site (Pro) the
+		 * request's store is `\WCPOS\WooCommercePOS\Sync\Store_Scope::current()`, null when the request
+		 * names no store. The predicate may differ per store; the scan cache is keyed on the predicate
+		 * string.
 		 *
-		 * Example, keeping only the store language of a WPML site:
+		 * Write it as an exclusion (`NOT EXISTS (SELECT 1 FROM … WHERE <col> = {$id_expr} AND …)`) so that
+		 * ids with no row in the extension's table, including deleted ones, stay in scope. Do not use
+		 * `{$id_expr} NOT IN (SELECT …)`: a subquery that yields a single NULL puts every product out of
+		 * scope and empties the till's catalog. A variation whose parent product is excluded must be
+		 * excluded too, even when the variation has no row of its own in the extension's table. It must
+		 * be deterministic within a request. Do not use `$wpdb->prepare` placeholders: escape values
+		 * yourself (`esc_sql`, `absint`). A literal `%` is handled. Combine with an incoming non-empty
+		 * $scope rather than replacing it. Return '' for no scope.
+		 *
+		 * Example, keeping only the store's language on a WPML site, where `my_store_language()` stands
+		 * for the extension's own store-to-language mapping and returns null when it has none:
 		 *
 		 *     add_filter( 'wcpos_product_digest_scope_sql', function ( $scope, $id_expr ) {
 		 *         global $wpdb;
-		 *         $lang   = apply_filters( 'wpml_default_language', null );
-		 *         $clause = "{$id_expr} NOT IN (SELECT element_id FROM {$wpdb->prefix}icl_translations"
-		 *             . " WHERE element_type IN ('post_product','post_product_variation')"
-		 *             . " AND language_code <> '" . esc_sql( $lang ) . "')";
+		 *         $lang   = my_store_language( \WCPOS\WooCommercePOS\Sync\Store_Scope::current() )
+		 *             ?? apply_filters( 'wpml_default_language', null );
+		 *         $tr     = "{$wpdb->prefix}icl_translations";
+		 *         $clause = "NOT EXISTS (SELECT 1 FROM {$tr} wcpos_tr WHERE wcpos_tr.element_id = {$id_expr}"
+		 *             . " AND wcpos_tr.element_type IN ('post_product','post_product_variation')"
+		 *             . " AND wcpos_tr.language_code <> '" . esc_sql( $lang ) . "')"
+		 *             . " AND NOT EXISTS (SELECT 1 FROM {$wpdb->posts} wcpos_var"
+		 *             . " JOIN {$tr} wcpos_ptr ON wcpos_ptr.element_id = wcpos_var.post_parent"
+		 *             . " WHERE wcpos_var.ID = {$id_expr} AND wcpos_var.post_type = 'product_variation'"
+		 *             . " AND wcpos_ptr.element_type = 'post_product'"
+		 *             . " AND wcpos_ptr.language_code <> '" . esc_sql( $lang ) . "')";
 		 *         return '' === $scope ? $clause : "({$scope}) AND {$clause}";
 		 *     }, 10, 2 );
 		 *

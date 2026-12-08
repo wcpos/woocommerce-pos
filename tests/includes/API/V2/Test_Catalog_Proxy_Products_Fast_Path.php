@@ -505,12 +505,12 @@ class Test_Catalog_Proxy_Products_Fast_Path extends WCPOS_REST_Unit_Test_Case {
 	public function test_fast_path_excludes_products_outside_the_digest_scope(): void {
 		$kept     = $this->product();
 		$excluded = $this->product();
-		update_post_meta( $excluded->get_id(), '_wcpos_scope_marker', '1' );
+		update_post_meta( $excluded->get_id(), '_wcpos_scope%marker', '1' );
 		$scope = static function ( $scope, $id_expr ) {
 			global $wpdb;
 
-			// The fast path runs unprepared, so this `%` must reach MySQL single.
-			return "{$id_expr} NOT IN (SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key LIKE '%scope_marker')";
+			// The fast path runs unprepared, so this `%` must reach MySQL single: a doubled `%%` matches no key.
+			return "{$id_expr} NOT IN (SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_wcpos_scope%marker')";
 		};
 		add_filter( 'wcpos_product_digest_scope_sql', $scope, 10, 2 );
 

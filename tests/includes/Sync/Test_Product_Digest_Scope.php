@@ -259,6 +259,23 @@ class Test_Product_Digest_Scope extends Sync_REST_Store_Test_Case {
 	}
 
 	/**
+	 * An excluded id with no stored digest (a direct-`$wpdb` insert) is not drilled as missing once the scope excludes it.
+	 */
+	public function test_digest_scope_drift_skips_excluded_ids_with_no_stored_digest(): void {
+		global $wpdb;
+		$index = new Digest_Index();
+		$wpdb->delete( $index->table_name(), array( 'object_id' => $this->translation ) );
+
+		$unscoped = $index->bucket_drift( $this->window() );
+		$this->scope_on();
+		$scoped = $index->bucket_drift( $this->window() );
+
+		$this->assertSame( array( $this->translation ), self::ids( $unscoped ) );
+		$this->assertSame( 'missing_stored', $unscoped[0]['status'] );
+		$this->assertSame( array(), $scoped );
+	}
+
+	/**
 	 * The `/digests` membership answers drop excluded ids.
 	 */
 	public function test_digest_scope_membership_answers_drop_excluded_ids(): void {
