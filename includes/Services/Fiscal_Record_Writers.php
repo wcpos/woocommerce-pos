@@ -1062,7 +1062,7 @@ final class Fiscal_Record_Writers {
 		);
 	}
 
-	/** Record a post-closure shift from unallocated cash to a payment tender.
+	/** Record a post-closure shift from a refund's unallocated remainder tender to a payment tender.
 	 *
 	 * @param WC_Order        $order Parent order.
 	 * @param array           $row Allocated payment row.
@@ -1079,8 +1079,8 @@ final class Fiscal_Record_Writers {
 				}
 			}
 			$session_id = $refund->get_meta( '_wcpos_session', true );
-			// A pending allocation has moved no money yet; cash to cash is no shift at all; no session, no closure.
-			if ( ! $succeeded || 'cash' === ( $row['kind'] ?? '' ) || ! Pos_Uuid::is_uuid( $session_id ) ) {
+			// A pending allocation has moved no money yet; the remainder's own tender to itself is no shift at all; no session, no closure.
+			if ( ! $succeeded || Session_Figures::tender_key( $row ) === Session_Figures::tender_key( $this->remainder_tender( $order, $refund ) ) || ! Pos_Uuid::is_uuid( $session_id ) ) {
 				return;
 			}
 			$session_id = strtolower( $session_id );
@@ -1372,7 +1372,7 @@ final class Fiscal_Record_Writers {
 		);
 	}
 
-	/** The write behind handle_allocation(), under the close's locks: a succeeded, non-cash allocation the closure did not count shifts the drawer.
+	/** The write behind handle_allocation(), under the close's locks: a succeeded allocation the closure did not count, on a tender other than the remainder's, shifts the figures.
 	 *
 	 * @param WC_Order        $order Parent order.
 	 * @param array           $row Allocated payment row.
@@ -1412,11 +1412,10 @@ final class Fiscal_Record_Writers {
 		$tender = array_intersect_key( $row, array_flip( array( 'method_id', 'kind' ) ) );
 		$tender['amount'] = '-' . $amount;
 		$tender['refund_id'] = $refund->get_id();
-		$cash = $tender;
-		$cash['method_id'] = 'pos_cash';
-		$cash['kind'] = 'cash';
-		$cash['amount'] = $amount;
-		$delta = Session_Figures::tender_totals( array( $tender, $cash ) );
+		// The counter-leg gives back the tender the close booked the unallocated remainder to.
+		$counter = array_merge( $tender, $this->remainder_tender( $order, $refund ) );
+		$counter['amount'] = $amount;
+		$delta = Session_Figures::tender_totals( array( $tender, $counter ) );
 		$provenance['type'] = 'late_refund';
 		// The column is CHAR(36): a deterministic UUID-shaped digest of the allocation identity.
 		$provenance['source_id'] = Fiscal_Record_Store::digest_source_id( 'refund:' . $refund->get_id() . ':' . $row['id'] );
@@ -1431,10 +1430,19 @@ final class Fiscal_Record_Writers {
 			'kind' => 'reallocation',
 			'reason' => (string) $refund->get_reason(),
 			'amount' => $amount,
-			'tender_rows' => array( $tender, $cash ),
+			'tender_rows' => array( $tender, $counter ),
 			'expected_delta' => $delta,
 			'variance_delta' => ( new Closure_Store() )->variance( array_fill_keys( array_keys( $closure['counted'] ), '0' ), $delta ),
 		);
 		$this->write( $order, $provenance );
+	}
+
+	/** The tender the close booked a refund's unallocated remainder to (Session_Figures::remainder_tender()).
+	 *
+	 * @param WC_Order        $order Parent order.
+	 * @param WC_Order_Refund $refund Refund object.
+	 */
+	private function remainder_tender( WC_Order $order, WC_Order_Refund $refund ): array {
+		return Session_Figures::remainder_tender( (string) $refund->get_meta( Session_Figures::REFUND_DESTINATION_META, true ), $order->get_payment_method() );
 	}
 }

@@ -9,6 +9,7 @@ namespace WCPOS\WooCommercePOS\Tests\Services;
 
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Payments\Contract\Money;
 use WCPOS\WooCommercePOS\Services\Cash_Movement_Store;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
@@ -1291,6 +1292,98 @@ class Test_Closure_Write_Race extends WCPOS_REST_Unit_Test_Case {
 		$late = $this->records( 'late_refund', $closure['id'] );
 		$this->assertCount( 1, $late );
 		$this->assertSame( 'reallocation', $late[0]['payload']['kind'] );
+	}
+
+	/**
+	 * A till refund stamped with a destination, as Pro's Refund_Audit_Meta stamps it, its refund record written.
+	 *
+	 * @param \WC_Order $order       Parent order.
+	 * @param array     $session     Refund session.
+	 * @param string    $destination Refund destination.
+	 */
+	private function destination_refund( \WC_Order $order, array $session, string $destination ): \WC_Order_Refund {
+		$refund = $this->refund( $order, $session );
+		$refund->update_meta_data( '_pos_refund_destination', $destination );
+		$refund->save_meta_data();
+		Fiscal_Record_Writers::instance()->handle_refund( $order->get_id(), $refund->get_id() );
+		return wc_get_order( $refund->get_id() );
+	}
+
+	/** R1: a manual refund of a card order, its remainder counted on card, then allocated to the card, moves nothing. */
+	public function test_allocation_on_remainder_tender_after_close_writes_no_reallocation(): void {
+		// Arrange.
+		$session                 = $this->closure_session( null, 'open' );
+		list( $order, $payment ) = $this->sale( $session, 'pos_card' );
+		$order->set_payment_method( 'pos_card' );
+		$order->save();
+		$refund  = $this->destination_refund( $order, $session, 'manual' );
+		$session = $this->counting( $session );
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $session ) );
+		$this->allocate( $order, $payment, $refund );
+
+		// Act.
+		Fiscal_Record_Writers::instance()->handle_allocation( wc_get_order( $order->get_id() ), $this->row( $order, $payment ), wc_get_order( $refund->get_id() ), '10.00' );
+
+		// Assert: the close booked the remainder to card, and the allocation to card is no shift.
+		$this->assertSame( '40.0000', $closure['expected']['card'] );
+		$this->assertSame( '100.0000', $closure['expected']['cash'] );
+		$this->assertSame( array(), $this->records( 'late_refund', $closure['id'] ) );
+	}
+
+	/** R2: a manual refund of a split order counted on card, then allocated to cash, moves 10 from card to cash. */
+	public function test_allocation_on_cash_after_card_remainder_close_writes_reallocation_to_card(): void {
+		// Arrange: 50 card then 50 cash. Card is paid first so the ledger's projection, which every
+		// payment write (the allocation too) re-applies, keeps the order's method card: on a tie the
+		// earliest payment names the order.
+		$session       = $this->closure_session( null, 'open' );
+		list( $order ) = $this->split_sale( $session, 0 );
+		$order->set_total( '100' );
+		$order->save();
+		$this->pay( wc_get_order( $order->get_id() ), $session, 'pos_card' );
+		$cash_payment = $this->pay( wc_get_order( $order->get_id() ), $session, 'pos_cash' );
+		$order        = wc_get_order( $order->get_id() );
+		$order->set_payment_method( 'pos_card' );
+		$order->save();
+		$refund  = $this->destination_refund( $order, $session, 'manual' );
+		$session = $this->counting( $session );
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $session ) );
+		$this->allocate( $order, $cash_payment, $refund );
+		$this->assertSame( 'pos_card', wc_get_order( $order->get_id() )->get_payment_method() );
+
+		// Act.
+		Fiscal_Record_Writers::instance()->handle_allocation( wc_get_order( $order->get_id() ), $this->row( $order, $cash_payment ), wc_get_order( $refund->get_id() ), '10.00' );
+
+		// Assert.
+		$this->assertSame( '40.0000', $closure['expected']['card'] );
+		$this->assertSame( '150.0000', $closure['expected']['cash'] );
+		$late = $this->records( 'late_refund', $closure['id'] );
+		$this->assertCount( 1, $late );
+		$payload = $late[0]['payload'];
+		$this->assertSame( 'reallocation', $payload['kind'] );
+		$this->assertCount( 2, $payload['tender_rows'] );
+		$this->assertSame( 'cash', $payload['tender_rows'][0]['kind'] );
+		$this->assertSame( Money::minor( '-10' ), Money::minor( $payload['tender_rows'][0]['amount'] ) );
+		$this->assertSame( 'pos_card', $payload['tender_rows'][1]['method_id'] );
+		$this->assertSame( 'card', $payload['tender_rows'][1]['kind'] );
+		$this->assertSame( Money::minor( '10' ), Money::minor( $payload['tender_rows'][1]['amount'] ) );
+		$this->assertSame( Money::minor( '-10' ), Money::minor( $payload['expected_delta']['cash'] ) );
+		$this->assertSame( Money::minor( '10' ), Money::minor( $payload['expected_delta']['card'] ) );
+	}
+
+	/** R3: a refund with no destination still books the reallocation's counter-leg to cash. */
+	public function test_reallocation_counter_leg_without_destination_stays_cash(): void {
+		// Arrange.
+		list( $closure, $order, $payment, $refund ) = $this->reallocation_fixture();
+
+		// Act.
+		Fiscal_Record_Writers::instance()->handle_allocation( $order, $this->row( $order, $payment ), $refund, '10.00' );
+
+		// Assert.
+		$late = $this->records( 'late_refund', $closure['id'] );
+		$this->assertCount( 1, $late );
+		$this->assertSame( 'reallocation', $late[0]['payload']['kind'] );
+		$this->assertSame( 'pos_cash', $late[0]['payload']['tender_rows'][1]['method_id'] );
+		$this->assertSame( 'cash', $late[0]['payload']['tender_rows'][1]['kind'] );
 	}
 
 	/** An allocation committed between the close's ledger read and its stamp is not recorded as counted. */

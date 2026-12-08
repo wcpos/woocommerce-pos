@@ -9,6 +9,7 @@ namespace WCPOS\WooCommercePOS\Services;
 
 use WCPOS\WooCommercePOS\Gateways;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
+use WCPOS\WooCommercePOS\Payments\Contract\Descriptor_Builder;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Money;
 use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
@@ -32,6 +33,9 @@ final class Session_Figures {
 
 	/** The payment row ids whose allocation of this refund the stamping close counted. */
 	public const COUNTED_ALLOCATIONS_META = '_wcpos_closure_allocations';
+
+	/** Pro's till-refund destination (cash, manual or original_method), written by its Refund_Audit_Meta. */
+	public const REFUND_DESTINATION_META = '_pos_refund_destination';
 
 	/** Session row.
 	 *
@@ -98,9 +102,10 @@ final class Session_Figures {
 	 * - paid_out: the non-voided paid-outs; note is the reason only when there is exactly one.
 	 * - cash_refunds: whatever expected() debits from cash for refunds, as a positive amount:
 	 *   cash-kind refund-tender legs plus each bound refund's cash rows. A refund's cash rows are
-	 *   its succeeded allocations on cash-kind parent rows and its unallocated remainder, which
-	 *   refund_tender_rows() attributes to cash; its allocations on card or other rows stay out,
-	 *   as they stay out of expected cash. count is the refund-tender legs plus the refunds with
+	 *   its succeeded allocations on cash-kind parent rows and its unallocated remainder when
+	 *   remainder_tender() books it to cash (it follows the refund's destination and the order's
+	 *   payment method); its rows on card or other tenders stay out, as they stay out of
+	 *   expected cash. count is the refund-tender legs plus the refunds with
 	 *   at least one cash row, each refund once however its cash is split.
 	 * - no_sales: non-voided no-sale movements; voids: void movements.
 	 */
@@ -514,7 +519,7 @@ final class Session_Figures {
 					// Version only this refund's split; unrelated parent-ledger edits must not invalidate it.
 					$allocation = null === $rows ? null : array(
 						'amount' => $refund['amount'],
-						'rows'   => self::tender_rows( $refund['id'], $refund['amount'], $rows ),
+						'rows'   => self::tender_rows( $refund['id'], $refund['amount'], $rows, $this->refund_remainder( $refund ) ),
 					);
 					return array(
 						'id'                 => $refund['id'],
@@ -729,22 +734,49 @@ final class Session_Figures {
 		return array_map( array( Closure_Store::class, 'sum' ), $totals );
 	}
 
-	/** Attribute a refund to succeeded ledger allocations, with the remainder in cash.
+	/** Attribute a refund to succeeded ledger allocations, with the remainder booked by remainder_tender().
 	 *
 	 * @param \WC_Order_Refund $refund Refund to attribute.
 	 * @param array|null       $ledger_rows Already-read parent ledger, or null to read it here.
 	 * @throws \RuntimeException When the parent order cannot be read.
 	 */
 	public static function refund_tender_rows( \WC_Order_Refund $refund, ?array $ledger_rows = null ): array {
+		$order = wc_get_order( $refund->get_parent_id() );
 		if ( null === $ledger_rows ) {
-			$order = wc_get_order( $refund->get_parent_id() );
 			if ( ! $order ) {
 				// Silently attributing nothing would let a closure count a zero refund and stamp it.
 				throw new \RuntimeException( 'Refund parent order could not be read.' );
 			}
 			$ledger_rows = Ledger::instance()->read( $order );
 		}
-		return self::tender_rows( $refund->get_id(), $refund->get_amount(), $ledger_rows );
+		// With the rows passed in, the parent is read only for its payment method: missing reads as none.
+		$method = $order instanceof \WC_Order ? (string) $order->get_payment_method() : '';
+		return self::tender_rows( $refund->get_id(), $refund->get_amount(), $ledger_rows, self::remainder_tender( (string) $refund->get_meta( self::REFUND_DESTINATION_META, true ), $method ) );
+	}
+
+	/** The tender a refund's unallocated remainder is booked to.
+	 *
+	 * A manual or original-method refund of an order paid by a non-cash method books it to that
+	 * method; anything else (a cash refund, no destination, no method, a cash-kind method) to cash.
+	 *
+	 * @param string $destination The refund's REFUND_DESTINATION_META, '' when missing.
+	 * @param string $payment_method The parent order's payment method, '' when none.
+	 * @return array{method_id:string,kind:string}
+	 */
+	public static function remainder_tender( string $destination, string $payment_method ): array {
+		$cash = array(
+			'method_id' => 'pos_cash',
+			'kind' => 'cash',
+		);
+		if ( '' === $payment_method || ! in_array( $destination, array( 'manual', 'original_method' ), true ) ) {
+			return $cash;
+		}
+		$gateway = Descriptor_Builder::instance()->gateway( $payment_method );
+		$kind = null === $gateway ? 'other' : Descriptor_Builder::resolve_kind( $gateway );
+		return 'cash' === $kind ? $cash : array(
+			'method_id' => $payment_method,
+			'kind' => $kind,
+		);
 	}
 
 	/** Attribute the refund amount to tenders in ledger order.
@@ -752,8 +784,9 @@ final class Session_Figures {
 	 * @param int   $refund_id Refund ID.
 	 * @param mixed $amount Refund amount as read from WooCommerce.
 	 * @param array $ledger_rows Parent ledger rows.
+	 * @param array $remainder The remainder's tender, from remainder_tender().
 	 */
-	private static function tender_rows( int $refund_id, $amount, array $ledger_rows ): array {
+	private static function tender_rows( int $refund_id, $amount, array $ledger_rows, array $remainder ): array {
 		$rows = array();
 		$remaining = Money::minor( $amount );
 		foreach ( self::attributed_allocations( $refund_id, $amount, $ledger_rows ) as $allocation ) {
@@ -767,8 +800,8 @@ final class Session_Figures {
 		}
 		if ( $remaining > 0 ) {
 			$rows[] = array(
-				'method_id' => 'pos_cash',
-				'kind' => 'cash',
+				'method_id' => $remainder['method_id'],
+				'kind' => $remainder['kind'],
 				'amount' => Money::format( -$remaining ),
 				'refund_id' => $refund_id,
 			);
@@ -820,11 +853,19 @@ final class Session_Figures {
 			$result[ $id ] = array(
 				'id'          => $refund['id'],
 				'refunded_by' => $refund['refunded_by'],
-				'rows'        => self::tender_rows( $refund['id'], $refund['amount'], $rows ),
+				'rows'        => self::tender_rows( $refund['id'], $refund['amount'], $rows, $this->refund_remainder( $refund ) ),
 			);
 		}
 		$this->memo['refunds'] = $result;
 		return $result;
+	}
+
+	/** The remainder tender of a refund record, once refund_parent_rows() has read its parent.
+	 *
+	 * @param array $record Refund record from refund_records().
+	 */
+	private function refund_remainder( array $record ): array {
+		return self::remainder_tender( $record['destination'], $this->memo['refund_parent_methods'][ $record['parent_id'] ] ?? '' );
 	}
 
 	/** Freeze the parent ledger shared by allocation versions and tender attribution.
@@ -837,6 +878,7 @@ final class Session_Figures {
 		}
 		$order = wc_get_order( $parent_id );
 		try {
+			$this->memo['refund_parent_methods'][ $parent_id ] = $order instanceof \WC_Order ? (string) $order->get_payment_method() : '';
 			$rows = null;
 			if ( $order instanceof \WC_Order ) {
 				$rows = array();
@@ -909,6 +951,7 @@ final class Session_Figures {
 					'amount'         => $refund->get_amount(),
 					'updated_at_gmt' => $modified ? gmdate( 'Y-m-d H:i:s', $modified->getTimestamp() ) : null,
 					'refunded_by'    => $refund->get_refunded_by(),
+					'destination'    => (string) $refund->get_meta( self::REFUND_DESTINATION_META, true ),
 				);
 			} finally {
 				unset( $refund );
