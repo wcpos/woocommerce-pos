@@ -283,8 +283,7 @@ class Test_Born_Twice_Repair_Guard extends Sync_REST_Store_Test_Case {
 	 * @param array $payload The create payload the client will replay.
 	 */
 	private function seed_poison( int $id, array $payload ): void {
-		$fingerprint = new \ReflectionMethod( Write_Controller::class, 'envelope_fingerprint' );
-		$fingerprint->setAccessible( true );
+		$fingerprint = wcpos_tests_reflection_access( new \ReflectionMethod( Write_Controller::class, 'envelope_fingerprint' ) );
 		$hash  = $fingerprint->invoke( new Write_Controller(), json_decode( (string) wp_json_encode( $this->envelope( $payload ) ), true ) );
 		$store = new Mutation_Store();
 		$this->assertTrue( $store->reserve( 'orders', self::MID, self::UUID, 'create', $hash ) );
