@@ -226,17 +226,18 @@ final class Selling_Guard {
 	 *
 	 * @param \WC_Order|null $stored The stored order.
 	 * @param mixed          $line   Pushed line item.
-	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, pos_at: int[], push: ?array, kept: ?array}|null
+	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, pos_at: array<int|string>, push: ?array, kept: ?array}|null
 	 */
 	private static function line_view( ?\WC_Order $stored, $line ): ?array {
 		if ( ! is_array( $line ) || self::is_removal( 'line_items', $line ) ) {
 			return null;
 		}
 		$item = self::stored_item( $stored, $line, \WC_Order_Item_Product::class );
-		$pid  = is_numeric( $line['product_id'] ?? null ) ? (int) $line['product_id'] : ( $item ? $item->get_product_id() : null );
-		$vid  = is_numeric( $line['variation_id'] ?? null ) ? (int) $line['variation_id'] : ( $item ? $item->get_variation_id() : 0 );
+		$item = $item instanceof \WC_Order_Item_Product ? $item : null;
+		$pid  = is_numeric( $line['product_id'] ?? null ) ? (int) $line['product_id'] : ( $item ? (int) $item->get_product_id() : null );
+		$vid  = is_numeric( $line['variation_id'] ?? null ) ? (int) $line['variation_id'] : ( $item ? (int) $item->get_variation_id() : 0 );
 		$was  = $item ? $item->get_id() : 0;
-		if ( $item && ( $pid !== $item->get_product_id() || $vid !== $item->get_variation_id() ) ) {
+		if ( $item && ( $pid !== (int) $item->get_product_id() || $vid !== (int) $item->get_variation_id() ) ) {
 			$item = null;
 		}
 		$kept = $item ? current( array_filter( $item->get_meta_data(), static fn( $meta ) => self::POS_DATA === $meta->key ) ) : false;
@@ -256,7 +257,7 @@ final class Selling_Guard {
 				$view['push']     = Meta_Normalizer::decode_to_array( Meta_Entry::value( $entry ) );
 			}
 		}
-		return null === $pid ? null : $view;
+		return null === $view['pid'] ? null : $view;
 	}
 
 	/**
