@@ -614,6 +614,77 @@ class Test_Activator extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A 2.0.x site: role arrays synced with no _introduced marker, and no grants for capabilities new since then.
+	 *
+	 * @param Activator $activator Activator.
+	 * @return array[] Registry entries introduced at or after the marker baseline, keyed by capability.
+	 */
+	private function arrange_two_point_zero_install( Activator $activator ): array {
+		$activator->single_activate( false );
+		$new = array();
+		foreach ( Permission_Registry::entries() as $entry ) {
+			if ( version_compare( $entry['introduced'], Permission_Registry::MARKER_BASELINE, '>=' ) ) {
+				$new[ $entry['capability'] ] = $entry;
+			}
+		}
+		$synced = get_option( self::ROLE_CAPS_SYNCED_OPTION );
+		foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
+			foreach ( array_keys( $new ) as $capability ) {
+				get_role( $role )->remove_cap( $capability );
+			}
+			$synced[ $role ] = array_values( array_diff( $synced[ $role ], array_keys( $new ) ) );
+		}
+		unset( $synced['_introduced'] );
+		update_option( self::ROLE_CAPS_SYNCED_OPTION, $synced );
+		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
+		update_option( self::DB_VERSION_OPTION, '2.0.0' );
+		$this->assertGreaterThanOrEqual( 19, count( $new ) );
+		$this->assertFalse( get_role( 'cashier' )->has_cap( 'view_woocommerce_pos_customer_details' ) );
+		return $new;
+	}
+
+	/** Upgrading a real 2.0.x role snapshot grants every new capability once, and not after removal. */
+	public function test_upgrade_from_two_point_zero_snapshot_grants_every_new_capability_once(): void {
+		// Arrange.
+		remove_all_actions( 'init' );
+		$activator = new Activator();
+		$new       = $this->arrange_two_point_zero_install( $activator );
+		$expected  = array();
+		foreach ( $new as $capability => $entry ) {
+			foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
+				if ( get_role( $role )->has_cap( $entry['split_from'] ?? 'access_woocommerce_pos' ) ) {
+					$expected[] = array( $role, $capability );
+				}
+			}
+		}
+		$this->assertContains( array( 'cashier', 'view_woocommerce_pos_customer_details' ), $expected );
+		$reflection    = new ReflectionClass( $activator );
+		$version_check = $reflection->getMethod( 'version_check' );
+		$version_check->setAccessible( true );
+
+		// Act.
+		$version_check->invoke( $activator );
+		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
+
+		// Assert.
+		foreach ( $expected as list( $role, $capability ) ) {
+			$this->assertTrue( get_role( $role )->has_cap( $capability ), $role . ': ' . $capability );
+		}
+		$marker = get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'];
+		foreach ( $new as $capability => $entry ) {
+			$this->assertSame( $entry['introduced'], $marker[ $capability ], $capability );
+		}
+
+		// Act: the owner removes one grant, then the roles resync.
+		get_role( 'cashier' )->remove_cap( 'view_woocommerce_pos_customer_details' );
+		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
+		$activator->single_activate( false, false );
+
+		// Assert: no regrant.
+		$this->assertFalse( get_role( 'cashier' )->has_cap( 'view_woocommerce_pos_customer_details' ) );
+	}
+
+	/**
 	 * A matching legacy fingerprint seeds the snapshot without granting capabilities.
 	 *
 	 * @covers ::version_check
