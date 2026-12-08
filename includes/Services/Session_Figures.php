@@ -28,6 +28,12 @@ final class Session_Figures {
 	 */
 	private const STAMP_LOCK_WAIT_SECONDS = 0;
 
+	/**
+	 * A rate's collected operands fold into their exact sum at this many, so the buffer stays bounded
+	 * however many sales the session holds. One Closure_Store::sum() chunk.
+	 */
+	private const TAX_PARTS_FOLD_AT = 100;
+
 	/** Every key a figure or the X report reads from a leg. */
 	private const LEG_FIELDS = array( 'id', 'session_id', 'status', 'amount', 'refunded_amount', 'method', 'method_id', 'kind', 'entry', 'updated_at_gmt', 'cashier_id' );
 
@@ -283,10 +289,21 @@ final class Session_Figures {
 				'net_parts' => array(),
 				'tax_parts' => array(),
 			);
-			$rates[ $id ]['tax_parts'][] = $line->get_tax_total();
-			$rates[ $id ]['tax_parts'][] = $line->get_shipping_tax_total();
-			foreach ( $net_by_rate[ $id ] ?? array() as $net ) {
-				$rates[ $id ]['net_parts'][] = $net;
+			self::collect( $rates[ $id ]['tax_parts'], array( $line->get_tax_total(), $line->get_shipping_tax_total() ) );
+			self::collect( $rates[ $id ]['net_parts'], $net_by_rate[ $id ] ?? array() );
+		}
+	}
+
+	/** Append operands, folding a full list into its exact sum.
+	 *
+	 * @param array $parts Collected decimal strings.
+	 * @param array $amounts Decimal strings to add.
+	 */
+	private static function collect( array &$parts, array $amounts ): void {
+		foreach ( $amounts as $amount ) {
+			$parts[] = $amount;
+			if ( count( $parts ) >= self::TAX_PARTS_FOLD_AT ) {
+				$parts = array( Closure_Store::sum( $parts ) );
 			}
 		}
 	}
