@@ -26,7 +26,42 @@ final class Withheld_Fields {
 	);
 
 	/**
+	 * The permission that guards customer contact details (roadmap#633). Unlike cost, its keys
+	 * are shape-scoped: `email`, `phone` and `address_1` also sit on cashier, store and settings
+	 * records, which a flat MAP entry would strip.
+	 */
+	private const CUSTOMER_DETAILS = 'view_woocommerce_pos_customer_details';
+
+	/**
+	 * Objects whose contact keys the permission guards (roadmap#633): an order's or customer's
+	 * addresses, and the receipt data's `customer.*_address`.
+	 */
+	private const ADDRESS_PARENTS = array( 'billing', 'shipping', 'billing_address', 'shipping_address' );
+
+	/**
+	 * Contact keys withheld inside an address parent (roadmap#633). The names and `city`, `state`,
+	 * `postcode` and `country` stay: the till taxes a named sale by them (MAP §1.4). A front-desk
+	 * ruling on the list changes this constant only.
+	 */
+	private const CUSTOMER_DETAIL_KEYS = array( 'email', 'phone', 'company', 'address_1', 'address_2' );
+
+	/**
+	 * Entry for a customer record's top-level `email`: an `email` in an object that also has a
+	 * `billing` key, which only a customer record has (roadmap#633).
+	 */
+	private const CUSTOMER_EMAIL = 'billing+email';
+
+	/**
+	 * Order meta that copies the whole address, email and phone included (roadmap#633): HPOS
+	 * serves the search indexes in `meta_data`, where the scoped entries do not reach.
+	 */
+	private const CUSTOMER_DETAIL_META = array( '_billing_address_index', '_shipping_address_index' );
+
+	/**
 	 * Keys withheld from a user. User 0 lacks every permission (fail closed).
+	 *
+	 * Flat entries name a key anywhere. Customer-detail entries are scoped: `parent.key` names a
+	 * key inside an address parent, and `billing+email` a top-level customer email.
 	 *
 	 * @param int $user_id User id.
 	 * @return string[]
@@ -37,6 +72,15 @@ final class Withheld_Fields {
 			if ( $user_id <= 0 || ! user_can( $user_id, $permission ) ) {
 				$withheld = array_merge( $withheld, $keys );
 			}
+		}
+		if ( $user_id <= 0 || ! user_can( $user_id, self::CUSTOMER_DETAILS ) ) {
+			foreach ( self::ADDRESS_PARENTS as $parent ) {
+				foreach ( self::CUSTOMER_DETAIL_KEYS as $key ) {
+					$withheld[] = $parent . '.' . $key;
+				}
+			}
+			$withheld[] = self::CUSTOMER_EMAIL;
+			$withheld   = array_merge( $withheld, self::CUSTOMER_DETAIL_META );
 		}
 		return $withheld;
 	}
@@ -146,10 +190,12 @@ final class Withheld_Fields {
 		if ( array() === $withheld ) {
 			return $response;
 		}
+		// A scoped (customer-detail) key is dropped only when empty, so it cannot wipe the stored
+		// value; a typed value is kept, so the cashier can enter details they cannot read back.
 		$json = $request->get_json_params();
 		if ( \is_array( $json ) ) {
 			$removed  = false;
-			$stripped = self::remove( $json, $withheld, $removed );
+			$stripped = self::remove( $json, $withheld, $removed, true );
 			foreach ( $removed ? $json : array() as $key => $value ) {
 				if ( ! array_key_exists( $key, $stripped ) ) {
 					unset( $request[ $key ] );
@@ -165,7 +211,7 @@ final class Withheld_Fields {
 		);
 		foreach ( $sources as $get => $set ) {
 			$removed  = false;
-			$stripped = self::remove( $request->$get(), $withheld, $removed );
+			$stripped = self::remove( $request->$get(), $withheld, $removed, true );
 			if ( $removed ) {
 				$request->$set( $stripped );
 			}
@@ -176,26 +222,35 @@ final class Withheld_Fields {
 	/**
 	 * Remove withheld keys from arrays and plain objects.
 	 *
-	 * @param mixed $data     Node.
-	 * @param array $withheld Withheld keys, flipped.
-	 * @param bool  $removed  Set true when anything was removed.
+	 * @param mixed  $data       Node.
+	 * @param array  $withheld   Withheld keys, flipped.
+	 * @param bool   $removed    Set true when anything was removed.
+	 * @param bool   $empty_only True on a request: a scoped key is removed only when '' or null.
+	 * @param string $parent     Key the node sits under.
 	 * @return mixed
 	 */
-	private static function remove( $data, array $withheld, bool &$removed ) {
+	private static function remove( $data, array $withheld, bool &$removed, bool $empty_only = false, string $parent = '' ) {
 		if ( ! \is_array( $data ) && ! $data instanceof stdClass ) {
 			return $data;
 		}
 		$is_object = $data instanceof stdClass;
 		$out       = $is_object ? new stdClass() : array();
-		foreach ( (array) $data as $key => $value ) {
+		$nodes     = (array) $data;
+		$customer  = isset( $withheld[ self::CUSTOMER_EMAIL ] ) && array_key_exists( 'billing', $nodes );
+		foreach ( $nodes as $key => $value ) {
 			if ( \is_string( $key ) && isset( $withheld[ $key ] ) ) {
+				$removed = true;
+				continue;
+			}
+			$scoped = isset( $withheld[ $parent . '.' . $key ] ) || ( $customer && 'email' === $key );
+			if ( $scoped && ( ! $empty_only || '' === $value || null === $value ) ) {
 				$removed = true;
 				continue;
 			}
 			if ( 'meta_data' === $key && \is_array( $value ) ) {
 				$value = self::remove_meta( $value, $withheld, $removed );
 			}
-			$value = self::remove( $value, $withheld, $removed );
+			$value = self::remove( $value, $withheld, $removed, $empty_only, (string) $key );
 			if ( $is_object ) {
 				$out->$key = $value;
 			} else {
