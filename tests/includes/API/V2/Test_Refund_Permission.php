@@ -227,6 +227,50 @@ class Test_Refund_Permission extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * Added beyond the spec's table: kills M11, which T10 cannot (its sale is reopened, so not paid).
+	 * A paid sale that was never reopened is refused the same way.
+	 *
+	 * @dataProvider storage_modes
+	 * @param bool $hpos Whether to use HPOS.
+	 */
+	public function test_refund_allocate_paid_sale_without_capability_returns_403( bool $hpos ): void {
+		// Arrange.
+		$this->use_storage( $hpos );
+		$order  = $this->create_pos_order();
+		$row    = $this->record( $order, $this->cash( '92.95' ) )->get_data()['payment'];
+		$order  = wc_get_order( $order->get_id() );
+		$refund = wc_create_refund(
+			array(
+				'order_id'       => $order->get_id(),
+				'amount'         => '10.00',
+				'refund_payment' => false,
+			)
+		);
+		$order  = wc_get_order( $order->get_id() );
+		$this->assertTrue( $order->is_paid() );
+		$this->deny( Sale_Action_Guard::REFUND );
+		$before = Ledger::instance()->read( $order );
+
+		// Act.
+		$response = $this->post_refund(
+			$order,
+			$row['id'],
+			$this->envelope(
+				$order,
+				array(
+					'refund_id' => $refund->get_id(),
+					'amount'    => '10.00',
+				)
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 403, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'wcpos_refund_not_permitted', $response->get_data()['code'] );
+		$this->assertSame( $before, Ledger::instance()->read( wc_get_order( $order->get_id() ) ) );
+	}
+
+	/**
 	 * T11: with the refund capability the allocation runs as before.
 	 *
 	 * @dataProvider storage_modes

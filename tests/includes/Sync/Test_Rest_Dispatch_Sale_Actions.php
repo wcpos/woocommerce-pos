@@ -519,6 +519,22 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 1, $this->first_item_quantity( $order_id ) );
 	}
 
+	/** Added beyond the spec's table: kills M5, which T22 cannot (a reopen with a line edit is not a 422). */
+	public function test_reopen_with_currency_change_without_capability_returns_403_not_422(): void {
+		// Arrange: a paid sale, so money_gate() would answer 422 `wcpos_currency_locked` for a currency change.
+		$order_id = $this->completed_sale();
+		$this->deny( Sale_Action_Guard::REOPEN );
+		$revision = $this->order_revision( $order_id );
+		$currency = 'EUR' === wc_get_order( $order_id )->get_currency() ? 'GBP' : 'EUR';
+
+		// Act.
+		$response = $this->push_status( $order_id, 'pos-open', array( 'currency' => $currency ) );
+
+		// Assert.
+		$this->assertNotSame( 'wcpos_currency_locked', $response->get_data()['code'] ?? null );
+		$this->assert_refused( $response, 'wcpos_reopen_not_permitted', 'You are not allowed to reopen or edit a completed sale.', $order_id, $revision, 'completed', 1 );
+	}
+
 	public function test_reopen_completed_to_pending_with_order_status_only_returns_403(): void {
 		// Arrange.
 		$order_id = $this->completed_sale();
