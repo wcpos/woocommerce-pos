@@ -126,8 +126,19 @@ class Order_Writer extends Null_Writer {
 
 	/** Repair an existing born-twice order without inventing a version stamp. */
 	public function validate_existing_create( int $id, array $payload, array $prepared ) {
-		$this->stamp_order_audit( $id, $payload, false );
+		if ( $this->repairs_existing_order( $id ) ) {
+			$this->stamp_order_audit( $id, $payload, false );
+		}
 		return null;
+	}
+
+	/** A known-uuid replay must not claim or alter a record that is not the caller's own POS sale. */
+	private function repairs_existing_order( int $id ): bool {
+		$order = wc_get_order( $id );
+		return $order instanceof \WC_Order
+			&& 'woocommerce-pos' === $order->get_created_via()
+			&& get_current_user_id() > 0
+			&& (string) $order->get_meta( '_pos_user' ) === (string) get_current_user_id();
 	}
 
 	/**
@@ -284,6 +295,9 @@ class Order_Writer extends Null_Writer {
 
 	/** Restore audit metadata and tax IDs after recovery. */
 	public function after_recovery( int $id, array $payload ): void {
+		if ( ! $this->repairs_existing_order( $id ) ) {
+			return;
+		}
 		$this->stamp_order_audit( $id, $payload, false );
 		$this->order_payload->persist_tax_ids( $id, $payload, true );
 	}
