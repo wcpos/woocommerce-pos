@@ -353,6 +353,14 @@ class Init {
 				'phase'    => 'post-latch',
 			),
 			array(
+				'hook'     => 'woocommerce_rest_pre_insert_shop_order_object',
+				'callback' => array( Services\Customer_Details_Guard::class, 'filter_object' ),
+				'priority' => 5,
+				'args'     => 3,
+				'reason'   => 'At 5, before WC computes totals; fills withheld billing and shipping from the customer record for a user without view_woocommerce_pos_customer_details. Unconditional: wc/v3 under a WCPOS token carries no marker.',
+				'phase'    => 'post-latch',
+			),
+			array(
 				'hook'     => null,
 				'callback' => array( Services\Receipt_Snapshot_Cleanup::class, 'register' ),
 				'priority' => 10,
