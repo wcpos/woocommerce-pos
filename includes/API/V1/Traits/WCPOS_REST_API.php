@@ -73,9 +73,11 @@ trait WCPOS_REST_API {
 			if ( null === $key || ! array_key_exists( 'value', $meta ) ) {
 				continue;
 			}
-			// Only the WP Admin profile save may write the cashier PIN record. The record's mac
-			// already makes a forged write inert; dropping it here keeps a request from deleting
-			// or replacing a working PIN. Meta keys match case-insensitively in MySQL.
+			// This strip covers wcpos/v1 writes keyed by the cashier PIN record, in any letter case
+			// (MySQL matches meta keys case-insensitively). WooCommerce 11.3.1+ also refuses
+			// protected keys itself. On older WooCommerce a user who can already edit the customer
+			// could remove or invalidate the record through other paths, but never forge a working
+			// PIN, because the record's mac is bound to the user id.
 			if ( 0 === strcasecmp( $key, Cashier_Pin::META_KEY ) ) {
 				continue;
 			}

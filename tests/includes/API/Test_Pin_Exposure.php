@@ -10,6 +10,7 @@ namespace WCPOS\WooCommercePOS\Tests\API;
 use WCPOS\WooCommercePOS\Activator;
 use WCPOS\WooCommercePOS\Services\Cashier;
 use WCPOS\WooCommercePOS\Services\Cashier_Pin;
+use WCPOS\WooCommercePOS\Services\Customer_Meta_Parity;
 use WP_REST_Request;
 use WP_User;
 
@@ -61,12 +62,22 @@ class Test_Pin_Exposure extends WCPOS_REST_Unit_Test_Case {
 		$this->assert_no_secret( $response->get_data() );
 	}
 
-	/** The WCPOS customer route, as an administrator, hides the record. */
+	/** The WCPOS customer route, legacy v1 and the current v2 targeted pull, as an administrator, hides the record. */
 	public function test_pin_absent_from_wcpos_customer(): void {
 		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/customers/' . $this->cashier ) );
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertArrayHasKey( 'meta_data', $response->get_data() );
+		$this->assert_no_secret( $response->get_data() );
+
+		$request = $this->wp_rest_get_request( '/wcpos/v2/customers' );
+		$request->set_param( 'include', (string) $this->cashier );
+
+		$response = $this->dispatch_current_lane( $request );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array( $this->cashier ), array_column( $response->get_data(), 'id' ) );
+		$this->assertArrayHasKey( 'meta_data', $response->get_data()[0] );
 		$this->assert_no_secret( $response->get_data() );
 	}
 
@@ -82,12 +93,21 @@ class Test_Pin_Exposure extends WCPOS_REST_Unit_Test_Case {
 		$this->assert_no_secret( $response->get_data() );
 	}
 
-	/** The WCPOS customers collection lists the cashier without the record. */
+	/** The WCPOS customers collection, legacy v1 and current v2, lists the cashier without the record. */
 	public function test_pin_absent_from_wcpos_customers_collection(): void {
 		$request = $this->wp_rest_get_request( '/wcpos/v1/customers' );
 		$request->set_param( 'per_page', 100 );
 
 		$response = $this->server->dispatch( $request );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertContains( $this->cashier, wp_list_pluck( $response->get_data(), 'id' ) );
+		$this->assert_no_secret( $response->get_data() );
+
+		$request = $this->wp_rest_get_request( '/wcpos/v2/customers' );
+		$request->set_param( 'per_page', 100 );
+
+		$response = $this->dispatch_current_lane( $request );
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertContains( $this->cashier, wp_list_pluck( $response->get_data(), 'id' ) );
@@ -107,22 +127,21 @@ class Test_Pin_Exposure extends WCPOS_REST_Unit_Test_Case {
 		$forged['salt'] = base64_encode( $salt ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Record format is base64.
 		$forged['hash'] = base64_encode( hash_pbkdf2( 'sha256', '0000', $salt, Cashier_Pin::ITERATIONS, 32, true ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Record format is base64.
 
-		$request = $this->wp_rest_post_request( '/wcpos/v1/customers/' . $this->cashier );
-		$request->set_body_params(
-			array(
-				'first_name' => 'Renamed',
-				'meta_data'  => array(
-					array(
-						'key'   => '_wcpos_pin',
-						'value' => $forged,
-					),
-					array(
-						'key'   => '_WCPOS_PIN',
-						'value' => $forged,
-					),
+		$body    = array(
+			'first_name' => 'Renamed',
+			'meta_data'  => array(
+				array(
+					'key'   => '_wcpos_pin',
+					'value' => $forged,
 				),
-			)
+				array(
+					'key'   => '_WCPOS_PIN',
+					'value' => $forged,
+				),
+			),
 		);
+		$request = $this->wp_rest_post_request( '/wcpos/v1/customers/' . $this->cashier );
+		$request->set_body_params( $body );
 		$response = $this->server->dispatch( $request );
 
 		$this->assertSame( 200, $response->get_status() );
@@ -131,6 +150,34 @@ class Test_Pin_Exposure extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $before, get_user_meta( $this->cashier, Cashier_Pin::META_KEY, true ) );
 		$this->assertTrue( Cashier_Pin::verify( $this->cashier, '582913' ) );
 		$this->assertFalse( Cashier_Pin::verify( $this->cashier, '0000' ) );
+
+		// The current lane takes no customer update on this route: v2 customers is read-only.
+		$request = $this->wp_rest_post_request( '/wcpos/v2/customers/' . $this->cashier );
+		$request->set_body_params( $body );
+		$response = $this->dispatch_current_lane( $request );
+
+		$this->assertSame( 404, $response->get_status() );
+		wp_cache_delete( $this->cashier, 'user_meta' );
+		$this->assertSame( $before, get_user_meta( $this->cashier, Cashier_Pin::META_KEY, true ) );
+		$this->assertTrue( Cashier_Pin::verify( $this->cashier, '582913' ) );
+	}
+
+	/**
+	 * Dispatch as production wires the v2 lane: sync read lane, customer meta parity and
+	 * the X-WCPOS server header the parity filter reads (see Test_Catalog_Proxy_Customers).
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return \WP_REST_Response
+	 */
+	private function dispatch_current_lane( WP_REST_Request $request ): \WP_REST_Response {
+		$parity = new Customer_Meta_Parity();
+		$this->install_sync_read_lane();
+		$_SERVER['HTTP_X_WCPOS'] = '1';
+		$response = $this->server->dispatch( $request );
+		unset( $_SERVER['HTTP_X_WCPOS'] );
+		remove_filter( 'woocommerce_rest_prepare_customer', array( $parity, 'add_pos_customer_fields' ), 20 );
+
+		return $response;
 	}
 
 	/**
