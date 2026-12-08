@@ -133,6 +133,8 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 			'auto_print_receipt',
 			'quick_discounts',
 			'till_locks',
+			'cashier_pins',
+			'lock_after',
 			'tracking_consent',
 			'store_address',
 			'store_address_2',
@@ -281,6 +283,40 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 				$store->get_till_locks()
 			);
 			$this->assertSame( $store->get_till_locks(), $store->get_data()['till_locks'] );
+		} finally {
+			if ( null === $original ) {
+				delete_option( 'woocommerce_pos_settings_checkout' );
+			} else {
+				update_option( 'woocommerce_pos_settings_checkout', $original );
+			}
+		}
+	}
+
+	/**
+	 * The store record reads Cashier PINs and Lock the till from the Checkout
+	 * settings: off and `never` by default, the saved values once set.
+	 */
+	public function test_store_cashier_pins_and_lock_after_reach_store_record(): void {
+		$original = get_option( 'woocommerce_pos_settings_checkout', null );
+		delete_option( 'woocommerce_pos_settings_checkout' );
+
+		try {
+			$store = new Store();
+			$this->assertFalse( $store->get_cashier_pins() );
+			$this->assertSame( 'never', $store->get_lock_after() );
+
+			Settings::instance()->save_settings(
+				'checkout',
+				array(
+					'till_cashier_pins' => true,
+					'till_lock_after'   => '15',
+				)
+			);
+			$store = new Store();
+			$this->assertTrue( $store->get_cashier_pins() );
+			$this->assertSame( '15', $store->get_lock_after() );
+			$this->assertTrue( $store->get_data()['cashier_pins'] );
+			$this->assertSame( '15', $store->get_data()['lock_after'] );
 		} finally {
 			if ( null === $original ) {
 				delete_option( 'woocommerce_pos_settings_checkout' );

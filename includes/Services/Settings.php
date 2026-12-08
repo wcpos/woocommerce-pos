@@ -732,9 +732,10 @@ class Settings {
 
 	/**
 	 * The store-wide till settings and locks (roadmap#629), defaults filled in
-	 * and the locks object always holding all six keys.
+	 * and the locks object always holding all six keys, plus Cashier PINs and
+	 * Lock the till (roadmap#634, store-only).
 	 *
-	 * @return array{till_auto_show_receipt: bool, till_auto_print_receipt: bool, till_quick_discounts: array, till_locks: array<string,bool>}
+	 * @return array{till_auto_show_receipt: bool, till_auto_print_receipt: bool, till_quick_discounts: array, till_locks: array<string,bool>, till_cashier_pins: bool, till_lock_after: string}
 	 */
 	public function till_settings(): array {
 		$locks = Checkout_Section::till_lock_defaults();
@@ -744,13 +745,16 @@ class Settings {
 				$locks[ $lock ] = (bool) $saved[ $lock ];
 			}
 		}
-		$discounts = $this->section_value( 'checkout', 'till_quick_discounts' );
+		$discounts  = $this->section_value( 'checkout', 'till_quick_discounts' );
+		$lock_after = $this->section_value( 'checkout', 'till_lock_after' );
 
 		return array(
 			'till_auto_show_receipt'  => (bool) $this->section_value( 'checkout', 'till_auto_show_receipt' ),
 			'till_auto_print_receipt' => (bool) $this->section_value( 'checkout', 'till_auto_print_receipt' ),
 			'till_quick_discounts'    => \is_array( $discounts ) ? array_values( $discounts ) : array(),
 			'till_locks'              => $locks,
+			'till_cashier_pins'       => (bool) $this->section_value( 'checkout', 'till_cashier_pins' ),
+			'till_lock_after'         => \in_array( $lock_after, Checkout_Section::till_lock_after_values(), true ) ? $lock_after : 'never',
 		);
 	}
 

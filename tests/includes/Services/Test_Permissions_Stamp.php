@@ -9,8 +9,10 @@ namespace WCPOS\WooCommercePOS\Tests\Services;
 
 use WCPOS\WooCommercePOS\Activator;
 use WCPOS\WooCommercePOS\Rest_Cors;
+use WCPOS\WooCommercePOS\Services\Cashier;
 use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Permissions_Stamp;
+use WCPOS\WooCommercePOS\Services\Settings\Access_Section;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WP_User;
 
@@ -155,6 +157,54 @@ class Test_Permissions_Stamp extends WCPOS_REST_Unit_Test_Case {
 		Cashier_Pin::set( $other, '1357', $admin );
 
 		$this->assertSame( $before, Permissions_Stamp::for_user( $user ) );
+	}
+
+	/** A fresh accessible store reflects Cashier PINs switched on, then off again. */
+	public function test_permissions_stamp_moves_when_cashier_pins_toggled(): void {
+		$user   = new WP_User( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$before = Permissions_Stamp::for_user( $user );
+
+		update_option( 'woocommerce_pos_settings_checkout', array( 'till_cashier_pins' => true ) );
+		$on = Permissions_Stamp::for_user( $user );
+		$this->assertNotSame( $before, $on );
+
+		update_option( 'woocommerce_pos_settings_checkout', array( 'till_cashier_pins' => false ) );
+		$this->assertSame( $before, Permissions_Stamp::for_user( $user ) );
+
+		update_option( 'woocommerce_pos_settings_checkout', array( 'till_lock_after' => '5' ) );
+		$this->assertNotSame( $before, Permissions_Stamp::for_user( $user ) );
+	}
+
+	/**
+	 * With nothing saved, the store data the stamp hashes is the data hashed
+	 * before roadmap#634 plus `cashier_pins` false and `lock_after` never, and
+	 * nothing else new; the stamp is that data hashed the same way.
+	 */
+	public function test_permissions_stamp_flag_off_adds_only_the_two_default_props(): void {
+		$user = new WP_User( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		// The store keys the stamp hashed at origin/next 7f185cf2, before this change.
+		$keys_before = array( 'id', 'name', 'locale', 'timezone', 'store_address', 'store_address_2', 'store_city', 'store_postcode', 'store_state', 'store_country', 'default_customer_address', 'calc_taxes', 'enable_coupons', 'calc_discounts_sequentially', 'currency', 'currency_pos', 'price_thousand_sep', 'price_decimal_sep', 'price_num_decimals', 'prevent_overselling', 'decimal_qty', 'prices_include_tax', 'tax_based_on', 'tax_address', 'shipping_tax_class', 'tax_round_at_subtotal', 'tax_display_shop', 'tax_display_cart', 'price_display_suffix', 'tax_total_display', 'default_customer', 'default_customer_is_cashier', 'register_sessions', 'variance_threshold', 'expected_close_time', 'auto_show_receipt', 'auto_print_receipt', 'quick_discounts', 'till_locks', 'tracking_consent', 'url', 'phone', 'email', 'opening_hours', 'opening_hours_notes', 'personal_notes', 'policies_and_conditions', 'footer_imprint', 'tax_ids', 'meta_data' );
+
+		$stores = array();
+		foreach ( Cashier::instance()->get_accessible_stores( $user ) as $store ) {
+			$data = $store->get_settings_fingerprint_data();
+			$this->assertFalse( $data['cashier_pins'] );
+			$this->assertSame( 'never', $data['lock_after'] );
+
+			$before = $data;
+			unset( $before['cashier_pins'], $before['lock_after'] );
+			$this->assertSame( $keys_before, array_keys( $before ) );
+
+			$stores[] = $data;
+		}
+		$this->assertNotEmpty( $stores );
+
+		$parts = array(
+			'capabilities' => Access_Section::effective_capabilities( $user ),
+			'stores'       => $stores,
+			'pin'          => Cashier_Pin::state_token( $user->ID ),
+		);
+		$this->assertSame( substr( hash( 'sha256', wp_json_encode( $parts ) ), 0, 16 ), Permissions_Stamp::for_user( $user ) );
 	}
 
 	/** Error responses carry no permissions stamp. */

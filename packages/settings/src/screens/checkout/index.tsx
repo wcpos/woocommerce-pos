@@ -29,6 +29,8 @@ export interface CheckoutSettingsProps {
 	till_auto_print_receipt: boolean;
 	till_quick_discounts: number[];
 	till_locks: Record<TillLockKey, boolean>;
+	till_cashier_pins: boolean;
+	till_lock_after: 'never' | 'after_sale' | '1' | '5' | '15' | '30';
 }
 
 const adminEmailTypes = [

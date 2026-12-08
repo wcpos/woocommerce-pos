@@ -13,7 +13,7 @@ The store has two new values, served to the app on the store object and set on t
 - **"Cashier PINs"**, `till_cashier_pins`, bool, default false;
 - **"Lock the till"**, `till_lock_after`, one of `never` (default), `after_sale`, `1`, `5`, `15` or `30`, with labels "Never", "After each sale", "After 1 minute", "After 5 minutes", "After 15 minutes" and "After 30 minutes".
 
-Both are store-only and are not added to `till_locks`. Help text under "Cashier PINs", one line, translatable: "PINs stop someone at a shared till. In the browser, the WordPress login is the boundary. Only administrators can set PINs, on the user's profile."
+Both are store-only and are not added to `till_locks`. Help text under "Cashier PINs", one line, translatable: "PINs stop someone at a shared till. In the browser, the WordPress login is the boundary. Users who manage the POS and can edit the user set PINs, on the user's profile."
 
 ## Stakes
 
