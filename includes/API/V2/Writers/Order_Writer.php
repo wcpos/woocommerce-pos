@@ -82,7 +82,7 @@ class Order_Writer extends Null_Writer {
 			return $forward;
 		}
 		// A v2 push cannot create a paid sale, so a create is always the open case.
-		$judged    = Selling_Guard::judge_coupons( null, $forward, false );
+		$judged    = Selling_Guard::judge( null, $forward, false );
 		$forward   = $judged['forward'];
 		$meta_data = isset( $payload['meta_data'] ) && is_array( $payload['meta_data'] ) ? $payload['meta_data'] : array();
 		$till_meta = Pos_Order_Audit::till_meta_from_payload( $meta_data );
@@ -668,7 +668,7 @@ class Order_Writer extends Null_Writer {
 			return $forward;
 		}
 		// Judged before lines_changed(), money_gate() and the coupon recalculation, so they see the stripped forward.
-		$judged  = Selling_Guard::judge_coupons( $order instanceof \WC_Order ? $order : null, $forward, $order ? Ledger::instance()->sale_state( $order )->has_money() : false );
+		$judged  = Selling_Guard::judge( $order instanceof \WC_Order ? $order : null, $forward, $order ? Ledger::instance()->sale_state( $order )->has_money() : false );
 		$forward = $judged['forward'];
 		$reassignment = array();
 		$sale_day = null;

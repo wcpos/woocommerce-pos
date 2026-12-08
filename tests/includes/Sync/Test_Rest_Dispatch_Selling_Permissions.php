@@ -33,6 +33,11 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 	use Money_Route_Envelope;
 
 	protected const REC = '5b2e8c1d-4a7f-4e3b-9c6d-2e1f0a9b8c7d';
+	private const PRICES       = 'edit_woocommerce_pos_prices';
+	private const DISCOUNTS    = 'apply_woocommerce_pos_discounts';
+	private const COUPONS      = 'apply_woocommerce_pos_coupons';
+	private const CUSTOM_LINES = 'add_woocommerce_pos_custom_lines';
+	private const TAXES        = 'edit_woocommerce_pos_taxes';
 	private $mutation_seq = 0;
 
 	public function setUp(): void {
@@ -170,20 +175,168 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 	}
 
 	private function refusal( string $permission, bool $kept ): array {
-		if ( 'apply_woocommerce_pos_discounts' === $permission ) {
-			return array(
-				'permission' => $permission,
-				'code'       => 'wcpos_discount_not_permitted',
-				'message'    => 'You are not allowed to give discounts.',
-				'kept'       => $kept,
-			);
-		}
+		$entries = array(
+			'apply_woocommerce_pos_discounts'  => array( 'wcpos_discount_not_permitted', 'You are not allowed to give discounts.' ),
+			'edit_woocommerce_pos_prices'      => array( 'wcpos_price_not_permitted', 'You are not allowed to change prices.' ),
+			'apply_woocommerce_pos_coupons'    => array( 'wcpos_coupon_not_permitted', 'You are not allowed to apply coupons.' ),
+			'add_woocommerce_pos_custom_lines' => array( 'wcpos_custom_line_not_permitted', 'You are not allowed to add custom items, fees or shipping.' ),
+			'edit_woocommerce_pos_taxes'       => array( 'wcpos_tax_not_permitted', 'You are not allowed to change tax.' ),
+		);
 
 		return array(
 			'permission' => $permission,
-			'code'       => 'wcpos_coupon_not_permitted',
-			'message'    => 'You are not allowed to apply coupons.',
+			'code'       => $entries[ $permission ][0],
+			'message'    => $entries[ $permission ][1],
 			'kept'       => $kept,
+		);
+	}
+
+	private function deny_all(): void {
+		foreach ( array( self::DISCOUNTS, self::PRICES, self::COUPONS, self::CUSTOM_LINES, self::TAXES ) as $cap ) {
+			$this->deny( $cap );
+		}
+	}
+
+	private function pos_data( string $price, string $regular, array $extra = array() ): array {
+		return array_merge(
+			array(
+				'price'         => $price,
+				'regular_price' => $regular,
+				'tax_status'    => 'taxable',
+			),
+			$extra
+		);
+	}
+
+	/** Like make_order, but the line carries the till's `_woocommerce_pos_data`. */
+	protected function make_pos_order( string $status, int $qty, string $price = '10', string $regular = '10' ): int {
+		$order = wc_create_order();
+		$item  = new \WC_Order_Item_Product();
+		$item->set_product( $this->product( $price ) );
+		$item->set_quantity( $qty );
+		$item->set_subtotal( (string) ( (float) $price * $qty ) );
+		$item->set_total( (string) ( (float) $price * $qty ) );
+		$item->add_meta_data( '_woocommerce_pos_data', wp_json_encode( $this->pos_data( $price, $regular ) ) );
+		$order->add_item( $item );
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->calculate_totals();
+		$order->set_status( $status );
+		$order->update_meta_data( '_woocommerce_pos_uuid', self::REC );
+		$order->save();
+
+		return $order->get_id();
+	}
+
+	/** A pushed line: subtotal and total are price × quantity, ex-tax, as the till sends them. */
+	private function pos_line( int $item_id, string $price, string $regular, int $qty, array $extra = array() ): array {
+		$amount = wc_format_decimal( (float) $price * $qty, 2 );
+
+		return array(
+			'id'        => $item_id,
+			'quantity'  => $qty,
+			'subtotal'  => $amount,
+			'total'     => $amount,
+			'meta_data' => array(
+				array(
+					'key'   => '_woocommerce_pos_data',
+					'value' => wp_json_encode( $this->pos_data( $price, $regular, $extra ) ),
+				),
+			),
+		);
+	}
+
+	private function push_update( int $order_id, array $payload ) {
+		return $this->push_envelope( 'update', array_merge( array( 'meta_data' => $this->uuid_meta() ), $payload ), $this->order_revision( $order_id ) );
+	}
+
+	private function first_item( int $order_id ): \WC_Order_Item_Product {
+		$items = wc_get_order( $order_id )->get_items();
+		$this->assertCount( 1, $items );
+
+		return reset( $items );
+	}
+
+	private function stored_pos( int $order_id ): array {
+		return Meta_Normalizer::decode_to_array( $this->first_item( $order_id )->get_meta( '_woocommerce_pos_data' ) );
+	}
+
+	private function subtotal( int $order_id ): string {
+		return wc_format_decimal( $this->first_item( $order_id )->get_subtotal(), 2 );
+	}
+
+	private function add_fee( int $order_id, string $name, string $total ): int {
+		$order = wc_get_order( $order_id );
+		$fee   = new \WC_Order_Item_Fee();
+		$fee->set_name( $name );
+		$fee->set_total( $total );
+		$order->add_item( $fee );
+		$order->calculate_totals();
+		$order->save();
+
+		return $fee->get_id();
+	}
+
+	private function add_shipping( int $order_id, string $title, string $total ): int {
+		$order    = wc_get_order( $order_id );
+		$shipping = new \WC_Order_Item_Shipping();
+		$shipping->set_method_id( 'flat_rate' );
+		$shipping->set_method_title( $title );
+		$shipping->set_total( $total );
+		$order->add_item( $shipping );
+		$order->calculate_totals();
+		$order->save();
+
+		return $shipping->get_id();
+	}
+
+	private function capture_log( array &$logged ): callable {
+		$capture = static function ( $enabled, $message ) use ( &$logged ) {
+			$logged[] = $message;
+			return $enabled;
+		};
+		add_filter( 'wcpos_logging', $capture, 10, 2 );
+
+		return $capture;
+	}
+
+	private function store_basis(): string {
+		return (string) wcpos_get_store()->get_tax_based_on();
+	}
+
+	private function create_with_basis( ?string $basis ) {
+		$meta = $this->uuid_meta();
+		if ( null !== $basis ) {
+			$meta[] = array(
+				'key'   => '_woocommerce_pos_tax_based_on',
+				'value' => $basis,
+			);
+		}
+
+		return $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $this->catalogue_line( $this->product() ) ),
+				'meta_data'  => $meta,
+			)
+		);
+	}
+
+	private function catalogue_line( \WC_Product $product, ?string $price = null, int $qty = 1 ): array {
+		$price   = $price ?? (string) $product->get_price();
+		$regular = (string) $product->get_regular_price();
+		$amount  = wc_format_decimal( (float) $price * $qty, 2 );
+
+		return array(
+			'product_id' => $product->get_id(),
+			'quantity'   => $qty,
+			'subtotal'   => $amount,
+			'total'      => $amount,
+			'meta_data'  => array(
+				array(
+					'key'   => '_woocommerce_pos_data',
+					'value' => wp_json_encode( $this->pos_data( $price, $regular ) ),
+				),
+			),
 		);
 	}
 
@@ -483,6 +636,621 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '10.00', $order->get_total() );
 		$this->assertNotSame( 'completed', $order->get_status() );
 		$this->assertSame( 'pos-partial', $order->get_status() );
+	}
+
+	public function test_selling_price_raise_open_sale_without_permission_restores_the_line(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::PRICES );
+		$logged  = array();
+		$capture = $this->capture_log( $logged );
+
+		// Act.
+		try {
+			$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item_id, '12', '10', 3 ) ) ) );
+		} finally {
+			remove_filter( 'wcpos_logging', $capture, 10 );
+		}
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::PRICES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( 3, $this->first_item( $order_id )->get_quantity() );
+		$this->assertSame( '30.00', $this->subtotal( $order_id ) );
+		$this->assertSame( '30.00', wc_format_decimal( $this->first_item( $order_id )->get_total(), 2 ) );
+		$this->assertSame( '10', $this->stored_pos( $order_id )['price'] );
+		$this->assertCount( 0, $this->notes_starting( $order_id, 'Kept without permission' ) );
+		$lines = wp_json_encode( $logged );
+		$this->assertStringNotContainsString( 'not_permitted', $lines, 'Logged: ' . $lines );
+	}
+
+	public function test_selling_line_price_lowered_open_sale_without_discount_permission_is_a_discount(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::DISCOUNTS );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item_id, '8', '10', 2 ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::DISCOUNTS, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( '20.00', $this->subtotal( $order_id ) );
+		$this->assertSame( '10', $this->stored_pos( $order_id )['price'] );
+	}
+
+	public function test_selling_create_at_catalogue_prices_without_any_permission_is_not_refused(): void {
+		// Arrange: A at 10, and B a catalogue sale item at 8 with a regular price of 10.
+		$a = $this->product();
+		$b = \Automattic\WooCommerce\RestApi\UnitTests\Helpers\ProductHelper::create_simple_product(
+			array(
+				'regular_price' => '10',
+				'sale_price'    => '8',
+			)
+		);
+		$this->assertSame( '8', $b->get_price() );
+		$this->deny_all();
+
+		// Act.
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $this->catalogue_line( $a ), $this->catalogue_line( $b ) ),
+				'meta_data'  => $this->uuid_meta(),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$order_id = (int) $response->get_data()['document']['id'];
+		$subtotals = array();
+		foreach ( wc_get_order( $order_id )->get_items() as $item ) {
+			$subtotals[ $item->get_product_id() ] = wc_format_decimal( $item->get_subtotal(), 2 );
+		}
+		$this->assertSame( '10.00', $subtotals[ $a->get_id() ] );
+		$this->assertSame( '8.00', $subtotals[ $b->get_id() ] );
+	}
+
+	public function test_selling_price_below_catalogue_on_create_without_discount_permission_is_priced_from_the_catalogue(): void {
+		// Arrange.
+		$product = $this->product();
+		$this->deny( self::DISCOUNTS );
+
+		// Act.
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $this->catalogue_line( $product, '7' ) ),
+				'meta_data'  => $this->uuid_meta(),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::DISCOUNTS, false ) ), $response->get_data()['refused'] );
+		$order_id = (int) $response->get_data()['document']['id'];
+		$this->assertSame( '10.00', $this->subtotal( $order_id ) );
+		$this->assertSame( '10', $this->stored_pos( $order_id )['price'] );
+	}
+
+	public function test_selling_regular_price_change_without_price_permission_is_refused(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::PRICES );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item_id, '10', '12', 2 ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::PRICES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( '10', $this->stored_pos( $order_id )['regular_price'] );
+	}
+
+	public function test_selling_price_edit_and_discount_in_one_push_report_each_permission_once_in_registry_order(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::DISCOUNTS );
+		$this->deny( self::PRICES );
+
+		// Act.
+		$response = $this->push_update(
+			$order_id,
+			array(
+				'line_items'   => array( $this->pos_line( $item_id, '9', '12', 2 ) ),
+				'coupon_lines' => array( $this->quick_line( '2' ) ),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::DISCOUNTS, false ), $this->refusal( self::PRICES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( array(), $this->coupons( $order_id ) );
+		$pos = $this->stored_pos( $order_id );
+		$this->assertSame( array( '10', '10' ), array( $pos['price'], $pos['regular_price'] ) );
+	}
+
+	public function test_selling_price_edit_with_only_one_permission_restores_the_whole_line(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::DISCOUNTS );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item_id, '9', '12', 2 ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::DISCOUNTS, false ) ), $response->get_data()['refused'] );
+		$pos = $this->stored_pos( $order_id );
+		$this->assertSame( array( '10', '10' ), array( $pos['price'], $pos['regular_price'] ) );
+		$this->assertSame( '20.00', $this->subtotal( $order_id ) );
+	}
+
+	public function test_selling_subtotal_lowered_with_unchanged_pos_data_is_a_discount(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::DISCOUNTS );
+		$line             = $this->pos_line( $item_id, '10', '10', 2 );
+		$line['subtotal'] = '14.00';
+		$line['total']    = '14.00';
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $line ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::DISCOUNTS, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( '20.00', $this->subtotal( $order_id ) );
+	}
+
+	public function test_selling_price_change_on_a_sale_carrying_a_payment_is_kept_and_reported(): void {
+		// Arrange: 10.00 of goods with 1.00 cash recorded, so the sale is part-paid.
+		$order_id = $this->make_pos_order( 'pos-open', 1 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$recorded = $this->record_cash( $order_id, '1.00' );
+		$this->assertSame( 200, $recorded->get_status(), 'Response: ' . wp_json_encode( $recorded->get_data() ) );
+		$this->assertSame( 'pos-partial', wc_get_order( $order_id )->get_status() );
+		$this->deny( self::PRICES );
+		$logged  = array();
+		$capture = $this->capture_log( $logged );
+
+		// Act.
+		try {
+			$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item_id, '12', '10', 1 ) ) ) );
+		} finally {
+			remove_filter( 'wcpos_logging', $capture, 10 );
+		}
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( '12.00', $this->subtotal( $order_id ) );
+		$this->assertSame( array( $this->refusal( self::PRICES, true ) ), $response->get_data()['refused'] );
+		$this->assertCount( 1, $this->notes_starting( $order_id, 'Kept without permission because the sale already carries a payment: You are not allowed to change prices.' ) );
+		$expected = sprintf( 'WCPOS order #%d: wcpos_price_not_permitted kept without edit_woocommerce_pos_prices because the sale carries a payment.', $order_id );
+		$lines    = array_filter(
+			$logged,
+			static function ( $message ) use ( $expected ) {
+				return 0 === strpos( (string) $message, $expected );
+			}
+		);
+		$this->assertCount( 1, $lines, 'Logged: ' . wp_json_encode( $logged ) );
+	}
+
+	public function test_selling_custom_item_on_open_sale_without_permission_is_dropped(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::CUSTOM_LINES );
+
+		// Act.
+		$response = $this->push_update(
+			$order_id,
+			array(
+				'line_items' => array(
+					$this->pos_line( $item_id, '10', '10', 3 ),
+					array(
+						'product_id' => 0,
+						'name'       => 'Gift wrap',
+						'quantity'   => 1,
+						'subtotal'   => '5',
+						'total'      => '5',
+						'meta_data'  => array(
+							array(
+								'key'   => '_woocommerce_pos_data',
+								'value' => wp_json_encode( $this->pos_data( '5', '5' ) ),
+							),
+						),
+					),
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::CUSTOM_LINES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( 3, $this->first_item( $order_id )->get_quantity() );
+	}
+
+	public function test_selling_fee_and_shipping_added_without_permission_are_dropped(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$this->deny( self::CUSTOM_LINES );
+
+		// Act.
+		$response = $this->push_update(
+			$order_id,
+			array(
+				'fee_lines'      => array(
+					array(
+						'name'  => 'Service',
+						'total' => '5',
+					),
+				),
+				'shipping_lines' => array(
+					array(
+						'method_id' => 'flat_rate',
+						'total'     => '4',
+					),
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::CUSTOM_LINES, false ) ), $response->get_data()['refused'] );
+		$order = wc_get_order( $order_id );
+		$this->assertSame( array(), $order->get_fees() );
+		$this->assertSame( array(), $order->get_shipping_methods() );
+	}
+
+	public function test_selling_fee_amount_change_without_permission_restores_the_stored_amount(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$fee_id   = $this->add_fee( $order_id, 'Service', '5' );
+		$this->deny( self::CUSTOM_LINES );
+
+		// Act.
+		$response = $this->push_update(
+			$order_id,
+			array(
+				'fee_lines' => array(
+					array(
+						'id'    => $fee_id,
+						'name'  => 'Service',
+						'total' => '7',
+					),
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::CUSTOM_LINES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( '5.00', wc_format_decimal( wc_get_order( $order_id )->get_item( $fee_id )->get_total(), 2 ) );
+	}
+
+	public function test_selling_custom_line_label_only_change_is_not_refused(): void {
+		// Arrange: a stored fee, shipping line and custom item.
+		$order_id    = $this->make_pos_order( 'pos-open', 2 );
+		$fee_id      = $this->add_fee( $order_id, 'Service', '5' );
+		$shipping_id = $this->add_shipping( $order_id, 'Flat rate', '4' );
+		$order       = wc_get_order( $order_id );
+		$custom      = new \WC_Order_Item_Product();
+		$custom->set_name( 'Gift wrap' );
+		$custom->set_quantity( 1 );
+		$custom->set_subtotal( '5' );
+		$custom->set_total( '5' );
+		$custom->add_meta_data( '_woocommerce_pos_data', wp_json_encode( $this->pos_data( '5', '5' ) ) );
+		$order->add_item( $custom );
+		$order->calculate_totals();
+		$order->save();
+		$product_line = array_key_first( $order->get_items() );
+		$custom_line  = $this->pos_line( $custom->get_id(), '5', '5', 1 );
+		$custom_line['name'] = 'Ribbon';
+		$this->deny_all();
+
+		// Act.
+		$response = $this->push_update(
+			$order_id,
+			array(
+				'line_items'     => array( $this->pos_line( $product_line, '10', '10', 2 ), $custom_line ),
+				'fee_lines'      => array(
+					array(
+						'id'    => $fee_id,
+						'name'  => 'Service charge',
+						'total' => '5',
+					),
+				),
+				'shipping_lines' => array(
+					array(
+						'id'           => $shipping_id,
+						'method_id'    => 'flat_rate',
+						'method_title' => 'Courier',
+						'total'        => '4',
+					),
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$order = wc_get_order( $order_id );
+		$this->assertSame( 'Service charge', $order->get_item( $fee_id )->get_name() );
+		$this->assertSame( 'Courier', $order->get_item( $shipping_id )->get_method_title() );
+		$this->assertSame( 'Ribbon', $order->get_item( $custom->get_id() )->get_name() );
+	}
+
+	public function test_selling_custom_line_and_coupon_in_one_push_report_both(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$this->store_coupon( 'store-coupon' );
+		$this->deny( self::COUPONS );
+		$this->deny( self::CUSTOM_LINES );
+
+		// Act.
+		$response = $this->push_update(
+			$order_id,
+			array(
+				'coupon_lines' => array( array( 'code' => 'store-coupon' ) ),
+				'fee_lines'    => array(
+					array(
+						'name'  => 'Service',
+						'total' => '5',
+					),
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::COUPONS, false ), $this->refusal( self::CUSTOM_LINES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( array(), $this->coupons( $order_id ) );
+		$this->assertSame( array(), wc_get_order( $order_id )->get_fees() );
+	}
+
+	public function test_selling_tax_status_change_without_permission_is_restored(): void {
+		// Arrange: a 10% standard rate, so a taxable line carries tax.
+		update_option( 'woocommerce_calc_taxes', 'yes' );
+		\WC_Tax::_insert_tax_rate(
+			array(
+				'tax_rate_country'  => '',
+				'tax_rate'          => '10.0000',
+				'tax_rate_name'     => 'VAT',
+				'tax_rate_priority' => 1,
+				'tax_rate_compound' => 0,
+				'tax_rate_shipping' => 1,
+				'tax_rate_order'    => 1,
+				'tax_rate_class'    => '',
+			)
+		);
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::TAXES );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item_id, '10', '10', 2, array( 'tax_status' => 'none' ) ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::TAXES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( 'taxable', $this->stored_pos( $order_id )['tax_status'] );
+		$this->assertNotEmpty( array_filter( $this->first_item( $order_id )->get_taxes()['total'] ) );
+	}
+
+	public function test_selling_line_tax_class_change_without_permission_is_restored(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::TAXES );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( array_merge( $this->pos_line( $item_id, '10', '10', 2 ), array( 'tax_class' => 'reduced-rate' ) ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::TAXES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( '', $this->first_item( $order_id )->get_tax_class() );
+	}
+
+	public function test_selling_vat_exempt_and_tax_basis_change_without_permission_are_restored(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$order    = wc_get_order( $order_id );
+		$order->update_meta_data( '_woocommerce_pos_tax_based_on', 'billing' );
+		$order->save();
+		$this->deny( self::TAXES );
+
+		// Act.
+		$response = $this->push_update(
+			$order_id,
+			array(
+				'meta_data' => array_merge(
+					$this->uuid_meta(),
+					array(
+						array(
+							'key'   => 'is_vat_exempt',
+							'value' => 'yes',
+						),
+						array(
+							'key'   => '_woocommerce_pos_tax_based_on',
+							'value' => 'base',
+						),
+					)
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::TAXES, false ) ), $response->get_data()['refused'] );
+		$order = wc_get_order( $order_id );
+		$this->assertSame( 'billing', $order->get_meta( '_woocommerce_pos_tax_based_on' ) );
+		$this->assertNotSame( 'yes', $order->get_meta( 'is_vat_exempt' ) );
+	}
+
+	public function test_selling_create_with_vat_exempt_without_permission_is_dropped(): void {
+		// Arrange.
+		$this->deny( self::TAXES );
+
+		// Act.
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $this->catalogue_line( $this->product() ) ),
+				'meta_data'  => array_merge(
+					$this->uuid_meta(),
+					array(
+						array(
+							'key'   => 'is_vat_exempt',
+							'value' => 'yes',
+						),
+					)
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::TAXES, false ) ), $response->get_data()['refused'] );
+		$order_id = (int) $response->get_data()['document']['id'];
+		$this->assertNotSame( 'yes', wc_get_order( $order_id )->get_meta( 'is_vat_exempt' ) );
+	}
+
+	public function test_selling_create_with_the_store_tax_basis_without_permission_is_not_refused(): void {
+		// Arrange.
+		update_option( 'woocommerce_tax_based_on', 'billing' );
+		$this->deny( self::TAXES );
+
+		// Act.
+		$response = $this->create_with_basis( $this->store_basis() );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$order_id = (int) $response->get_data()['document']['id'];
+		$this->assertSame( 'billing', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
+	}
+
+	public function test_selling_create_with_another_tax_basis_without_permission_takes_the_store_basis(): void {
+		// Arrange.
+		update_option( 'woocommerce_tax_based_on', 'billing' );
+		$this->deny( self::TAXES );
+
+		// Act.
+		$response = $this->create_with_basis( 'base' );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::TAXES, false ) ), $response->get_data()['refused'] );
+		$order_id = (int) $response->get_data()['document']['id'];
+		$this->assertSame( 'billing', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
+	}
+
+	public function test_selling_create_with_another_tax_basis_with_permission_is_kept(): void {
+		// Arrange.
+		update_option( 'woocommerce_tax_based_on', 'billing' );
+
+		// Act.
+		$response = $this->create_with_basis( 'base' );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$order_id = (int) $response->get_data()['document']['id'];
+		$this->assertSame( 'base', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
+	}
+
+	public function test_selling_create_without_a_tax_basis_without_permission_is_not_refused(): void {
+		// Arrange.
+		update_option( 'woocommerce_tax_based_on', 'billing' );
+		$this->deny( self::TAXES );
+
+		// Act.
+		$response = $this->create_with_basis( null );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+	}
+
+	public function test_selling_every_permission_leaves_price_custom_line_and_tax_changes_and_the_ack_unchanged(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+
+		// Act.
+		$response = $this->push_update(
+			$order_id,
+			array(
+				'line_items' => array( $this->pos_line( $item_id, '12', '10', 2, array( 'tax_status' => 'none' ) ) ),
+				'fee_lines'  => array(
+					array(
+						'name'  => 'Service',
+						'total' => '5',
+					),
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( 'document', 'currentRevision' ), array_keys( $response->get_data() ) );
+		$this->assertSame( '24.00', $this->subtotal( $order_id ) );
+		$this->assertCount( 1, wc_get_order( $order_id )->get_fees() );
+		$this->assertSame( 'none', $this->stored_pos( $order_id )['tax_status'] );
+	}
+
+	public function test_selling_stale_push_is_a_conflict_not_a_refusal(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::PRICES );
+		$stale = $this->order_revision( $order_id );
+		$order = wc_get_order( $order_id );
+		$order->set_customer_note( 'Changed elsewhere' );
+		$order->save();
+
+		// Act.
+		$response = $this->push_envelope(
+			'update',
+			array(
+				'line_items' => array( $this->pos_line( $item_id, '12', '10', 2 ) ),
+				'meta_data'  => $this->uuid_meta(),
+			),
+			$stale
+		);
+
+		// Assert.
+		$this->assertSame( 409, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'woo_rxdb_sync_conflict', $response->get_data()['code'] );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( '10', $this->stored_pos( $order_id )['price'] );
+	}
+
+	public function test_selling_echo_of_the_stored_document_without_any_permission_is_not_refused(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$this->add_fee( $order_id, 'Service', '5' );
+		$this->add_shipping( $order_id, 'Flat rate', '4' );
+		$order = wc_get_order( $order_id );
+		$order->update_meta_data( '_woocommerce_pos_tax_based_on', 'billing' );
+		$order->save();
+		$this->deny_all();
+
+		// Act.
+		$response = $this->push_envelope( 'update', $this->order_document( $order_id ), $this->order_revision( $order_id ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
 	}
 
 	protected function cash_payment( string $amount ): array {

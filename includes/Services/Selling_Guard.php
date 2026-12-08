@@ -7,6 +7,11 @@
 
 namespace WCPOS\WooCommercePOS\Services;
 
+use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Payments\Contract\Money;
+use WCPOS\WooCommercePOS\Sync\Meta_Entry;
+use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -22,6 +27,426 @@ final class Selling_Guard {
 
 	/** Capability that lets a POS user apply a store coupon. */
 	public const COUPONS = 'apply_woocommerce_pos_coupons';
+
+	/** Capability that lets a POS user change a line's price. */
+	public const PRICES = 'edit_woocommerce_pos_prices';
+
+	/** Capability that lets a POS user add custom items, fees and shipping. */
+	public const CUSTOM_LINES = 'add_woocommerce_pos_custom_lines';
+
+	/** Capability that lets a POS user change tax. */
+	public const TAXES = 'edit_woocommerce_pos_taxes';
+
+	/** The selling permissions in the order Permission_Registry::entries() lists them; the ack's entries follow it. */
+	private const REGISTRY_ORDER = array( self::DISCOUNTS, self::PRICES, self::COUPONS, self::CUSTOM_LINES, self::TAXES );
+
+	/** The line meta holding the app's price, regular price and tax status. */
+	private const POS_DATA = '_woocommerce_pos_data';
+
+	/**
+	 * Run every selling judge on the forward, in order (coupons, prices, custom lines, taxes),
+	 * each on the forward the previous one returned.
+	 *
+	 * @param \WC_Order|null $stored  The order as stored before this push; null on create.
+	 * @param array          $forward The shaped forward payload.
+	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 * @return array{forward: array, refused: list<array{permission: string, code: string, message: string, kept: bool}>}
+	 */
+	public static function judge( ?\WC_Order $stored, array $forward, bool $paid ): array {
+		$entries = array();
+		foreach ( array( 'judge_coupons', 'judge_prices', 'judge_custom_lines', 'judge_taxes' ) as $judge ) {
+			$judged  = self::$judge( $stored, $forward, $paid );
+			$forward = $judged['forward'];
+			$entries = array_column( $judged['refused'], null, 'permission' ) + $entries;
+		}
+		return array(
+			'forward' => $forward,
+			'refused' => array_values( array_filter( array_replace( array_fill_keys( self::REGISTRY_ORDER, null ), $entries ) ) ),
+		);
+	}
+
+	/**
+	 * Judge the product lines' prices against the price and discount permissions; result as judge().
+	 *
+	 * @param \WC_Order|null $stored  The stored order; null on create.
+	 * @param array          $forward The shaped forward payload.
+	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 */
+	public static function judge_prices( ?\WC_Order $stored, array $forward, bool $paid ): array {
+		$refused = array();
+		foreach ( current_user_can( self::PRICES ) && current_user_can( self::DISCOUNTS ) ? array() : (array) ( $forward['line_items'] ?? array() ) as $i => $line ) {
+			$view = self::line_view( $stored, $line );
+			$ref  = null !== $view && $view['pid'] > 0 ? self::reference( $view ) : null;
+			if ( null === $view || $view['pid'] <= 0 || ( null === $view['item'] && null === $ref ) ) {
+				continue;
+			}
+			$missing  = array_filter( array_keys( self::price_needs( $view, $line, $ref, false ) ), static fn( $cap ) => ! current_user_can( $cap ) );
+			$refused += array_fill_keys( $missing, true );
+			if ( $missing && ! $paid ) {
+				$forward['line_items'][ $i ] = self::restore_line( $line, $view, $ref, array() );
+			}
+		}
+		return self::result( $forward, $refused, $paid );
+	}
+
+	/**
+	 * Judge custom items, fees and shipping against the custom lines permission; result as judge().
+	 *
+	 * @param \WC_Order|null $stored  The stored order; null on create.
+	 * @param array          $forward The shaped forward payload.
+	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 */
+	public static function judge_custom_lines( ?\WC_Order $stored, array $forward, bool $paid ): array {
+		$refused = false;
+		foreach ( current_user_can( self::CUSTOM_LINES ) ? array() : array( 'line_items', 'fee_lines', 'shipping_lines' ) as $key ) {
+			foreach ( (array) ( $forward[ $key ] ?? array() ) as $i => $line ) {
+				if ( 'line_items' === $key ) {
+					$view = self::line_view( $stored, $line );
+					$item = $view['item'] ?? null;
+					$ref  = null !== $item ? self::reference( $view ) : null;
+					if ( null === $view || 0 !== $view['pid'] || ( null !== $item && ! self::price_needs( $view, $line, $ref, true ) ) ) {
+						continue;
+					}
+				} elseif ( ! is_array( $line ) || self::is_removal( $key, $line ) ) {
+					continue;
+				} else {
+					$item = self::stored_item( $stored, $line, 'fee_lines' === $key ? \WC_Order_Item_Fee::class : \WC_Order_Item_Shipping::class );
+					// The stored tip fee is the payment ledger's line, not a cashier's (decision Q5).
+					if ( null !== $item && ( '' !== (string) $item->get_meta( Ledger::TIP_FEE_META_KEY )
+						|| 0 === ( self::cmp( $line['total'] ?? $item->get_total(), $item->get_total() ) ?? 0 ) ) ) {
+						continue;
+					}
+				}
+				$refused = true;
+				if ( $paid ) {
+					continue;
+				}
+				if ( null === $item ) {
+					unset( $forward[ $key ][ $i ] );
+				} elseif ( 'line_items' === $key ) {
+					$forward[ $key ][ $i ] = self::restore_line( $line, $view, $ref, array() );
+				} else {
+					$forward[ $key ][ $i ]['total'] = (string) $item->get_total();
+				}
+			}
+			if ( $refused && ! $paid && is_array( $forward[ $key ] ?? null ) ) {
+				$forward[ $key ] = array_values( $forward[ $key ] );
+			}
+		}
+		return self::result( $forward, $refused ? array( self::CUSTOM_LINES => true ) : array(), $paid );
+	}
+
+	/**
+	 * Judge line and fee tax fields, the VAT exemption and the tax basis against the tax permission; result as judge().
+	 *
+	 * @param \WC_Order|null $stored  The stored order; null on create.
+	 * @param array          $forward The shaped forward payload.
+	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 */
+	public static function judge_taxes( ?\WC_Order $stored, array $forward, bool $paid ): array {
+		if ( current_user_can( self::TAXES ) ) {
+			return self::result( $forward, array(), $paid );
+		}
+		$refused = false;
+		foreach ( (array) ( $forward['line_items'] ?? array() ) as $i => $line ) {
+			$view = self::line_view( $stored, $line );
+			// A new custom item's tax fields come with adding it.
+			if ( null === $view || ( null === $view['item'] && 0 === $view['pid'] ) || ! self::tax_moved( $view, $line ) ) {
+				continue;
+			}
+			$refused = true;
+			if ( ! $paid ) {
+				list( $class, $status ) = self::tax_refs( $view );
+				unset( $line['tax_class'] );
+				$line += null !== $view['item'] ? array( 'tax_class' => $class ) : array();
+				// In a tax-inclusive store the app recomputed the ex-tax money for the new status: it goes back with it.
+				$forward['line_items'][ $i ] = self::restore_line( $line, $view, self::reference( $view ), array( 'tax_status' => $status ) );
+			}
+		}
+		foreach ( (array) ( $forward['fee_lines'] ?? array() ) as $i => $line ) {
+			$item = is_array( $line ) && ! self::is_removal( 'fee_lines', $line ) ? self::stored_item( $stored, $line, \WC_Order_Item_Fee::class ) : null;
+			// The stored tip fee is the payment ledger's line, not a cashier's (decision Q5).
+			foreach ( null === $item || '' !== (string) $item->get_meta( Ledger::TIP_FEE_META_KEY ) ? array() : array( 'tax_class', 'tax_status' ) as $field ) {
+				$was = (string) $item->{'get_' . $field}();
+				if ( isset( $line[ $field ] ) && ( ! is_scalar( $line[ $field ] ) || (string) $line[ $field ] !== $was ) ) {
+					$refused = true;
+					if ( ! $paid ) {
+						$forward['fee_lines'][ $i ][ $field ] = $was;
+					}
+				}
+			}
+		}
+		$meta = (array) ( $forward['meta_data'] ?? array() );
+		foreach ( array(
+			'is_vat_exempt'                 => $stored ? $stored->get_meta( 'is_vat_exempt' ) : '',
+			'_woocommerce_pos_tax_based_on' => $stored ? $stored->get_meta( '_woocommerce_pos_tax_based_on' ) : self::store_basis( $meta ),
+		) as $key => $was ) {
+			$at    = array_keys( array_filter( $meta, static fn( $entry ) => Meta_Entry::key( $entry ) === $key ) );
+			$value = $at ? Meta_Entry::value( $meta[ end( $at ) ] ) : null;
+			if ( ! $at || ( is_scalar( $value ) && ( 'is_vat_exempt' === $key ? wc_string_to_bool( $value ) === wc_string_to_bool( (string) $was ) : trim( (string) $value ) === trim( (string) $was ) ) ) ) {
+				continue;
+			}
+			$refused = true;
+			foreach ( $paid ? array() : $at as $k ) {
+				if ( '' === (string) $was || ( null === $stored && 'is_vat_exempt' === $key ) ) {
+					unset( $meta[ $k ] );
+				} else {
+					$meta[ $k ] = array_merge( (array) $meta[ $k ], array( 'value' => $was ) );
+				}
+			}
+			if ( ! $paid ) {
+				$forward['meta_data'] = array_values( $meta );
+			}
+		}
+		return self::result( $forward, $refused ? array( self::TAXES => true ) : array(), $paid );
+	}
+
+	/**
+	 * The tax basis of the store a create names in `_pos_store`, or of the default store when it names none
+	 * or the id does not resolve (Pro's wcpos_get_store gives false for an unknown store).
+	 *
+	 * @param array $meta The forward's order meta entries.
+	 */
+	private static function store_basis( array $meta ): string {
+		$store = false;
+		foreach ( $meta as $entry ) {
+			if ( '_pos_store' === Meta_Entry::key( $entry ) && is_scalar( Meta_Entry::value( $entry ) ) && '' !== (string) Meta_Entry::value( $entry ) ) {
+				$store = wcpos_get_store( Meta_Entry::value( $entry ) );
+			}
+		}
+		$store = is_object( $store ) && method_exists( $store, 'get_tax_based_on' ) ? $store : wcpos_get_store();
+		return is_object( $store ) && method_exists( $store, 'get_tax_based_on' ) ? (string) $store->get_tax_based_on() : '';
+	}
+
+	/**
+	 * A pushed line item as the judges see it, or null for a removal marker or a line with no product id.
+	 * A stored line rebound to another product is seen as a new line of that product.
+	 *
+	 * @param \WC_Order|null $stored The stored order.
+	 * @param mixed          $line   Pushed line item.
+	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, pos_at: int[], push: ?array, kept: ?array}|null
+	 */
+	private static function line_view( ?\WC_Order $stored, $line ): ?array {
+		if ( ! is_array( $line ) || self::is_removal( 'line_items', $line ) ) {
+			return null;
+		}
+		$item = self::stored_item( $stored, $line, \WC_Order_Item_Product::class );
+		$pid  = is_numeric( $line['product_id'] ?? null ) ? (int) $line['product_id'] : ( $item ? $item->get_product_id() : null );
+		$vid  = is_numeric( $line['variation_id'] ?? null ) ? (int) $line['variation_id'] : ( $item ? $item->get_variation_id() : 0 );
+		if ( $item && ( $pid !== $item->get_product_id() || $vid !== $item->get_variation_id() ) ) {
+			$item = null;
+		}
+		$kept = $item ? current( array_filter( $item->get_meta_data(), static fn( $meta ) => self::POS_DATA === $meta->key ) ) : false;
+		$view = array(
+			'item'   => $item,
+			'pid'    => $pid,
+			'vid'    => $vid,
+			'pos_at' => array(),
+			'push'   => null,
+			'kept'   => $kept ? Meta_Normalizer::decode_to_array( $kept->value ) : null,
+		);
+		foreach ( (array) ( $line['meta_data'] ?? array() ) as $k => $entry ) {
+			$id = is_array( $entry ) ? ( $entry['id'] ?? null ) : ( is_object( $entry ) ? ( $entry->id ?? null ) : null );
+			if ( self::POS_DATA === Meta_Entry::key( $entry ) || ( $kept && is_numeric( $id ) && 0 < (int) $id && (int) $id === (int) $kept->id ) ) {
+				$view['pos_at'][] = $k;
+				$view['push']     = Meta_Normalizer::decode_to_array( Meta_Entry::value( $entry ) );
+			}
+		}
+		return null === $pid ? null : $view;
+	}
+
+	/**
+	 * The line's reference price and regular price: the stored pos_data on a stored line, the catalogue on a new one.
+	 *
+	 * @param array $view Line view.
+	 */
+	private static function reference( array $view ): ?array {
+		if ( null !== $view['item'] ) {
+			$ref = array( $view['kept']['price'] ?? null, $view['kept']['regular_price'] ?? null );
+			return is_numeric( $ref[0] ) && is_numeric( $ref[1] ) ? array_map( 'strval', $ref ) : null;
+		}
+		$product = self::product( $view );
+		$price   = $product ? (string) $product->get_price() : '';
+		$regular = $product ? (string) $product->get_regular_price() : '';
+		return $product ? array( $price, '' === $regular ? $price : $regular ) : null;
+	}
+
+	/**
+	 * The money permissions a line's pushed price needs, as keys. With $any, a custom item's change in either direction needs prices.
+	 *
+	 * @param array      $view Line view.
+	 * @param array      $line Pushed line.
+	 * @param array|null $ref  Reference price and regular price.
+	 * @param bool       $any  Whether any change counts.
+	 */
+	private static function price_needs( array $view, array $line, ?array $ref, bool $any ): array {
+		$needs   = array();
+		$fall    = null !== $view['item'] ? $view['kept'] : null;
+		$price   = $view['push']['price'] ?? $fall['price'] ?? null;
+		$regular = $view['push']['regular_price'] ?? $fall['regular_price'] ?? null;
+		if ( null !== $ref ) {
+			$top = 1 === self::cmp( $ref[1], $ref[0] ) ? $ref[1] : $ref[0];
+			if ( 0 !== ( self::cmp( $regular, $ref[1] ) ?? 0 ) || 1 === self::cmp( $price, $top ) || ( $any && 0 !== ( self::cmp( $price, $ref[0] ) ?? 0 ) ) ) {
+				$needs[ self::PRICES ] = true;
+			}
+			if ( -1 === self::cmp( $price, $ref[0] ) ) {
+				$needs[ $any ? self::PRICES : self::DISCOUNTS ] = true;
+			}
+		}
+		// The subtotal check: a tax change moves the ex-tax subtotal in a tax-inclusive store, and that is judge_taxes' to judge.
+		if ( null !== $view['item'] && ( null === $ref || 0 === self::cmp( $price, $ref[0] ) ) && isset( $line['subtotal'] ) && ! self::tax_moved( $view, $line ) ) {
+			list( $stored_qty, $pushed_qty ) = self::quantities( $view, $line );
+			$moved                           = $stored_qty > 0 && $pushed_qty > 0 ? self::cmp( $line['subtotal'], (float) $view['item']->get_subtotal() * $pushed_qty / $stored_qty ) : null;
+			if ( null !== $moved && 0 !== $moved ) {
+				$needs[ 1 === $moved || $any ? self::PRICES : self::DISCOUNTS ] = true;
+			}
+		}
+		return $needs;
+	}
+
+	/**
+	 * Whether the push changes the line's tax class or pos_data tax status.
+	 *
+	 * @param array $view Line view.
+	 * @param array $line Pushed line.
+	 */
+	private static function tax_moved( array $view, array $line ): bool {
+		list( $class, $status ) = self::tax_refs( $view );
+		return ( isset( $line['tax_class'] ) && is_scalar( $line['tax_class'] ) && (string) $line['tax_class'] !== $class )
+			|| ( isset( $view['push']['tax_status'] ) && ( ! is_scalar( $view['push']['tax_status'] ) || (string) $view['push']['tax_status'] !== $status ) );
+	}
+
+	/**
+	 * The line's reference tax class and tax status: the stored line's, else the product's, else standard and taxable.
+	 *
+	 * @param array $view Line view.
+	 */
+	private static function tax_refs( array $view ): array {
+		$product = null === $view['item'] || ! is_string( $view['kept']['tax_status'] ?? null ) ? self::product( $view ) : null;
+		$class   = null !== $view['item'] ? $view['item']->get_tax_class() : ( $product ? $product->get_tax_class() : '' );
+		$status  = is_string( $view['kept']['tax_status'] ?? null ) ? $view['kept']['tax_status'] : ( $product ? $product->get_tax_status() : 'taxable' );
+		return array( (string) $class, (string) $status );
+	}
+
+	/**
+	 * The stored and pushed quantities of a stored line.
+	 *
+	 * @param array $view Line view.
+	 * @param array $line Pushed line.
+	 */
+	private static function quantities( array $view, array $line ): array {
+		$stored_qty = (float) $view['item']->get_quantity();
+		return array( $stored_qty, is_numeric( $line['quantity'] ?? null ) ? (float) $line['quantity'] : $stored_qty );
+	}
+
+	/**
+	 * Put a line's price back: pos_data to the reference with $set merged in (dropped on a stored line with no
+	 * reference), the money to the stored line's at the pushed quantity, or none on a new line so wc/v3 prices it.
+	 *
+	 * @param array      $line Pushed line.
+	 * @param array      $view Line view.
+	 * @param array|null $ref  Reference price and regular price.
+	 * @param array      $set  Further pos_data keys to write.
+	 */
+	private static function restore_line( array $line, array $view, ?array $ref, array $set ): array {
+		unset( $line['subtotal'], $line['total'] );
+		if ( null !== $view['item'] ) {
+			list( $stored_qty, $pushed_qty ) = self::quantities( $view, $line );
+			foreach ( array( 'subtotal', 'total' ) as $field ) {
+				$amount         = $view['item']->{'get_' . $field}();
+				$line[ $field ] = $pushed_qty === $stored_qty || $stored_qty <= 0 ? (string) $amount : wc_format_decimal( (float) $amount * $pushed_qty / $stored_qty );
+			}
+		}
+		$set += null === $ref ? array() : array_combine( array( 'price', 'regular_price' ), $ref );
+		foreach ( $view['pos_at'] as $k ) {
+			$raw   = Meta_Entry::value( $line['meta_data'][ $k ] );
+			$value = array_merge( (array) Meta_Normalizer::decode_to_array( $raw ), $set );
+			$line['meta_data'][ $k ] = array_merge( (array) $line['meta_data'][ $k ], array( 'value' => is_string( $raw ) ? wp_json_encode( $value ) : $value ) );
+			if ( null !== $view['item'] && null === $ref ) {
+				unset( $line['meta_data'][ $k ] );
+			}
+		}
+		if ( null !== $view['item'] && null === $ref && $view['pos_at'] ) {
+			$line['meta_data'] = array_values( $line['meta_data'] );
+		}
+		return $line;
+	}
+
+	/**
+	 * Compare two money values in minor units at the store's price decimals; null (no signal) when either is not numeric.
+	 *
+	 * @param mixed $a A money value.
+	 * @param mixed $b A money value.
+	 */
+	private static function cmp( $a, $b ): ?int {
+		return is_numeric( $a ) && is_numeric( $b ) ? Money::minor( $a ) <=> Money::minor( $b ) : null;
+	}
+
+	/**
+	 * Whether a pushed line is a removal marker: removing a line needs no permission.
+	 *
+	 * @param string $key  The forward's line collection.
+	 * @param array  $line Pushed line.
+	 */
+	private static function is_removal( string $key, array $line ): bool {
+		$field = array(
+			'line_items'     => 'product_id',
+			'fee_lines'      => 'name',
+			'shipping_lines' => 'method_id',
+		)[ $key ];
+		return ( array_key_exists( $field, $line ) && null === $line[ $field ] ) || ( 'line_items' === $key && 0 === ( $line['quantity'] ?? null ) );
+	}
+
+	/**
+	 * The stored item a pushed line names by id, when it is of the given class.
+	 *
+	 * @param \WC_Order|null $stored The stored order.
+	 * @param array          $line   Pushed line.
+	 * @param string         $class  Expected item class.
+	 */
+	private static function stored_item( ?\WC_Order $stored, array $line, string $class ): ?\WC_Order_Item {
+		$item = null !== $stored && is_numeric( $line['id'] ?? null ) ? $stored->get_item( (int) $line['id'] ) : null;
+		return $item instanceof $class ? $item : null;
+	}
+
+	/**
+	 * The product a line view names, or null.
+	 *
+	 * @param array $view Line view.
+	 */
+	private static function product( array $view ): ?\WC_Product {
+		$product = $view['pid'] > 0 ? wc_get_product( $view['vid'] > 0 ? $view['vid'] : $view['pid'] ) : null;
+		return $product instanceof \WC_Product ? $product : null;
+	}
+
+	/**
+	 * A judge's result: one entry per refused permission, in registry order.
+	 *
+	 * @param array $forward The forward payload.
+	 * @param array $refused Refused permissions as keys.
+	 * @param bool  $paid    Whether the stored sale carries a payment.
+	 */
+	private static function result( array $forward, array $refused, bool $paid ): array {
+		$messages = array(
+			self::DISCOUNTS    => array( 'wcpos_discount_not_permitted', __( 'You are not allowed to give discounts.', 'woocommerce-pos' ) ),
+			self::PRICES       => array( 'wcpos_price_not_permitted', __( 'You are not allowed to change prices.', 'woocommerce-pos' ) ),
+			self::CUSTOM_LINES => array( 'wcpos_custom_line_not_permitted', __( 'You are not allowed to add custom items, fees or shipping.', 'woocommerce-pos' ) ),
+			self::TAXES        => array( 'wcpos_tax_not_permitted', __( 'You are not allowed to change tax.', 'woocommerce-pos' ) ),
+		);
+		$entries  = array();
+		foreach ( array_intersect( self::REGISTRY_ORDER, array_keys( $refused ) ) as $cap ) {
+			$entries[] = array(
+				'permission' => $cap,
+				'code'       => $messages[ $cap ][0],
+				'message'    => $messages[ $cap ][1],
+				'kept'       => $paid,
+			);
+		}
+		return array(
+			'forward' => $forward,
+			'refused' => $entries,
+		);
+	}
 
 	/**
 	 * Judge the requested coupon lines against the stored ones.
