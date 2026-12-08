@@ -84,6 +84,7 @@ final class Selling_Guard {
 			$refused += array_fill_keys( $missing, true );
 			if ( $missing && ! $paid ) {
 				$forward['line_items'][ $i ] = self::restore_line( $line, $view, $ref, array() );
+				$forward                     = self::remove_rebound( $forward, $view );
 			}
 		}
 		return self::result( $forward, $refused, $paid );
@@ -161,6 +162,7 @@ final class Selling_Guard {
 				$line += null !== $view['item'] ? array( 'tax_class' => $class ) : array();
 				// In a tax-inclusive store the app recomputed the ex-tax money for the new status: it goes back with it.
 				$forward['line_items'][ $i ] = self::restore_line( $line, $view, self::reference( $view ), array( 'tax_status' => $status ) );
+				$forward                     = self::remove_rebound( $forward, $view );
 			}
 		}
 		foreach ( (array) ( $forward['fee_lines'] ?? array() ) as $i => $line ) {
@@ -220,11 +222,11 @@ final class Selling_Guard {
 
 	/**
 	 * A pushed line item as the judges see it, or null for a removal marker or a line with no product id.
-	 * A stored line rebound to another product is seen as a new line of that product.
+	 * A stored line rebound to another product is seen as a new line of that product; `rebound` keeps the stored id.
 	 *
 	 * @param \WC_Order|null $stored The stored order.
 	 * @param mixed          $line   Pushed line item.
-	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, pos_at: int[], push: ?array, kept: ?array}|null
+	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, pos_at: int[], push: ?array, kept: ?array}|null
 	 */
 	private static function line_view( ?\WC_Order $stored, $line ): ?array {
 		if ( ! is_array( $line ) || self::is_removal( 'line_items', $line ) ) {
@@ -233,17 +235,19 @@ final class Selling_Guard {
 		$item = self::stored_item( $stored, $line, \WC_Order_Item_Product::class );
 		$pid  = is_numeric( $line['product_id'] ?? null ) ? (int) $line['product_id'] : ( $item ? $item->get_product_id() : null );
 		$vid  = is_numeric( $line['variation_id'] ?? null ) ? (int) $line['variation_id'] : ( $item ? $item->get_variation_id() : 0 );
+		$was  = $item ? $item->get_id() : 0;
 		if ( $item && ( $pid !== $item->get_product_id() || $vid !== $item->get_variation_id() ) ) {
 			$item = null;
 		}
 		$kept = $item ? current( array_filter( $item->get_meta_data(), static fn( $meta ) => self::POS_DATA === $meta->key ) ) : false;
 		$view = array(
-			'item'   => $item,
-			'pid'    => $pid,
-			'vid'    => $vid,
-			'pos_at' => array(),
-			'push'   => null,
-			'kept'   => $kept ? Meta_Normalizer::decode_to_array( $kept->value ) : null,
+			'item'    => $item,
+			'pid'     => $pid,
+			'vid'     => $vid,
+			'rebound' => $item ? 0 : $was,
+			'pos_at'  => array(),
+			'push'    => null,
+			'kept'    => $kept ? Meta_Normalizer::decode_to_array( $kept->value ) : null,
 		);
 		foreach ( (array) ( $line['meta_data'] ?? array() ) as $k => $entry ) {
 			$id = is_array( $entry ) ? ( $entry['id'] ?? null ) : ( is_object( $entry ) ? ( $entry->id ?? null ) : null );
@@ -341,7 +345,8 @@ final class Selling_Guard {
 
 	/**
 	 * Put a line's price back: pos_data to the reference with $set merged in (dropped on a stored line with no
-	 * reference), the money to the stored line's at the pushed quantity, or none on a new line so wc/v3 prices it.
+	 * reference), the money to the stored line's at the pushed quantity, or none on a new line so wc/v3 prices it;
+	 * a rebound loses its id, so wc/v3 creates it as a line of the new product (remove_rebound() drops the stored one).
 	 *
 	 * @param array      $line Pushed line.
 	 * @param array      $view Line view.
@@ -350,6 +355,9 @@ final class Selling_Guard {
 	 */
 	private static function restore_line( array $line, array $view, ?array $ref, array $set ): array {
 		unset( $line['subtotal'], $line['total'] );
+		if ( $view['rebound'] ) {
+			unset( $line['id'] );
+		}
 		if ( null !== $view['item'] ) {
 			list( $stored_qty, $pushed_qty ) = self::quantities( $view, $line );
 			foreach ( array( 'subtotal', 'total' ) as $field ) {
@@ -370,6 +378,17 @@ final class Selling_Guard {
 			$line['meta_data'] = array_values( $line['meta_data'] );
 		}
 		return $line;
+	}
+
+	/**
+	 * Append wc/v3's removal marker for a restored rebound's stored line, so the line is replaced, not kept beside the new one.
+	 *
+	 * @param array $forward The forward payload.
+	 * @param array $view    Line view.
+	 */
+	private static function remove_rebound( array $forward, array $view ): array {
+		$forward['line_items'] = array_merge( $forward['line_items'], $view['rebound'] ? array( array_combine( array( 'id', 'product_id' ), array( $view['rebound'], null ) ) ) : array() );
+		return $forward;
 	}
 
 	/**

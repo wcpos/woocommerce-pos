@@ -1060,6 +1060,75 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '', $this->first_item( $order_id )->get_tax_class() );
 	}
 
+	/** Give the order's one line a line uuid, as the till stamps it; returns the uuid. */
+	private function stamp_line_uuid( int $order_id ): string {
+		$item = $this->first_item( $order_id );
+		$uuid = wp_generate_uuid4();
+		$item->update_meta_data( '_woocommerce_pos_uuid', $uuid );
+		$item->save();
+
+		return $uuid;
+	}
+
+	/** The stored line rebound to $product at a price of 1, quantity 2, carrying its line uuid. */
+	private function rebound_line( int $item_id, \WC_Product $product, string $uuid ): array {
+		$line                = array_merge( $this->pos_line( $item_id, '1', '1', 2 ), array( 'product_id' => $product->get_id() ) );
+		$line['meta_data'][] = array(
+			'key'   => '_woocommerce_pos_uuid',
+			'value' => $uuid,
+		);
+
+		return $line;
+	}
+
+	private function lines_with_uuid( int $order_id, string $uuid ): array {
+		return array_values( array_filter( wc_get_order( $order_id )->get_items(), static fn( $item ) => $uuid === $item->get_meta( '_woocommerce_pos_uuid' ) ) );
+	}
+
+	public function test_selling_refused_rebound_on_open_sale_is_priced_as_the_new_product(): void {
+		// Arrange: a line of product A at its catalogue 10; product B's catalogue price is 25.
+		$order_id  = $this->make_pos_order( 'pos-open', 2 );
+		$item_id   = $this->first_item( $order_id )->get_id();
+		$uuid      = $this->stamp_line_uuid( $order_id );
+		$product_b = $this->product( '25' );
+		$this->deny( self::PRICES );
+
+		// Act: the stored line rebound to B at a price of 1.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->rebound_line( $item_id, $product_b, $uuid ) ) ) );
+
+		// Assert: one line, B at its catalogue 25 × 2, never A's 10 or the pushed 1.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::PRICES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( $product_b->get_id(), $this->first_item( $order_id )->get_product_id() );
+		$this->assertSame( '50.00', $this->subtotal( $order_id ) );
+		$this->assertSame( '50.00', wc_format_decimal( $this->first_item( $order_id )->get_total(), 2 ) );
+		$this->assertCount( 1, $this->lines_with_uuid( $order_id, $uuid ) );
+	}
+
+	public function test_selling_refused_rebound_on_part_paid_sale_keeps_the_push_and_reports(): void {
+		// Arrange: 20.00 of product A with 1.00 cash recorded, so the sale is part-paid; product B's catalogue price is 25.
+		$order_id  = $this->make_pos_order( 'pos-open', 2 );
+		$item_id   = $this->first_item( $order_id )->get_id();
+		$uuid      = $this->stamp_line_uuid( $order_id );
+		$product_b = $this->product( '25' );
+		$recorded  = $this->record_cash( $order_id, '1.00' );
+		$this->assertSame( 200, $recorded->get_status(), 'Response: ' . wp_json_encode( $recorded->get_data() ) );
+		$this->assertSame( 'pos-partial', wc_get_order( $order_id )->get_status() );
+		$this->deny( self::PRICES );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->rebound_line( $item_id, $product_b, $uuid ) ) ) );
+
+		// Assert: the push stands as sent, B at the pushed 1 × 2 on the same line, and the refusal is reported.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::PRICES, true ) ), $response->get_data()['refused'] );
+		$this->assertSame( $item_id, $this->first_item( $order_id )->get_id() );
+		$this->assertSame( $product_b->get_id(), $this->first_item( $order_id )->get_product_id() );
+		$this->assertSame( '2.00', $this->subtotal( $order_id ) );
+		$this->assertCount( 1, $this->notes_starting( $order_id, 'Kept without permission because the sale already carries a payment: You are not allowed to change prices.' ) );
+		$this->assertCount( 1, $this->lines_with_uuid( $order_id, $uuid ) );
+	}
+
 	public function test_selling_vat_exempt_and_tax_basis_change_without_permission_are_restored(): void {
 		// Arrange.
 		$order_id = $this->make_pos_order( 'pos-open', 2 );
