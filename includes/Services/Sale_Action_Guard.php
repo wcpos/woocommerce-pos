@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * 5. `pos-open` on an unlocked sale or on create: the till flow, exempt.
  * 6. Anything else (`pending`, `on-hold`): an order-status change.
  *
- * A void of a sale that carries money gives money back, so it needs the refund capability too,
+ * A void of a sale that holds money gives money back, so it needs the refund capability too,
  * checked after the void capability.
  */
 final class Sale_Action_Guard {
@@ -111,7 +111,8 @@ final class Sale_Action_Guard {
 
 	/**
 	 * A void needs the void capability, and the refund capability as well when the stored sale
-	 * carries money, checked in that order.
+	 * holds money ({@see Sale_State::holds_money()}), checked in that order. A sale whose only
+	 * payment facts are failed or voided rows, or cancelled attempts, needs the void capability alone.
 	 *
 	 * @param \WC_Order|null  $stored The stored order; null on create.
 	 * @param Sale_State|null $state  Its sale state; null on create.
@@ -120,7 +121,7 @@ final class Sale_Action_Guard {
 		if ( ! current_user_can( self::VOID ) ) {
 			return self::refusal( self::VOID );
 		}
-		if ( $stored && $state && $state->has_money() ) {
+		if ( $stored && $state && $state->holds_money() ) {
 			return self::refund_refusal( $stored );
 		}
 

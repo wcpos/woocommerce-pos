@@ -412,6 +412,113 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 		$this->assert_refused( $response, 'wcpos_void_not_permitted', 'You are not allowed to void sales.', $order_id, $revision, $status, 1 );
 	}
 
+	/**
+	 * A ledger row in the given status, as a declined or released card leg leaves it.
+	 *
+	 * @param string $status `failed`, `voided` or `captured`.
+	 */
+	private function card_row( string $status ): array {
+		$row = $this->cash_payment( '10.00' ) + array(
+			'status'       => $status,
+			'kind'         => 'card',
+			'capture_mode' => 'manual',
+		);
+
+		return 'failed' === $status ? $row + array( 'failure_reason' => 'declined' ) : $row;
+	}
+
+	public function test_void_cancel_with_only_failed_row_with_void_without_refund_applies(): void {
+		// Arrange: the only row was declined, so no money is held.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		Ledger_Seed::rows( wc_get_order( $order_id ), array( $this->card_row( 'failed' ) ), false );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
+	}
+
+	public function test_void_cancel_with_only_voided_row_with_void_without_refund_applies(): void {
+		// Arrange: the only row was released, so no money is held.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		Ledger_Seed::rows( wc_get_order( $order_id ), array( $this->card_row( 'voided' ) ), false );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
+	}
+
+	public function test_void_cancel_with_failed_and_captured_rows_without_refund_returns_403(): void {
+		// Arrange: one declined leg and one captured leg; the captured one is money held.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		Ledger_Seed::rows( wc_get_order( $order_id ), array( $this->card_row( 'failed' ), $this->card_row( 'captured' ) ), false );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+		$status   = wc_get_order( $order_id )->get_status();
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assert_refused( $response, 'wcpos_refund_not_permitted', 'You are not allowed to refund sales.', $order_id, $revision, $status, 1 );
+	}
+
+	public function test_void_cancel_with_only_failed_row_without_void_returns_403(): void {
+		// Arrange: no items and a declined row: no money held, but the row keeps it from being an empty cart.
+		$order_id = $this->make_order( 'pos-open', 0 );
+		Ledger_Seed::rows( wc_get_order( $order_id ), array( $this->card_row( 'failed' ) ), false );
+		$this->deny( Sale_Action_Guard::VOID );
+		$status   = wc_get_order( $order_id )->get_status();
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assert_refused( $response, 'wcpos_void_not_permitted', 'You are not allowed to void sales.', $order_id, $revision, $status, 0 );
+	}
+
+	public function test_void_cancel_with_only_sent_attempt_without_refund_returns_403(): void {
+		// Arrange: no ledger row, but a gateway attempt whose outcome is unknown may have taken money.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		Ledger_Seed::attempt( wc_get_order( $order_id ), wp_generate_uuid4(), 'pos_cash', 'sent' );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+		$status   = wc_get_order( $order_id )->get_status();
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assert_refused( $response, 'wcpos_refund_not_permitted', 'You are not allowed to refund sales.', $order_id, $revision, $status, 1 );
+	}
+
+	public function test_void_cancel_with_only_cancelled_attempt_with_void_without_refund_applies(): void {
+		// Arrange: the gateway answered the only attempt failed, so no money is held.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		Ledger_Seed::attempt( wc_get_order( $order_id ), wp_generate_uuid4(), 'pos_cash', 'cancelled' );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
+	}
+
 	public function test_order_status_create_pos_open_without_capability_creates(): void {
 		// Arrange.
 		$this->deny( Sale_Action_Guard::ORDER_STATUS );
