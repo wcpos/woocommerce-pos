@@ -578,6 +578,11 @@ final class Digest_Index {
 		);
 		$current_join  = $publish ? $this->servable_product_join_sql( 't.id' ) : '';
 		$stored_join   = $publish ? $this->servable_product_join_sql( 'd.object_id' ) : '';
+		// The extension scope narrows the products id-space whether or not the scan is publish-scoped.
+		$current_product_scope = isset( $digest['servable'] ) ? self::product_scope_sql( 't.id' ) : '';
+		$stored_product_scope  = isset( $digest['servable'] ) ? self::product_scope_sql( 'd.object_id' ) : '';
+		// Without a servable scope the clause opens the WHERE, so its leading ' AND ' goes.
+		$current_where = '' === $current_scope['sql'] ? (string) substr( $current_product_scope, 5 ) : $current_scope['sql'] . $current_product_scope;
 		// A gone order has no creation date; retain its stored digest as the deletion signal until rebuild.
 		$stored_order_window = 'orders' === $collection ? ' AND COALESCE(' . $this->order_window_predicate_sql( 'd.object_id' ) . ', 1)' : '';
 
@@ -590,7 +595,7 @@ final class Digest_Index {
 		$current_rows = $wpdb->get_results(
 			$wpdb->prepare(
 				'SELECT FLOOR(t.id / %d) AS bucket, COUNT(*) AS record_count, BIT_XOR(t.crc) AS digest'
-				. ' FROM (' . $current_sql . ') t' . $current_join . ( '' === $current_scope['sql'] ? '' : ' WHERE ' . $current_scope['sql'] )
+				. ' FROM (' . $current_sql . ') t' . $current_join . ( '' === $current_where ? '' : ' WHERE ' . $current_where )
 				. ' GROUP BY bucket ORDER BY bucket',
 				$bucket_size,
 				$window_start,
@@ -607,7 +612,7 @@ final class Digest_Index {
 				. ' FROM ' . $this->table_name() . ' d' . $stored_join
 				. ' WHERE d.object_type IN ' . $object_types
 				. $stored_order_window
-				. ' AND d.object_id >= %d AND d.object_id < %d' . ( '' === $stored_scope['sql'] ? '' : ' AND ' . $stored_scope['sql'] )
+				. ' AND d.object_id >= %d AND d.object_id < %d' . ( '' === $stored_scope['sql'] ? '' : ' AND ' . $stored_scope['sql'] ) . $stored_product_scope
 				. ' GROUP BY bucket ORDER BY bucket',
 				$bucket_size,
 				$window_start,
@@ -683,6 +688,8 @@ final class Digest_Index {
 		$range_end   = max( 0, (int) ( $range['end'] ?? 0 ) );
 		$digest      = Collections::row( 'products' )['digest'];
 		$table       = $this->table_name();
+		$cur_scope   = isset( $digest['servable'] ) ? self::product_scope_sql( 'cur.id' ) : '';
+		$d_scope     = isset( $digest['servable'] ) ? self::product_scope_sql( 'd.object_id' ) : '';
 
 		// Same-formula invariant: the current side must digest identically to the stored side.
 		$this->raise_group_concat_max_len();
@@ -693,13 +700,13 @@ final class Digest_Index {
 				. ' d.digest AS stored_digest, cur.crc AS current_digest, cur.object_type AS object_type'
 				. ' FROM (' . $this->{$digest['select']}( $digest['id_column'] . ' >= %d AND ' . $digest['id_column'] . ' < %d' ) . ') cur'
 				. " LEFT JOIN {$table} d ON d.object_id = cur.id AND d.object_type = cur.object_type"
-				. ' WHERE d.digest IS NULL OR d.digest <> cur.crc'
+				. ( '' === $cur_scope ? ' WHERE d.digest IS NULL OR d.digest <> cur.crc' : ' WHERE (d.digest IS NULL OR d.digest <> cur.crc)' . $cur_scope )
 				. ' UNION ALL'
 				. " SELECT d.object_id AS id, 'deleted' AS status, d.digest AS stored_digest, NULL AS current_digest, d.object_type AS object_type"
 				. " FROM {$table} d"
 				. ' WHERE d.object_type IN ' . "('" . implode( "','", $digest['object_types'] ) . "')"
 				. ' AND d.object_id >= %d AND d.object_id < %d'
-				. ' AND NOT ' . $this->{$digest['live_rows']}( 'd.object_id' )
+				. ' AND NOT ' . $this->{$digest['live_rows']}( 'd.object_id' ) . $d_scope
 				. ' ORDER BY id ASC',
 				$range_start,
 				$range_end,
@@ -765,7 +772,7 @@ final class Digest_Index {
 					. " AND catalog_post.post_type = 'product_variation'";
 			}
 			$servable        = $this->product_servable_predicate_sql( 'cur.id', 'publish' === ( $filters['status'] ?? '' ) );
-			$servable_filter = '' === $servable['sql'] ? '' : ' WHERE ' . $servable['sql'];
+			$servable_filter = ( '' === $servable['sql'] ? '' : ' WHERE ' . $servable['sql'] ) . self::product_scope_sql( 'cur.id' );
 			$servable_args   = $servable['args'];
 		}
 
@@ -817,7 +824,7 @@ final class Digest_Index {
 				"SELECT p.ID FROM {$wpdb->posts} p"
 				. " LEFT JOIN {$wpdb->posts} parent ON parent.ID = p.post_parent AND p.post_type = 'product_variation'"
 				. ' WHERE p.ID IN (' . $placeholders . ')'
-				. ' AND ' . $this->published_product_predicate_sql( 'p', 'parent' ),
+				. ' AND ' . $this->published_product_predicate_sql( 'p', 'parent' ) . self::product_scope_sql( 'p.ID' ),
 				...$ids
 			)
 		);
@@ -839,7 +846,7 @@ final class Digest_Index {
 			$wpdb->prepare(
 				"SELECT catalog_post.ID FROM {$wpdb->posts} catalog_post"
 				. ( $publish ? " LEFT JOIN {$wpdb->posts} parent_product ON parent_product.ID = catalog_post.post_parent AND catalog_post.post_type = 'product_variation'" : '' )
-				. ' WHERE catalog_post.ID IN (' . $placeholders . ') AND ' . $servable['sql'],
+				. ' WHERE catalog_post.ID IN (' . $placeholders . ') AND ' . $servable['sql'] . self::product_scope_sql( 'catalog_post.ID' ),
 				...$query_args
 			)
 		);
@@ -861,6 +868,52 @@ final class Digest_Index {
 			. ' AND NOT EXISTS (SELECT 1 FROM ' . $this->table_name()
 			. ' WHERE object_type IN ' . self::OBJECT_TYPES_SQL . ' LIMIT 1)'
 		);
+	}
+
+	/**
+	 * The products id-space scope as a clause to append to a WHERE: `' AND (<predicate>)'`, or ''.
+	 *
+	 * @internal Sync read-side use only; extensions hook the filter, not this method.
+	 *
+	 * @param string $id_expr  Qualified SQL expression for the product or variation ID at the call site.
+	 * @param bool   $prepared True when the query later goes through $wpdb->prepare, so a literal `%` is doubled.
+	 */
+	public static function product_scope_sql( string $id_expr, bool $prepared = true ): string {
+		/**
+		 * Filters the SQL predicate that scopes the products id-space of the sync digest.
+		 *
+		 * Some product rows are never sent to the POS, for example translations in another language when
+		 * the hydrated pull is language-filtered. Such rows must be left out of the integrity scan, the
+		 * drill-down and the products listing; otherwise their stored digests, which can go stale when an
+		 * extension writes them through direct `$wpdb`, drift for good and the scan never matches.
+		 *
+		 * The predicate is applied at read time to every digest read, on both the stored and the current
+		 * side, and to the products fast path. Write it as an exclusion (`{$id_expr} NOT IN (…)`) so that
+		 * ids with no row in the extension's table, including deleted ones, stay in scope. It must be
+		 * deterministic within a request. Do not use `$wpdb->prepare` placeholders: escape values yourself
+		 * (`esc_sql`, `absint`). A literal `%` is handled. Return '' for no scope.
+		 *
+		 * Example, keeping only the store language of a WPML site:
+		 *
+		 *     add_filter( 'wcpos_product_digest_scope_sql', function ( $scope, $id_expr ) {
+		 *         global $wpdb;
+		 *         $lang = apply_filters( 'wpml_default_language', null );
+		 *         return "{$id_expr} NOT IN (SELECT element_id FROM {$wpdb->prefix}icl_translations"
+		 *             . " WHERE element_type IN ('post_product','post_product_variation')"
+		 *             . " AND language_code <> '" . esc_sql( $lang ) . "')";
+		 *     }, 10, 2 );
+		 *
+		 * @since 2.0.10
+		 *
+		 * @param string $scope   SQL predicate, default ''.
+		 * @param string $id_expr Qualified SQL expression for the product or variation ID at the call site.
+		 */
+		$predicate = apply_filters( 'wcpos_product_digest_scope_sql', '', $id_expr );
+		if ( ! \is_string( $predicate ) || '' === trim( $predicate ) ) {
+			return '';
+		}
+
+		return ' AND (' . ( $prepared ? str_replace( '%', '%%', $predicate ) : $predicate ) . ')';
 	}
 
 	/**

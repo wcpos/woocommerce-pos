@@ -352,6 +352,11 @@ final class Integrity_Controller extends WP_REST_Controller {
 		$ttl = apply_filters( 'wcpos_integrity_scan_cache_ttl', 120 );
 		$ttl = (int) apply_filters_deprecated( 'woocommerce_pos_integrity_scan_cache_ttl', array( $ttl ), '2.0.0', 'wcpos_integrity_scan_cache_ttl' );
 		$key_parts = array( $collection, $bucket_size, $filters, $window_start, $window_end );
+		// Two product scopes (say, two store languages) must never share a cached aggregate.
+		$scope = 'products' === $collection ? Digest_Index::product_scope_sql( 't.id' ) : '';
+		if ( '' !== $scope ) {
+			$key_parts[] = $scope;
+		}
 		$cache_key = 'wcpos_integrity_scan_' . md5( (string) wp_json_encode( $key_parts ) );
 		$cached    = 0 < $ttl ? get_transient( $cache_key ) : false;
 
