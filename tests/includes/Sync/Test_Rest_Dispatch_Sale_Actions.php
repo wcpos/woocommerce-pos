@@ -195,6 +195,13 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 		$this->assertCount( $items, wc_get_order( $order_id )->get_items() );
 	}
 
+	/** Deny all four sale-action capabilities to the current user. */
+	private function deny_all(): void {
+		foreach ( array( Sale_Action_Guard::VOID, Sale_Action_Guard::REFUND, Sale_Action_Guard::REOPEN, Sale_Action_Guard::ORDER_STATUS ) as $cap ) {
+			$this->deny( $cap );
+		}
+	}
+
 	protected function cash_payment( string $amount ): array {
 		return array(
 			'id'        => wp_generate_uuid4(),
@@ -276,6 +283,62 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
 	}
 
+	public function test_void_echoed_cancelled_without_capability_applies(): void {
+		// Arrange: a cancelled sale with an item, re-synced with its own status.
+		$order_id = $this->make_order( 'cancelled', 1 );
+		$this->deny_all();
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert: an echoed status is no void.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
+	}
+
+	public function test_void_create_cancelled_with_line_without_capability_returns_403(): void {
+		// Arrange.
+		$this->deny( Sale_Action_Guard::VOID );
+		$payload = array(
+			'status'     => 'cancelled',
+			'line_items' => array(
+				array(
+					'product_id' => $this->product()->get_id(),
+					'quantity'   => 1,
+				),
+			),
+			'meta_data'  => $this->uuid_meta( self::REC_2 ),
+		);
+
+		// Act.
+		$response = $this->push_envelope( 'create', $payload, null, self::REC_2 );
+
+		// Assert: forward lines make it a void, and no order was created.
+		$this->assertSame( 403, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'wcpos_void_not_permitted', $response->get_data()['code'] );
+		$this->assertSame( 0, $this->order_id_for_uuid( self::REC_2 ) );
+	}
+
+	public function test_void_delete_itemless_sale_with_money_without_capability_returns_403(): void {
+		// Arrange: no items, but a captured cash row, so it is not an empty cart.
+		$order_id = $this->make_order( 'pos-open', 0 );
+		$captured = $this->cash_payment( '5.00' ) + array(
+			'status'       => 'captured',
+			'kind'         => 'cash',
+			'capture_mode' => 'manual',
+		);
+		Ledger_Seed::rows( wc_get_order( $order_id ), array( $captured ), false );
+		$this->deny( Sale_Action_Guard::VOID );
+
+		// Act.
+		$response = $this->push_delete( $order_id );
+
+		// Assert: refused, and the order is not trashed.
+		$this->assertSame( 403, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'wcpos_void_not_permitted', $response->get_data()['code'] );
+		$this->assertSame( 'pos-open', wc_get_order( $order_id )->get_status() );
+	}
+
 	public function test_void_cancel_with_order_status_capability_only_returns_403(): void {
 		// Arrange.
 		$order_id = $this->make_order( 'pos-open', 1 );
@@ -307,31 +370,21 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 	}
 
 	public function test_void_cancel_split_sale_with_both_capabilities_passes_guard(): void {
-		// Arrange: two identical split sales; the second is pushed with every capability forced on.
+		// Arrange.
 		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
 		$this->assertTrue( current_user_can( Sale_Action_Guard::REFUND ) );
-		$guarded  = $this->split_sale();
-		$unguard  = $this->split_sale( self::REC_2 );
-		$force_on = static function ( array $allcaps ): array {
-			foreach ( array( Sale_Action_Guard::VOID, Sale_Action_Guard::REFUND, Sale_Action_Guard::REOPEN, Sale_Action_Guard::ORDER_STATUS ) as $cap ) {
-				$allcaps[ $cap ] = true;
-			}
-			return $allcaps;
-		};
+		$order_id = $this->split_sale();
 
 		// Act.
-		$with_guard = $this->push_status( $guarded, 'cancelled' );
-		add_filter( 'user_has_cap', $force_on );
-		try {
-			$without_guard = $this->push_status( $unguard, 'cancelled', array(), self::REC_2 );
-		} finally {
-			remove_filter( 'user_has_cap', $force_on );
-		}
+		$response = $this->push_status( $order_id, 'cancelled' );
+		$code     = $response->get_data()['code'] ?? null;
 
-		// Assert: the same answer either way.
-		$this->assertSame( $without_guard->get_status(), $with_guard->get_status(), 'Response: ' . wp_json_encode( $with_guard->get_data() ) );
-		$this->assertSame( $without_guard->get_data()['code'] ?? null, $with_guard->get_data()['code'] ?? null );
-		$this->assertSame( wc_get_order( $unguard )->get_status(), wc_get_order( $guarded )->get_status() );
+		// Assert: neither permission refuses it, and the sale is cancelled.
+		$this->assertNotSame( 'wcpos_void_not_permitted', $code );
+		$this->assertNotSame( 'wcpos_refund_not_permitted', $code );
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertNull( $code );
+		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
 	}
 
 	public function test_void_cancel_after_payment_void_without_capability_returns_403(): void {
@@ -468,6 +521,28 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
 		$this->assertSame( 2, $this->first_item_quantity( $order_id ) );
 		$this->assertSame( 'pos-open', wc_get_order( $order_id )->get_status() );
+	}
+
+	public function test_order_status_echoed_on_hold_with_line_change_without_capabilities_applies(): void {
+		// Arrange: a held sale, re-synced with its own status and a line change.
+		$order_id = $this->make_order( 'on-hold', 1 );
+		$this->deny_all();
+		$lines = array(
+			'line_items' => array(
+				array(
+					'id'       => $this->first_item_id( $order_id ),
+					'quantity' => 2,
+				),
+			),
+		);
+
+		// Act.
+		$response = $this->push_status( $order_id, 'on-hold', $lines );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 2, $this->first_item_quantity( $order_id ) );
+		$this->assertSame( 'on-hold', wc_get_order( $order_id )->get_status() );
 	}
 
 	public function test_reopen_completed_sale_without_capability_returns_403(): void {
