@@ -217,14 +217,18 @@ final class Integrity_Controller extends WP_REST_Controller {
 		// collection name. Products carry the servable scoping (readable-catalog `status` + the
 		// POS-hidden `online_only` ids) so this authoritative list AGREES with the pull filter and the
 		// reconcile prunes anything toggled hidden after it was pulled (ADR 0014 WP-M5).
-		$ids = $this->index->bucket_listing(
-			$collection,
-			array(
-				'start' => $range_start,
-				'end' => $range_end,
-			),
-			array( 'status' => (string) $request->get_param( 'status' ) )
-		);
+		try {
+			$ids = $this->index->bucket_listing(
+				$collection,
+				array(
+					'start' => $range_start,
+					'end' => $range_end,
+				),
+				array( 'status' => (string) $request->get_param( 'status' ) )
+			);
+		} catch ( \RuntimeException $e ) {
+			return $this->scope_failed();
+		}
 
 		return new WP_REST_Response(
 			array(
@@ -307,7 +311,11 @@ final class Integrity_Controller extends WP_REST_Controller {
 				);
 			}
 
-			return $this->drill_down( $bucket, $bucket_size, $started, $request );
+			try {
+				return $this->drill_down( $bucket, $bucket_size, $started, $request );
+			} catch ( \RuntimeException $e ) {
+				return $this->scope_failed();
+			}
 		}
 
 		$after_id      = max( 0, (int) ( $request->get_param( 'after_id' ) ?? 0 ) );
@@ -364,15 +372,20 @@ final class Integrity_Controller extends WP_REST_Controller {
 		// raw-row aggregate over the SAME id window, plus the max id completion is
 		// judged against (the larger of both sides, so orphaned stored digests past
 		// the last live post still get scanned).
-		$aggregates = false !== $cached ? $cached : $this->index->bucket_aggregates(
-			array(
-				'bucket_size' => $bucket_size,
-				'start' => $window_start,
-				'end' => $window_end,
-			),
-			$collection,
-			$filters
-		);
+		// A failed scope query throws before the transient is set, so no failure is ever cached.
+		try {
+			$aggregates = false !== $cached ? $cached : $this->index->bucket_aggregates(
+				array(
+					'bucket_size' => $bucket_size,
+					'start' => $window_start,
+					'end' => $window_end,
+				),
+				$collection,
+				$filters
+			);
+		} catch ( \RuntimeException $e ) {
+			return $this->scope_failed();
+		}
 		if ( 0 < $ttl && false === $cached ) {
 			set_transient( $cache_key, $aggregates, $ttl );
 		}
@@ -629,6 +642,14 @@ final class Integrity_Controller extends WP_REST_Controller {
 		return rest_ensure_response(
 			$this->envelope( $checkpoint, array(), true, $started, 'Integrity digest is off on this database engine (SQLite); changes are tracked by the sequence log.', false, $collection, false )
 		);
+	}
+
+	/**
+	 * The 500 for a read whose extension product scope (`wcpos_product_digest_scope_sql`) errored in SQL.
+	 * An error, never an empty 200, so the till does not prune what it cannot verify.
+	 */
+	private function scope_failed(): WP_Error {
+		return new WP_Error( 'woocommerce_pos_sync_digest_scope_failed', __( 'The product scope query failed.', 'woocommerce-pos' ), array( 'status' => 500 ) );
 	}
 
 	/**

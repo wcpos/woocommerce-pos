@@ -7,6 +7,7 @@
 
 namespace WCPOS\WooCommercePOS\Sync;
 
+use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Services\Barcode_Field;
 use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 
@@ -551,6 +552,8 @@ final class Digest_Index {
 	 *
 	 * @param array $range { Bucket window. @type int $bucket_size, @type int $start, @type int $end }
 	 * @return array{buckets: array<int, array<string, mixed>>, max_id: int}
+	 *
+	 * @throws \RuntimeException When a query carrying the product scope fails.
 	 */
 	public function bucket_aggregates( array $range, string $collection = 'products', array $filters = array() ): array {
 		global $wpdb;
@@ -592,6 +595,9 @@ final class Digest_Index {
 		// Raise group_concat_max_len so the current-side digest matches the
 		// stored-side (written by the hook) byte-for-byte (ADR 0014 / no truncation drift).
 		$this->raise_group_concat_max_len();
+		if ( '' !== $current_product_scope ) {
+			$wpdb->last_error = '';
+		}
 		$current_rows = $wpdb->get_results(
 			$wpdb->prepare(
 				'SELECT FLOOR(t.id / %d) AS bucket, COUNT(*) AS record_count, BIT_XOR(t.crc) AS digest'
@@ -604,8 +610,12 @@ final class Digest_Index {
 			),
 			ARRAY_A
 		);
+		self::fail_on_scope_error( $current_product_scope );
 
 		// Stored side: one SQL pass over the hook-maintained digest table.
+		if ( '' !== $stored_product_scope ) {
+			$wpdb->last_error = '';
+		}
 		$stored_rows = $wpdb->get_results(
 			$wpdb->prepare(
 				'SELECT FLOOR(d.object_id / %d) AS bucket, COUNT(*) AS record_count, BIT_XOR(d.digest) AS digest'
@@ -621,6 +631,7 @@ final class Digest_Index {
 			),
 			ARRAY_A
 		);
+		self::fail_on_scope_error( $stored_product_scope );
 
 		$sides = array();
 		foreach ( \is_array( $stored_rows ) ? $stored_rows : array() as $row ) {
@@ -681,6 +692,8 @@ final class Digest_Index {
 	 * @param array $range { Bucket window. @type int $start, @type int $end }
 	 *
 	 * @return array<int, array<string, mixed>>
+	 *
+	 * @throws \RuntimeException When the query carrying the product scope fails.
 	 */
 	public function bucket_drift( array $range ): array {
 		global $wpdb;
@@ -693,6 +706,9 @@ final class Digest_Index {
 
 		// Same-formula invariant: the current side must digest identically to the stored side.
 		$this->raise_group_concat_max_len();
+		if ( '' !== $cur_scope ) {
+			$wpdb->last_error = '';
+		}
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
 				'SELECT cur.id AS id,'
@@ -715,6 +731,7 @@ final class Digest_Index {
 			),
 			ARRAY_A
 		);
+		self::fail_on_scope_error( $cur_scope );
 
 		return array_map(
 			static function ( array $row ): array {
@@ -750,6 +767,8 @@ final class Digest_Index {
 	 * @param array  $filters    { @type string $status 'publish' scopes products to the readable catalog. }
 	 *
 	 * @return array<int, array{id: int, digest: string, object_type: string}>
+	 *
+	 * @throws \RuntimeException When the query carrying the product scope fails.
 	 */
 	public function bucket_listing( string $collection, array $range, array $filters = array() ): array {
 		global $wpdb;
@@ -759,6 +778,7 @@ final class Digest_Index {
 		$servable_join   = '';
 		$servable_filter = '';
 		$servable_args   = array();
+		$product_scope   = '';
 		$digest          = Collections::row( $collection )['digest'] ?? null;
 		if ( null === $digest ) {
 			return array();
@@ -772,12 +792,16 @@ final class Digest_Index {
 					. " AND catalog_post.post_type = 'product_variation'";
 			}
 			$servable        = $this->product_servable_predicate_sql( 'cur.id', 'publish' === ( $filters['status'] ?? '' ) );
-			$servable_filter = ( '' === $servable['sql'] ? '' : ' WHERE ' . $servable['sql'] ) . self::product_scope_sql( 'cur.id' );
+			$product_scope   = self::product_scope_sql( 'cur.id' );
+			$servable_filter = ( '' === $servable['sql'] ? '' : ' WHERE ' . $servable['sql'] ) . $product_scope;
 			$servable_args   = $servable['args'];
 		}
 
 		// Same-formula invariant + GROUP_CONCAT stability, exactly as the scan's current side.
 		$this->raise_group_concat_max_len();
+		if ( '' !== $product_scope ) {
+			$wpdb->last_error = '';
+		}
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
 				'SELECT cur.id AS id, cur.crc AS digest, cur.object_type AS object_type FROM ('
@@ -789,6 +813,7 @@ final class Digest_Index {
 			),
 			ARRAY_A
 		);
+		self::fail_on_scope_error( $product_scope );
 
 		return array_map(
 			static function ( array $row ): array {
@@ -888,8 +913,9 @@ final class Digest_Index {
 		 * extension writes them through direct `$wpdb`, drift for good and the scan never matches.
 		 *
 		 * The predicate is applied at read time to every read that decides which products and variations
-		 * belong to the digest id-space (the scan, the drill-down, the listing and the `/digests` membership
-		 * answers), on both the stored and the current side, and to the products fast path. It must
+		 * belong to the digest id-space (the scan, the drill-down, the listing and the publish-mode `/digests`
+		 * membership answers; the non-publish `/digests` read of named ids is not scoped), on both the stored
+		 * and the current side, and to the products fast path. It must
 		 * select exactly the rows the hydrated products and variations pull serves for the request being
 		 * answered; a predicate that differs from the pull makes the till prune and re-pull rows on every
 		 * reconcile. On a multi-store site (Pro) the request's store is
@@ -907,7 +933,9 @@ final class Digest_Index {
 		 * language, return `$scope` unchanged; never build a predicate from an empty value.
 		 *
 		 * Example, keeping only the store's language on a WPML site, where `my_store_language()` stands
-		 * for the extension's own store-to-language mapping and returns null when it has none:
+		 * for the extension's own store-to-language mapping and returns null when it has none. The example
+		 * assumes the pull hides untranslated products; a "display as translated" site needs a predicate
+		 * that keeps them:
 		 *
 		 *     add_filter( 'wcpos_product_digest_scope_sql', function ( $scope, $id_expr ) {
 		 *         global $wpdb;
@@ -939,6 +967,24 @@ final class Digest_Index {
 		}
 
 		return ' AND (' . ( $prepared ? str_replace( '%', '%%', $predicate ) : $predicate ) . ')';
+	}
+
+	/**
+	 * Fail a scoped read whose query errored, so an extension's broken predicate never reads as an empty
+	 * bucket (the till would prune that bucket and re-pull it on every reconcile). An empty scope checks nothing.
+	 *
+	 * @param string $scope The product scope clause the read carried, '' for none.
+	 *
+	 * @throws \RuntimeException When the scope is set and the last query failed.
+	 */
+	private static function fail_on_scope_error( string $scope ): void {
+		global $wpdb;
+		if ( '' === $scope || '' === $wpdb->last_error ) {
+			return;
+		}
+		Logger::error( 'Digest scope query failed: ' . $wpdb->last_error );
+
+		throw new \RuntimeException( 'Digest scope query failed.' );
 	}
 
 	/**

@@ -437,6 +437,126 @@ class Test_Product_Digest_Scope extends Sync_REST_Store_Test_Case {
 	}
 
 	/**
+	 * An in-scope product with no stored digest still drills as missing_stored under a scope that is NULL on a NULL id.
+	 */
+	public function test_digest_scope_drift_keeps_in_scope_ids_with_no_stored_digest(): void {
+		global $wpdb;
+		$index = new Digest_Index();
+		$wpdb->delete( $index->table_name(), array( 'object_id' => $this->kept ) );
+		$this->scope_on();
+
+		$drift = $index->bucket_drift( $this->window() );
+
+		$this->assertSame( array( $this->kept ), self::ids( $drift ) );
+		$this->assertSame( 'missing_stored', $drift[0]['status'] );
+	}
+
+	/**
+	 * A scope predicate that errors in SQL makes the products listing answer 500, not an empty 200.
+	 */
+	public function test_digest_scope_broken_predicate_fails_the_bucket_listing(): void {
+		$request = $this->wp_rest_get_request( '/wcpos/v2/integrity/bucket' );
+		$request->set_query_params(
+			array(
+				'collection'  => 'products',
+				'bucket_size' => self::BUCKET_SIZE,
+				'bucket'      => $this->bucket(),
+			)
+		);
+
+		$response = $this->dispatch_with_broken_scope( $request );
+
+		$this->assertSame( 500, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'woocommerce_pos_sync_digest_scope_failed', $response->get_data()['code'] );
+	}
+
+	/**
+	 * A scope predicate that errors in SQL makes the scan answer 500 and caches nothing.
+	 */
+	public function test_digest_scope_broken_predicate_fails_the_scan_uncached(): void {
+		global $wpdb;
+		$bucket = $this->bucket();
+		$request = $this->wp_rest_get_request( '/wcpos/v2/integrity/scan' );
+		$request->set_query_params(
+			array(
+				'collection'    => 'products',
+				'bucket_size'   => self::BUCKET_SIZE,
+				'after_id'      => 0 === $bucket ? 0 : $bucket * self::BUCKET_SIZE - 1,
+				'limit_buckets' => 1,
+			)
+		);
+		remove_filter( 'wcpos_integrity_scan_cache_ttl', '__return_zero' );
+		add_filter( 'wcpos_product_digest_scope_sql', array( $this, 'broken_scope' ), 10, 2 );
+		$scoped_key = $this->scan_cache_key( Digest_Index::product_scope_sql( 't.id' ) );
+		remove_filter( 'wcpos_product_digest_scope_sql', array( $this, 'broken_scope' ), 10 );
+
+		try {
+			$response = $this->dispatch_with_broken_scope( $request );
+			$cached   = get_transient( $scoped_key );
+			$stored   = $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s",
+					$wpdb->esc_like( '_transient_wcpos_integrity_scan_' ) . '%'
+				)
+			);
+		} finally {
+			add_filter( 'wcpos_integrity_scan_cache_ttl', '__return_zero' );
+			delete_transient( $scoped_key );
+		}
+
+		$this->assertSame( 500, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'woocommerce_pos_sync_digest_scope_failed', $response->get_data()['code'] );
+		$this->assertFalse( $cached );
+		$this->assertSame( array(), $stored );
+	}
+
+	/**
+	 * A scope predicate that errors in SQL makes the scan drill-down answer 500.
+	 */
+	public function test_digest_scope_broken_predicate_fails_the_drill_down(): void {
+		$request = $this->wp_rest_get_request( '/wcpos/v2/integrity/scan' );
+		$request->set_query_params(
+			array(
+				'collection'  => 'products',
+				'bucket_size' => self::BUCKET_SIZE,
+				'bucket'      => $this->bucket(),
+			)
+		);
+
+		$response = $this->dispatch_with_broken_scope( $request );
+
+		$this->assertSame( 500, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'woocommerce_pos_sync_digest_scope_failed', $response->get_data()['code'] );
+	}
+
+	/**
+	 * A scope callback whose predicate names a table that does not exist.
+	 *
+	 * @param string $scope   Incoming scope.
+	 * @param string $id_expr Id expression at the call site.
+	 */
+	public function broken_scope( $scope, $id_expr ): string {
+		return "{$id_expr} NOT IN (SELECT element_id FROM no_such_table_xyz)";
+	}
+
+	/**
+	 * Dispatch a request with the broken scope on and the expected database error kept quiet.
+	 *
+	 * @param \WP_REST_Request $request Request to dispatch.
+	 */
+	private function dispatch_with_broken_scope( \WP_REST_Request $request ): \WP_REST_Response {
+		global $wpdb;
+		add_filter( 'wcpos_product_digest_scope_sql', array( $this, 'broken_scope' ), 10, 2 );
+		$suppressed = $wpdb->suppress_errors( true );
+		try {
+			return $this->server->dispatch( $request );
+		} finally {
+			$wpdb->suppress_errors( $suppressed );
+			remove_filter( 'wcpos_product_digest_scope_sql', array( $this, 'broken_scope' ), 10 );
+		}
+	}
+
+	/**
 	 * Every query one call each of the scoped read sites issues.
 	 *
 	 * @return string[]
