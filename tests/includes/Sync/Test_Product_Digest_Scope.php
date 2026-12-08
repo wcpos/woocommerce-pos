@@ -283,12 +283,101 @@ class Test_Product_Digest_Scope extends Sync_REST_Store_Test_Case {
 		$ids   = array( $this->kept, $this->translation );
 
 		$this->assertSame( $ids, $index->servable_product_ids( $ids ) );
+		$this->assertSame( $ids, $index->servable_product_ids( $ids, true ) );
 		$this->assertSame( $ids, $index->published_product_ids( $ids ) );
 
 		$this->scope_on();
 
 		$this->assertSame( array( $this->kept ), $index->servable_product_ids( $ids ) );
+		$this->assertSame( array( $this->kept ), $index->servable_product_ids( $ids, true ) );
 		$this->assertSame( array( $this->kept ), $index->published_product_ids( $ids ) );
+	}
+
+	/**
+	 * The app's `/digests?status=publish&absence=explicit` read answers the excluded id as deleted.
+	 */
+	public function test_digest_scope_publish_digests_answer_marks_the_translation_deleted(): void {
+		$stored = ( new Digest_Index() )->read_digests( 'products', array( $this->kept ) );
+		$this->assertArrayHasKey( $this->kept, $stored );
+		$this->scope_on();
+
+		$request = $this->wp_rest_get_request( '/wcpos/v2/digests' );
+		$request->set_query_params(
+			array(
+				'include' => $this->kept . ',' . $this->translation,
+				'status'  => 'publish',
+				'absence' => 'explicit',
+			)
+		);
+		$response = $this->server->dispatch( $request );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame(
+			array(
+				array(
+					'id'     => $this->kept,
+					'digest' => $stored[ $this->kept ],
+				),
+				array(
+					'id'      => $this->translation,
+					'deleted' => true,
+				),
+			),
+			$response->get_data()['digests']
+		);
+	}
+
+	/**
+	 * With no callback, the drift WHERE and the non-publish aggregate's current side keep their pre-filter SQL.
+	 */
+	public function test_digest_scope_no_callback_default_sql_shape(): void {
+		$queries = $this->capture_digest_queries();
+		$current = array_values(
+			array_filter(
+				$queries,
+				static function ( string $query ): bool {
+					return false !== strpos( $query, 'SELECT FLOOR(t.id /' );
+				}
+			)
+		);
+		$drift   = array_values(
+			array_filter(
+				$queries,
+				static function ( string $query ): bool {
+					return false !== strpos( $query, "'deleted' AS status" );
+				}
+			)
+		);
+
+		$this->assertCount( 2, $current );
+		$this->assertStringContainsString( ') t GROUP BY bucket ORDER BY bucket', $current[0] );
+		$this->assertCount( 1, $drift );
+		$this->assertStringContainsString( ' WHERE d.digest IS NULL OR d.digest <> cur.crc UNION ALL', $drift[0] );
+	}
+
+	/**
+	 * A callback returning a non-string or a blank string puts no scope on the SQL.
+	 */
+	public function test_digest_scope_non_string_or_blank_callback_is_ignored(): void {
+		$blank = static function (): string {
+			return '  ';
+		};
+
+		add_filter( 'wcpos_product_digest_scope_sql', '__return_null' );
+		try {
+			$null_scope = Digest_Index::product_scope_sql( 't.id' );
+		} finally {
+			remove_filter( 'wcpos_product_digest_scope_sql', '__return_null' );
+		}
+		add_filter( 'wcpos_product_digest_scope_sql', $blank );
+		try {
+			$blank_scope = Digest_Index::product_scope_sql( 't.id' );
+		} finally {
+			remove_filter( 'wcpos_product_digest_scope_sql', $blank );
+		}
+
+		$this->assertSame( '', $null_scope );
+		$this->assertSame( '', $blank_scope );
 	}
 
 	/**

@@ -887,13 +887,14 @@ final class Digest_Index {
 		 * drill-down and the products listing; otherwise their stored digests, which can go stale when an
 		 * extension writes them through direct `$wpdb`, drift for good and the scan never matches.
 		 *
-		 * The predicate is applied at read time to every digest read, on both the stored and the current
-		 * side, and to the products fast path. It must select exactly the rows the hydrated products and
-		 * variations pull serves for the request being answered; a predicate that differs from the pull
-		 * makes the till prune and re-pull rows on every reconcile. On a multi-store site (Pro) the
-		 * request's store is `\WCPOS\WooCommercePOS\Sync\Store_Scope::current()`, null when the request
-		 * names no store. The predicate may differ per store; the scan cache is keyed on the predicate
-		 * string.
+		 * The predicate is applied at read time to every read that decides which products and variations
+		 * belong to the digest id-space (the scan, the drill-down, the listing and the `/digests` membership
+		 * answers), on both the stored and the current side, and to the products fast path. It must
+		 * select exactly the rows the hydrated products and variations pull serves for the request being
+		 * answered; a predicate that differs from the pull makes the till prune and re-pull rows on every
+		 * reconcile. On a multi-store site (Pro) the request's store is
+		 * `\WCPOS\WooCommercePOS\Sync\Store_Scope::current()`, null when the request names no store. The
+		 * predicate may differ per store; the scan cache is keyed on the predicate string.
 		 *
 		 * Write it as an exclusion (`NOT EXISTS (SELECT 1 FROM … WHERE <col> = {$id_expr} AND …)`) so that
 		 * ids with no row in the extension's table, including deleted ones, stay in scope. Do not use
@@ -902,7 +903,8 @@ final class Digest_Index {
 		 * excluded too, even when the variation has no row of its own in the extension's table. It must
 		 * be deterministic within a request. Do not use `$wpdb->prepare` placeholders: escape values
 		 * yourself (`esc_sql`, `absint`). A literal `%` is handled. Combine with an incoming non-empty
-		 * $scope rather than replacing it. Return '' for no scope.
+		 * $scope rather than replacing it. Return '' for no scope. When the extension cannot name the
+		 * language, return `$scope` unchanged; never build a predicate from an empty value.
 		 *
 		 * Example, keeping only the store's language on a WPML site, where `my_store_language()` stands
 		 * for the extension's own store-to-language mapping and returns null when it has none:
@@ -911,6 +913,9 @@ final class Digest_Index {
 		 *         global $wpdb;
 		 *         $lang   = my_store_language( \WCPOS\WooCommercePOS\Sync\Store_Scope::current() )
 		 *             ?? apply_filters( 'wpml_default_language', null );
+		 *         if ( null === $lang || '' === $lang ) {
+		 *             return $scope;
+		 *         }
 		 *         $tr     = "{$wpdb->prefix}icl_translations";
 		 *         $clause = "NOT EXISTS (SELECT 1 FROM {$tr} wcpos_tr WHERE wcpos_tr.element_id = {$id_expr}"
 		 *             . " AND wcpos_tr.element_type IN ('post_product','post_product_variation')"
