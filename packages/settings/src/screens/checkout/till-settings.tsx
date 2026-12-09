@@ -12,7 +12,7 @@ import {
 	TableRow,
 } from '@wcpos/ui';
 
-import { TextInput, Toggle } from '../../components/ui';
+import { Select, TextInput, Toggle } from '../../components/ui';
 import useSettingsApi from '../../hooks/use-settings-api';
 import { t } from '../../translations';
 
@@ -26,6 +26,9 @@ export type TillLockKey =
 
 /** The store values the app bundles, used while a key is missing from the settings. */
 const DEFAULT_QUICK_DISCOUNTS = [5, 10, 15];
+
+/** The Lock the till values the server accepts, in the order the merchant reads them. */
+const LOCK_AFTER_VALUES = ['never', 'after_sale', '1', '5', '15', '30'] as const;
 
 /** The server keeps at most three quick discount keys. */
 const QUICK_DISCOUNT_SLOTS = 3;
@@ -131,6 +134,7 @@ function QuickDiscounts({ stored }: { stored: number[] }) {
  */
 function TillSettings() {
 	const { data, mutate } = useSettingsApi('checkout');
+	const lockAfterId = React.useId();
 	const locks: Partial<Record<TillLockKey, boolean>> = data?.till_locks ?? {};
 	const quickDiscounts: number[] = Array.isArray(data?.till_quick_discounts)
 		? data.till_quick_discounts
@@ -162,43 +166,73 @@ function TillSettings() {
 	];
 
 	return (
-		<Table>
-			<TableHeader>
-				<TableHeaderRow>
-					<TableHead scope="col">{t('checkout.till_setting')}</TableHead>
-					<TableHead scope="col">{t('checkout.till_store_setting')}</TableHead>
-					<TableHead scope="col" className="wcpos:text-center">
-						{t('checkout.till_cashiers_can_change')}
-					</TableHead>
-				</TableHeaderRow>
-			</TableHeader>
-			<TableBody>
-				{rows.map(({ lock, label, setting }, index) => {
-					const locked = locks[lock] ?? false;
-					return (
-						<TableRow key={lock} className={classNames(index % 2 !== 0 && 'wcpos:bg-gray-50')}>
-							<TableCell>
-								<strong>{label}</strong>
-								{locked && (
-									<div className="wcpos:text-xs wcpos:text-gray-500">
-										{t('checkout.till_locked')}
-									</div>
-								)}
-							</TableCell>
-							<TableCell>{setting}</TableCell>
-							<TableCell className="wcpos:whitespace-nowrap wcpos:text-center">
-								<Toggle
-									className="wcpos:justify-center"
-									aria-label={t('checkout.till_cashiers_can_change_row', { setting: label })}
-									checked={!locked}
-									onChange={(checked: boolean) => mutate({ till_locks: { [lock]: !checked } })}
-								/>
-							</TableCell>
-						</TableRow>
-					);
-				})}
-			</TableBody>
-		</Table>
+		<>
+			<Table>
+				<TableHeader>
+					<TableHeaderRow>
+						<TableHead scope="col">{t('checkout.till_setting')}</TableHead>
+						<TableHead scope="col">{t('checkout.till_store_setting')}</TableHead>
+						<TableHead scope="col" className="wcpos:text-center">
+							{t('checkout.till_cashiers_can_change')}
+						</TableHead>
+					</TableHeaderRow>
+				</TableHeader>
+				<TableBody>
+					{rows.map(({ lock, label, setting }, index) => {
+						const locked = locks[lock] ?? false;
+						return (
+							<TableRow key={lock} className={classNames(index % 2 !== 0 && 'wcpos:bg-gray-50')}>
+								<TableCell>
+									<strong>{label}</strong>
+									{locked && (
+										<div className="wcpos:text-xs wcpos:text-gray-500">
+											{t('checkout.till_locked')}
+										</div>
+									)}
+								</TableCell>
+								<TableCell>{setting}</TableCell>
+								<TableCell className="wcpos:whitespace-nowrap wcpos:text-center">
+									<Toggle
+										className="wcpos:justify-center"
+										aria-label={t('checkout.till_cashiers_can_change_row', { setting: label })}
+										checked={!locked}
+										onChange={(checked: boolean) => mutate({ till_locks: { [lock]: !checked } })}
+									/>
+								</TableCell>
+							</TableRow>
+						);
+					})}
+				</TableBody>
+			</Table>
+			{/* Store-only: a cashier never changes these, so they have no Cashiers can change switch. */}
+			<div className="wcpos:mt-4 wcpos:flex wcpos:flex-col wcpos:gap-4">
+				<Toggle
+					label={t('checkout.till_cashier_pins')}
+					description={t('checkout.till_cashier_pins_help')}
+					checked={data?.till_cashier_pins ?? false}
+					onChange={(checked: boolean) => mutate({ till_cashier_pins: checked })}
+				/>
+				<div>
+					<label
+						htmlFor={lockAfterId}
+						className="wcpos:block wcpos:mb-1 wcpos:text-sm wcpos:font-medium wcpos:text-gray-900"
+					>
+						{t('checkout.till_lock_after')}
+					</label>
+					<div className="wcpos:w-56">
+						<Select
+							id={lockAfterId}
+							value={data?.till_lock_after ?? 'never'}
+							options={LOCK_AFTER_VALUES.map((value) => ({
+								value,
+								label: t(`checkout.till_lock_after_${value}`),
+							}))}
+							onChange={({ value }) => mutate({ till_lock_after: String(value) })}
+						/>
+					</div>
+				</div>
+			</div>
+		</>
 	);
 }
 
