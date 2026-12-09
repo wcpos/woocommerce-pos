@@ -3118,6 +3118,125 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$this->assertNotSame( $billing, $after->get_taxable_location() );
 	}
 
+	/** The order's own document (billing echoed) with its one stored basis entry replaced by the given entries, in order. */
+	private function document_with_basis_entries( int $order_id, array $entries ): array {
+		$document = json_decode( (string) wp_json_encode( $this->order_document( $order_id ) ), true );
+		$meta     = array();
+		$replaced = 0;
+		foreach ( $document['meta_data'] ?? array() as $entry ) {
+			if ( is_array( $entry ) && '_woocommerce_pos_tax_based_on' === ( $entry['key'] ?? '' ) ) {
+				$meta = array_merge( $meta, $entries );
+				++$replaced;
+				continue;
+			}
+			$meta[] = $entry;
+		}
+		$this->assertSame( 1, $replaced );
+		$document['meta_data'] = $meta;
+
+		return $document;
+	}
+
+	/** Push the entries in place of the stored basis entry of a refunded billing-basis order, and assert the lock refused it with nothing moved. */
+	private function assert_basis_entries_refused_with_a_refund( callable $entries ): void {
+		// Arrange.
+		$order_id = $this->refunded_taxed_pos_order( 'pos-open', 'billing', true );
+		$location = wc_get_order( $order_id )->get_taxable_location();
+		$keys     = array( '_woocommerce_pos_tax_based_on' );
+		$before   = $this->stored_meta_rows( $order_id, $keys );
+		$document = $this->document_with_basis_entries( $order_id, $entries( $before[0][0] ) );
+
+		// Act.
+		$response = $this->push_envelope( 'update', $document, $this->order_revision( $order_id ) );
+
+		// Assert.
+		$this->assert_tax_location_locked( $response );
+		$this->assertSame( $before, $this->stored_meta_rows( $order_id, $keys ) );
+		$this->assertSame( array(), $this->stored_meta_rows( $order_id, array( 'other_key' ) ) );
+		$this->assertSame( $location, wc_get_order( $order_id )->get_taxable_location() );
+	}
+
+	/** Meta ids spelled as strings that the wc/v3 schema sanitizes to the integer id. */
+	public static function string_meta_id_spellings(): array {
+		return array(
+			'numeric string' => array( '%d' ),
+			'leading space'  => array( ' %d' ),
+		);
+	}
+
+	/**
+	 * @dataProvider string_meta_id_spellings
+	 * @param string $format The sprintf format that spells the basis row's id.
+	 */
+	public function test_basis_row_renamed_by_a_string_id_on_an_order_with_a_refund_is_refused( string $format ): void {
+		$this->assert_basis_entries_refused_with_a_refund(
+			static fn( int $id ): array => array(
+				array(
+					'id'    => sprintf( $format, $id ),
+					'key'   => 'other_key',
+					'value' => 'x',
+				),
+			)
+		);
+	}
+
+	public function test_basis_row_echoed_then_renamed_by_id_on_an_order_with_a_refund_is_refused(): void {
+		$this->assert_basis_entries_refused_with_a_refund(
+			static fn( int $id ): array => array(
+				array(
+					'id'    => $id,
+					'key'   => '_woocommerce_pos_tax_based_on',
+					'value' => 'billing',
+				),
+				array(
+					'id'    => $id,
+					'key'   => 'other_key',
+					'value' => 'x',
+				),
+			)
+		);
+	}
+
+	public function test_basis_row_echoed_by_id_then_cleared_by_key_on_an_order_with_a_refund_is_refused(): void {
+		$this->assert_basis_entries_refused_with_a_refund(
+			static fn( int $id ): array => array(
+				array(
+					'id'    => $id,
+					'key'   => '_woocommerce_pos_tax_based_on',
+					'value' => 'billing',
+				),
+				array(
+					'key'   => '_woocommerce_pos_tax_based_on',
+					'value' => '',
+				),
+			)
+		);
+	}
+
+	public function test_basis_row_echoed_by_a_string_id_on_an_order_with_a_refund_is_applied(): void {
+		// Arrange.
+		$order_id = $this->refunded_taxed_pos_order( 'pos-open', 'billing', true );
+		$location = wc_get_order( $order_id )->get_taxable_location();
+		$keys     = array( '_woocommerce_pos_tax_based_on' );
+		$before   = $this->stored_meta_rows( $order_id, $keys );
+		$document = $this->document_with_basis_entry(
+			$order_id,
+			array(
+				'id'    => (string) $before[0][0],
+				'key'   => '_woocommerce_pos_tax_based_on',
+				'value' => 'billing',
+			)
+		);
+
+		// Act.
+		$response = $this->push_envelope( 'update', $document, $this->order_revision( $order_id ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( $before, $this->stored_meta_rows( $order_id, $keys ) );
+		$this->assertSame( $location, wc_get_order( $order_id )->get_taxable_location() );
+	}
+
 	public function test_plain_wc_v3_update_moving_billing_on_an_order_with_a_refund_is_applied(): void {
 		// Arrange.
 		$order_id = $this->refunded_taxed_pos_order();

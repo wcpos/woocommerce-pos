@@ -827,9 +827,10 @@ class Order_Writer extends Null_Writer {
 		}
 		$basis = array();
 		foreach ( is_array( $forward['meta_data'] ?? null ) ? $forward['meta_data'] : array() as $entry ) {
-			$by_id = is_array( $entry ) && isset( $entry['id'] ) && is_numeric( $entry['id'] ) && in_array( (int) $entry['id'], $basis_ids, true );
+			$id    = is_array( $entry ) && isset( $entry['id'] ) && is_numeric( $entry['id'] ) ? (int) $entry['id'] : ''; // The id wc/v3 uses: its schema casts a numeric string.
+			$by_id = '' !== $id && in_array( $id, $basis_ids, true );
 			if ( is_array( $entry ) && ( '_woocommerce_pos_tax_based_on' === ( $entry['key'] ?? '' ) || $by_id ) ) {
-				$basis[] = array( $entry['key'] ?? null, $entry['value'] ?? null, isset( $entry['id'] ) ? $entry['id'] : '' );
+				$basis[] = array( $entry['key'] ?? null, $entry['value'] ?? null, $id );
 			}
 		}
 		if ( ! is_array( $forward['billing'] ?? null ) && ! is_array( $forward['shipping'] ?? null ) && array() === $basis ) {
