@@ -367,6 +367,15 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 		$this->assertFalse( $rows['reports']['administrator_locked'] );
 	}
 
+	/** The "Manage categories" row carries the category read and edit capabilities, in that order (#2989). */
+	public function test_manage_categories_row_carries_category_read_and_edit(): void {
+		// Act.
+		$rows = array_column( Permission_Registry::access_screen()['rows'], null, 'id' );
+
+		// Assert.
+		$this->assertSame( array( 'manage_product_terms', 'edit_product_terms' ), $rows['manage_categories']['capabilities'] );
+	}
+
 	/** Product and coupon read capabilities are POS prerequisites, not an editable Access row. */
 	public function test_read_capabilities_sit_with_the_pos_prerequisites_not_an_editable_row(): void {
 		$entries = array_column( Permission_Registry::entries(), null, 'capability' );

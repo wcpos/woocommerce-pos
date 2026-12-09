@@ -11,6 +11,7 @@
 
 namespace WCPOS\WooCommercePOS\Tests\API;
 
+use WCPOS\WooCommercePOS\Services\Permission_Registry;
 use WCPOS\WooCommercePOS\Services\Settings\Access_Section;
 
 /**
@@ -112,16 +113,14 @@ class Test_Category_Edit_Permission extends WCPOS_REST_Unit_Test_Case {
 
 	/** Turning the row off in Access removes category edit from the role. */
 	public function test_access_write_turning_manage_categories_off_removes_category_edit(): void {
-		// Arrange.
+		// Arrange: switch off every capability the row carries, as the Access screen does.
+		$rows = array_column( Permission_Registry::access_screen()['rows'], null, 'id' );
 		wp_set_current_user( $this->user );
 		( new Access_Section() )->write(
 			array(
 				'cashier' => array(
 					'capabilities' => array(
-						'wc' => array(
-							'manage_product_terms' => false,
-							'edit_product_terms'   => false,
-						),
+						'wc' => array_fill_keys( $rows['manage_categories']['capabilities'], false ),
 					),
 				),
 			)
