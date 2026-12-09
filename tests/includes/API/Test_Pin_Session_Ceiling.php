@@ -138,11 +138,11 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		$before = wcpos_get_settings( 'general' )['decimal_qty'];
 
 		$this->pin_session( $this->admin );
-		$this->assert_refused( $this->post_json( '/wcpos/v1/settings/general', array( 'decimal_qty' => ! $before ) ) );
+		$this->assert_refused( $this->post_json( '/wcpos/v2/settings/general', array( 'decimal_qty' => ! $before ) ) );
 		$this->assertSame( $before, wcpos_get_settings( 'general' )['decimal_qty'] );
 
 		$this->password_session( $this->admin );
-		$this->assertSame( 200, $this->post_json( '/wcpos/v1/settings/general', array( 'decimal_qty' => ! $before ) )->get_status() );
+		$this->assertSame( 200, $this->post_json( '/wcpos/v2/settings/general', array( 'decimal_qty' => ! $before ) )->get_status() );
 		$this->assertSame( ! $before, wcpos_get_settings( 'general' )['decimal_qty'] );
 	}
 
@@ -151,22 +151,22 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		$body = array( 'cashier' => array( 'capabilities' => array( 'wc' => array( 'delete_products' => true ) ) ) );
 
 		$this->pin_session( $this->admin );
-		$this->assert_refused( $this->post_json( '/wcpos/v1/settings/access', $body ) );
+		$this->assert_refused( $this->post_json( '/wcpos/v2/settings/access', $body ) );
 		$this->assertFalse( get_role( 'cashier' )->has_cap( 'delete_products' ) );
 
 		$this->password_session( $this->admin );
-		$this->assertSame( 200, $this->post_json( '/wcpos/v1/settings/access', $body )->get_status() );
+		$this->assertSame( 200, $this->post_json( '/wcpos/v2/settings/access', $body )->get_status() );
 		$this->assertTrue( get_role( 'cashier' )->has_cap( 'delete_products' ) );
 	}
 
 	/** M3: the Cashier PIN switch itself. */
 	public function test_pin_ceiling_settings_checkout_write_refused_for_pin_allowed_for_password(): void {
 		$this->pin_session( $this->admin );
-		$this->assert_refused( $this->post_json( '/wcpos/v1/settings/checkout', array( 'till_cashier_pins' => false ) ) );
+		$this->assert_refused( $this->post_json( '/wcpos/v2/settings/checkout', array( 'till_cashier_pins' => false ) ) );
 		$this->assertTrue( wcpos_get_settings( 'checkout' )['till_cashier_pins'] );
 
 		$this->password_session( $this->admin );
-		$this->assertSame( 200, $this->post_json( '/wcpos/v1/settings/checkout', array( 'till_cashier_pins' => false ) )->get_status() );
+		$this->assertSame( 200, $this->post_json( '/wcpos/v2/settings/checkout', array( 'till_cashier_pins' => false ) )->get_status() );
 		$this->assertFalse( wcpos_get_settings( 'checkout' )['till_cashier_pins'] );
 	}
 
@@ -175,7 +175,7 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		$auth = AuthService::instance();
 		$pair = $auth->generate_token_pair( $this->caller );
 		$jti  = $auth->validate_token( $pair['refresh_token'], 'refresh' )->jti;
-		$path = '/wcpos/v1/auth/sessions/' . $jti;
+		$path = '/wcpos/v2/auth/sessions/' . $jti;
 
 		$this->pin_session( $this->admin );
 		$this->assert_refused( $this->delete_session( $path, $this->caller->ID ) );
@@ -209,11 +209,11 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		wp_set_object_terms( $template, 'receipt', 'wcpos_template_type' );
 
 		$this->pin_session( $this->admin );
-		$this->assert_refused( $this->post_json( '/wcpos/v1/templates/' . $template, array( 'status' => 'publish' ) ) );
+		$this->assert_refused( $this->post_json( '/wcpos/v2/templates/' . $template, array( 'status' => 'publish' ) ) );
 		$this->assertSame( 'draft', get_post_status( $template ) );
 
 		$this->password_session( $this->admin );
-		$this->assertSame( 200, $this->post_json( '/wcpos/v1/templates/' . $template, array( 'status' => 'publish' ) )->get_status() );
+		$this->assertSame( 200, $this->post_json( '/wcpos/v2/templates/' . $template, array( 'status' => 'publish' ) )->get_status() );
 		$this->assertSame( 'publish', get_post_status( $template ) );
 	}
 
@@ -632,7 +632,7 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		$this->assertFalse( current_user_can( 'manage_woocommerce_pos' ) );
 		$this->assertTrue( Pin_Session_Ceiling::current_user_can_uncapped( 'manage_woocommerce_pos' ) );
 		$this->assertFalse( current_user_can( 'manage_woocommerce_pos' ) );
-		$this->assert_refused( $this->post_json( '/wcpos/v1/settings/general', array( 'decimal_qty' => true ) ) );
+		$this->assert_refused( $this->post_json( '/wcpos/v2/settings/general', array( 'decimal_qty' => true ) ) );
 	}
 
 	/** U2: a check that throws still restores the ceiling. */
@@ -813,7 +813,7 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 	 * @return string[]
 	 */
 	private function cashier_capabilities( int $user_id ): array {
-		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/cashier/' . $user_id ) );
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/cashier/' . $user_id ) );
 		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 
 		return $response->get_data()['capabilities'];

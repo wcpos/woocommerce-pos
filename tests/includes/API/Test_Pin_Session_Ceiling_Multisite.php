@@ -79,7 +79,7 @@ class Test_Pin_Session_Ceiling_Multisite extends WCPOS_REST_Unit_Test_Case {
 
 		$this->pin_session();
 		$this->assertFalse( current_user_can( 'manage_network_options' ) );
-		$this->assert_refused( $this->post_json( '/wcpos/v1/settings/general', array( 'decimal_qty' => ! $before ) ) );
+		$this->assert_refused( $this->post_json( '/wcpos/v2/settings/general', array( 'decimal_qty' => ! $before ) ) );
 		$this->assertSame( $before, wcpos_get_settings( 'general' )['decimal_qty'] );
 		$this->assert_refused( $this->create_user( 'pinnetwork' ) );
 		$this->assertFalse( get_user_by( 'login', 'pinnetwork' ) );
@@ -92,7 +92,7 @@ class Test_Pin_Session_Ceiling_Multisite extends WCPOS_REST_Unit_Test_Case {
 	/** P4: the cashier record reports the capped grants. */
 	public function test_pin_ceiling_super_admin_cashier_record_capped(): void {
 		$this->pin_session();
-		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/cashier/' . $this->super_admin->ID ) );
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/cashier/' . $this->super_admin->ID ) );
 		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 		$capabilities = $response->get_data()['capabilities'];
 

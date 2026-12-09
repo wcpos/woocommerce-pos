@@ -124,6 +124,10 @@ class Test_Lane_Storefront_Fixture {
 		new \WP_REST_Request( 'GET', $route );
 		$this->get( '/wp/v2/product/42' );
 	}
+
+	public function test_live_v1_subtree_via_helper() {
+		$this->get( '/wcpos/v1/print-jobs/relay/register' );
+	}
 }
 PHP;
 
@@ -223,6 +227,8 @@ $expected = array(
 	'test_storefront_direct_store_api_dispatch' => array( array( 'storefront', 'unresolved' ), false, false ),
 	'test_storefront_unknown_namespace_stays_unresolved' => array( array( 'unresolved' ), false, true ),
 	'test_storefront_own_runtime_route_stays_unresolved' => array( array( 'unresolved', 'wp2' ), false, true ),
+	// A current-v1 literal is judged on its own lane; the class's runtime helper does not taint it.
+	'test_live_v1_subtree_via_helper'  => array( array( 'unresolved', 'v1' ), false, false ),
 );
 
 foreach ( $expected as $method => $assertion ) {

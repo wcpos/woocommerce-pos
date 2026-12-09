@@ -38,7 +38,8 @@ entries (a path ending in `/*`) for surfaces where v1 **is** the current lane:
 `wcpos/v1` URL their firmware was configured with, and those URLs cannot be recalled. (Every
 service, print jobs included, also answers under `wcpos/v2` since #1252; the wp-admin
 settings screen speaks `wcpos/v2` for everything, so v1 print-jobs is live for printer
-firmware only.) Subtree entries are for whole live surfaces only; the
+firmware only.) `wcpos/v1/consent` is allowlisted exactly for the same reason: the wp-admin consent notice
+calls it, and `Admin\Consent` registers it on `wcpos/v1` only. Subtree entries are for whole live surfaces only; the
 `products/variations` entry stays exact on purpose, because only the collection route is
 live there. Everything else under `wcpos/v1` is a legacy pin.
 
