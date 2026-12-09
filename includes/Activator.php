@@ -1170,6 +1170,10 @@ class Activator {
 		}
 
 		if ( ! $this->acquire_db_upgrade_lock() ) {
+			// The holder grants on init, after a migration that may run for the lock's TTL: show the grant now.
+			if ( $role_caps_need_sync ) {
+				self::overlay_pending_grants();
+			}
 			return;
 		}
 
@@ -1356,15 +1360,16 @@ class Activator {
 	/**
 	 * Grant each newly introduced capability once, preserving later owner removals.
 	 *
-	 * Grants go to roles only. A user given access_woocommerce_pos directly (by a role-editor
-	 * plugin) is not granted a new capability and must be given it the same way: permissions
-	 * are per role, and a missing grant fails closed.
+	 * Each goes to every role holding its source (split_from, else access_woocommerce_pos) and requires,
+	 * and to every user of this site holding the source directly, not through a role. Marker first, so it
+	 * is granted once: a later removal from a role or a user, or a user-level denial, stays.
 	 *
 	 * @param array $marker        Capability names mapped to their introduced version.
 	 * @param bool  $marker_failed Set true when a marker write failed and its grant was skipped.
 	 * @return array Updated marker, including legacy capabilities recorded without grants.
 	 */
 	private function grant_introduced_capabilities( array $marker, bool &$marker_failed ): array {
+		$users = array();
 		foreach ( Permission_Registry::entries() as $entry ) {
 			$capability = $entry['capability'];
 			if ( isset( $marker[ $capability ] ) ) {
@@ -1377,18 +1382,121 @@ class Activator {
 					$marker_failed = true;
 					continue;
 				}
-				$source   = $entry['split_from'] ?? 'access_woocommerce_pos';
-				$requires = $entry['requires'] ?? array();
 				foreach ( wp_roles()->role_objects as $role ) {
-					$eligible = array_filter( $requires, array( $role, 'has_cap' ) ) === $requires;
-					if ( $eligible && $role->has_cap( $source ) && ! $role->has_cap( $capability ) ) {
+					if ( self::role_takes_grant( $role, $entry ) ) {
 						$role->add_cap( $capability );
+					}
+				}
+				// One query per source, run only once something is being granted.
+				$source = $entry['split_from'] ?? 'access_woocommerce_pos';
+				if ( ! isset( $users[ $source ] ) ) {
+					$users[ $source ] = self::users_naming( $source );
+				}
+				foreach ( $users[ $source ] as $user ) {
+					if ( self::user_takes_grant( $user->caps, $user->get_role_caps(), $entry ) ) {
+						$user->add_cap( $capability );
 					}
 				}
 			}
 			$marker[ $capability ] = $entry['introduced'];
 		}
 		return $marker;
+	}
+
+	/**
+	 * Role rule: the role holds the source and every required capability, and has no key for the capability (a denial stays).
+	 *
+	 * @param \WP_Role $role  Role.
+	 * @param array    $entry Permission registry entry.
+	 */
+	private static function role_takes_grant( \WP_Role $role, array $entry ): bool {
+		$requires = $entry['requires'] ?? array();
+		return array_filter( $requires, array( $role, 'has_cap' ) ) === $requires
+			&& $role->has_cap( $entry['split_from'] ?? 'access_woocommerce_pos' )
+			&& ! array_key_exists( $entry['capability'], $role->capabilities );
+	}
+
+	/**
+	 * Direct rule: own caps hold the source, every required cap is held, and neither the user nor a
+	 * role has a key for the capability (a denial stays). Arrays only, so user_has_cap can call it.
+	 *
+	 * @param array $own     The user's own capabilities on this site (WP_User::$caps).
+	 * @param array $allcaps The user's capabilities from roles and their own.
+	 * @param array $entry   Permission registry entry.
+	 */
+	private static function user_takes_grant( array $own, array $allcaps, array $entry ): bool {
+		foreach ( $entry['requires'] ?? array() as $required ) {
+			if ( empty( $allcaps[ $required ] ) ) {
+				return false;
+			}
+		}
+		return ! empty( $own[ $entry['split_from'] ?? 'access_woocommerce_pos' ] )
+			&& ! array_key_exists( $entry['capability'], $allcaps );
+	}
+
+	/**
+	 * Users of this site whose own capabilities name a capability; the caller checks its value.
+	 *
+	 * @param string $capability Capability name.
+	 * @return \WP_User[]
+	 */
+	private static function users_naming( string $capability ): array {
+		global $wpdb;
+		return get_users(
+			array(
+				'blog_id'    => get_current_blog_id(),
+				'meta_query' => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Once per source capability, on an upgrade that grants.
+					array(
+						'key'     => $wpdb->get_blog_prefix() . 'capabilities',
+						'value'   => '"' . $capability . '"',
+						'compare' => 'LIKE',
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Show a request that lost the upgrade lock the pending grant, in memory only: each introduced
+	 * capability not in the marker as read now, given through user_has_cap by the same two rules as
+	 * grant_introduced_capabilities(). A marked capability, or one with any value set, is left alone.
+	 * Per site: another blog's capabilities pass through. While the marker write keeps failing, every
+	 * lock-losing request is shown the pending grants (in memory only).
+	 * A user built for another site without switching is not shown this site's pending grants.
+	 */
+	private static function overlay_pending_grants(): void {
+		$marker  = (array) ( ( (array) get_option( 'woocommerce_pos_role_caps_synced', array() ) )['_introduced'] ?? array() );
+		$pending = array();
+		foreach ( Permission_Registry::entries() as $entry ) {
+			if ( ! isset( $marker[ $entry['capability'] ] ) && version_compare( $entry['introduced'], Permission_Registry::MARKER_BASELINE, '>=' ) ) {
+				$pending[] = $entry;
+			}
+		}
+		$blog_id = get_current_blog_id();
+		add_filter(
+			'user_has_cap',
+			static function ( $allcaps, $caps, $args, $user ) use ( $pending, $blog_id ) {
+				if ( ! \is_array( $allcaps ) || ! $user instanceof \WP_User || get_current_blog_id() !== $blog_id || $user->get_site_id() !== $blog_id ) {
+					return $allcaps;
+				}
+				foreach ( $pending as $entry ) {
+					if ( array_key_exists( $entry['capability'], $allcaps ) ) {
+						continue;
+					}
+					$eligible = self::user_takes_grant( (array) $user->caps, $allcaps, $entry );
+					foreach ( (array) $user->roles as $slug ) {
+						$role     = wp_roles()->get_role( $slug );
+						$eligible = $eligible || ( $role && self::role_takes_grant( $role, $entry ) );
+					}
+					if ( $eligible ) {
+						$allcaps[ $entry['capability'] ] = true;
+					}
+				}
+				return $allcaps;
+			},
+			10,
+			4
+		);
 	}
 
 	/**
