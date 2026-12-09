@@ -173,22 +173,35 @@ final class Selling_Guard {
 			$refused = true;
 			if ( ! $paid ) {
 				list( $class, $status ) = self::tax_refs( $view );
-				unset( $line['tax_class'] );
-				$line += null !== $view['item'] ? array( 'tax_class' => $class ) : array();
+				// A new line, a rebound or a variation takes the reference class too: wc/v3 would set the global product's.
+				$line['tax_class'] = $class;
 				// In a tax-inclusive store the app recomputed the ex-tax money for the new status: it goes back with it.
 				$forward['line_items'][ $i ] = self::restore_line( $line, $view, self::reference( $view ), array( 'tax_status' => $status ) );
 				$forward                     = self::remove_rebound( $forward, $view );
 			}
 		}
-		foreach ( (array) ( $forward['fee_lines'] ?? array() ) as $i => $line ) {
-			$item = is_array( $line ) && ! self::is_removal( 'fee_lines', $line ) ? self::stored_item( $stored, $line, \WC_Order_Item_Fee::class ) : null;
-			// The stored tip fee is the payment ledger's line, not a cashier's (decision Q5).
-			foreach ( null === $item || '' !== (string) $item->get_meta( Ledger::TIP_FEE_META_KEY ) ? array() : array( 'tax_class', 'tax_status' ) as $field ) {
-				$was = (string) $item->{'get_' . $field}();
-				if ( isset( $line[ $field ] ) && ( ! is_scalar( $line[ $field ] ) || (string) $line[ $field ] !== $was ) ) {
+		foreach ( array( 'fee_lines', 'shipping_lines' ) as $key ) {
+			foreach ( (array) ( $forward[ $key ] ?? array() ) as $i => $line ) {
+				$item = is_array( $line ) && ! self::is_removal( $key, $line ) ? self::stored_item( $stored, $line, 'fee_lines' === $key ? \WC_Order_Item_Fee::class : \WC_Order_Item_Shipping::class ) : null;
+				// The stored tip fee is the payment ledger's line, not a cashier's (decision Q5).
+				if ( null === $item || '' !== (string) $item->get_meta( Ledger::TIP_FEE_META_KEY ) ) {
+					continue;
+				}
+				// A shipping line's own tax class and status are its method's: wc/v3 does not set them from the push.
+				foreach ( 'fee_lines' === $key ? array( 'tax_class', 'tax_status' ) : array() as $field ) {
+					$was = (string) $item->{'get_' . $field}();
+					if ( isset( $line[ $field ] ) && ( ! is_scalar( $line[ $field ] ) || (string) $line[ $field ] !== $was ) ) {
+						$refused = true;
+						if ( ! $paid ) {
+							$forward[ $key ][ $i ][ $field ] = $was;
+						}
+					}
+				}
+				$held = self::hold_pos_tax_status( $item, $line );
+				if ( null !== $held ) {
 					$refused = true;
 					if ( ! $paid ) {
-						$forward['fee_lines'][ $i ][ $field ] = $was;
+						$forward[ $key ][ $i ]['meta_data'] = $held;
 					}
 				}
 			}
@@ -216,6 +229,39 @@ final class Selling_Guard {
 			}
 		}
 		return self::result( $forward, $refused ? array( self::TAXES => true ) : array(), $paid );
+	}
+
+	/**
+	 * A stored fee or shipping line's pushed pos_data tax status (Orders::order_item_after_calculate_taxes() clears the tax on `none`),
+	 * matched by key or by the stored meta row's id as line_view() does: null when it does not change the stored line's
+	 * (its pos_data status, else its own), else the line's meta_data with the stored status put back (the key dropped when it had none).
+	 *
+	 * @param \WC_Order_Item $item The stored fee or shipping line.
+	 * @param array          $line Pushed line.
+	 */
+	private static function hold_pos_tax_status( \WC_Order_Item $item, array $line ): ?array {
+		$kept  = current( array_filter( $item->get_meta_data(), static fn( $meta ) => self::POS_DATA === $meta->key ) );
+		$was   = $kept ? ( Meta_Normalizer::decode_to_array( $kept->value )['tax_status'] ?? null ) : null;
+		$was   = is_string( $was ) ? $was : null;
+		$meta  = (array) ( $line['meta_data'] ?? array() );
+		$moved = false;
+		foreach ( $meta as $k => $entry ) {
+			$id = is_array( $entry ) ? ( $entry['id'] ?? null ) : ( is_object( $entry ) ? ( $entry->id ?? null ) : null );
+			if ( self::POS_DATA !== Meta_Entry::key( $entry ) && ! ( $kept && is_numeric( $id ) && 0 < (int) $id && (int) $id === (int) $kept->id ) ) {
+				continue;
+			}
+			$raw   = Meta_Entry::value( $entry );
+			$value = (array) Meta_Normalizer::decode_to_array( $raw );
+			$now   = $value['tax_status'] ?? $item->get_tax_status();
+			if ( is_scalar( $now ) && (string) ( $was ?? $item->get_tax_status() ) === (string) $now ) {
+				continue;
+			}
+			$moved = true;
+			unset( $value['tax_status'] );
+			$value     += null === $was ? array() : array( 'tax_status' => $was );
+			$meta[ $k ] = array_merge( (array) $entry, array( 'value' => is_string( $raw ) ? wp_json_encode( $value ) : $value ) );
+		}
+		return $moved ? $meta : null;
 	}
 
 	/**
@@ -428,7 +474,8 @@ final class Selling_Guard {
 
 	/**
 	 * Put a line's price back: pos_data to the reference with $set merged in (dropped on a stored line with no
-	 * reference), the money to the stored line's at the pushed quantity, or none on a new line so wc/v3 prices it;
+	 * reference), the money to the stored line's at the pushed quantity, or on a new line to the reference price
+	 * (ex tax, as wc/v3 prices the catalogue, so a per-store price is not lost to it; none without a reference);
 	 * a rebound loses its id, so wc/v3 creates it as a line of the new product (remove_rebound() drops the stored one).
 	 *
 	 * @param array      $line Pushed line.
@@ -447,6 +494,10 @@ final class Selling_Guard {
 				$amount         = $view['item']->{'get_' . $field}();
 				$line[ $field ] = $pushed_qty === $stored_qty || $stored_qty <= 0 ? (string) $amount : wc_format_decimal( (float) $amount * $pushed_qty / $stored_qty );
 			}
+		} elseif ( null !== $ref && null !== self::product( $view ) ) {
+			$qty              = is_numeric( $line['quantity'] ?? null ) ? (float) $line['quantity'] : 1;
+			$line['subtotal'] = wc_format_decimal( wc_get_price_excluding_tax( self::product( $view ), array_combine( array( 'qty', 'price' ), array( $qty, $ref[0] ) ) ) );
+			$line['total']    = $line['subtotal'];
 		}
 		$set += null === $ref ? array() : array_combine( array( 'price', 'regular_price' ), $ref );
 		foreach ( $view['pos_at'] as $k ) {
