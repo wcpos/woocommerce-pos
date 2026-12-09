@@ -163,11 +163,14 @@ class Logger {
 			$saved_level     = self::$log_level;
 			self::$log_level = self::$last_message_level ?? 'info';
 
-			self::write_log(
-				sprintf( 'Previous message repeated %d more time(s)', self::$repeat_count )
-			);
+			try {
+				self::write_log(
+					sprintf( 'Previous message repeated %d more time(s)', self::$repeat_count )
+				);
+			} finally {
+				self::$log_level = $saved_level;
+			}
 
-			self::$log_level  = $saved_level;
 			self::$repeat_count = 0;
 		}
 	}
@@ -193,8 +196,11 @@ class Logger {
 	public static function warning( $message, $context = null ): void {
 		$previous_level  = self::$log_level;
 		self::$log_level = 'warning';
-		self::log( $message, $context );
-		self::$log_level = $previous_level;
+		try {
+			self::log( $message, $context );
+		} finally {
+			self::$log_level = $previous_level;
+		}
 	}
 
 	/**
@@ -206,8 +212,11 @@ class Logger {
 	public static function error( $message, $context = null ): void {
 		$previous_level  = self::$log_level;
 		self::$log_level = 'error';
-		self::log( $message, $context );
-		self::$log_level = $previous_level;
+		try {
+			self::log( $message, $context );
+		} finally {
+			self::$log_level = $previous_level;
+		}
 	}
 
 	/**
