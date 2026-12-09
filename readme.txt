@@ -4,7 +4,7 @@ Tags: ecommerce, point-of-sale, pos, inventory, woocommerce
 Requires at least: 5.6
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.0.9
+Stable tag: 2.0.10
 License: GPL-3.0
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
 
@@ -299,6 +299,14 @@ Full details are in the [privacy policy](https://wcpos.com/privacy).
 
 Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/releases).
 
+= 2.0.10 - 2026/12/09 =
+
+A till refund that is not given back in cash no longer leaves the cash count short, and a card or cash refund made in WP Admin now says no money was sent.
+
+* A till refund of an order paid by card or another non-cash method, not given back in cash, no longer leaves the register's cash count short (Pro).
+* Refunding a Card or Cash order in WP Admin now adds an order note: nothing was sent back, so return the money to the customer yourself.
+* The X-report of a register session with many sales loads faster.
+
 = 2.0.9 - 2026/12/06 =
 
 A card reader tip is judged by the tips setting the payment started with, and a register left open for a long time shows its figures again.
@@ -339,18 +347,6 @@ Paying for orders, the POS login and manager approvals are better protected, and
 * New: with an app that offers it, a paid sale's tender (cash that was really card) or the day it counts on can be corrected, with an order note.
 * Also fixes WP Admin, register and Cloud Print security, POS Only products in the shop, phone screens, sync memory and SQLite; full list on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.0.6).
 
-= 2.0.5 - 2026/11/20 =
-
-A manager can now move a sale to another cashier, and guest payments on the pay page work again on WooCommerce 11.3.1.
-
-* Paying for a guest order on the pay page works again on WooCommerce 11.3.1, which dropped the payment once the order was over 10 minutes old.
-* Adding a customer at the till no longer fails with "Missing parameter(s): username" or "password" when WooCommerce does not generate them itself.
-* Checking out an order with a quick discount no longer fails with "pos-discount does not exist" when the till sends the order again.
-* Sales no longer fail when another plugin's order data keeps changing; a till's edit to a custom order field now replaces one made in WP Admin.
-* A returned item prints and is saved at its negative quantity and real price, not 0 at 0.00; if you edited a receipt template, test it with a return.
-* New: a manager can move a sale to another cashier from the order screen in WP Admin, and a completed sale keeps a record of the change.
-* Also fixes several rare sign-in and syncing problems; opt-in error reports to WCPOS now say what the store was doing; the full list is on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.0.5).
-
 = 2.0.0 - 2026/11/09 =
 
 WCPOS 2.0 gives the POS its own checkout, with cash, split payments and card readers (Pro) at the till, and the till keeps taking cash when the connection drops.
@@ -373,5 +369,5 @@ For testers coming from the 2.0 beta 3: a sale, refund or payment change saved w
 
 == Upgrade Notice ==
 
-= 2.0.9 =
+= 2.0.10 =
 Coming from 1.11? WCPOS 2.0 is a major update with a new interface: update when you have time, not during a busy shift. Sync every till first: unsent 1.11 sales do not carry over. The app must be on 2.0 too, and 2.0 needs WooCommerce 9.0 or later. https://docs.wcpos.com/getting-started/whats-new
