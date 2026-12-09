@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-06T02:36:50+00:00\n"
+"POT-Creation-Date: 2026-12-09T14:15:23+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -60,7 +60,7 @@ msgstr ""
 #. translators: Label for a receipt data field in the template editor.
 #. translators: Receipt label for the POS cashier/operator who served the customer.
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Activator.php:1422
+#: includes/Activator.php:1424
 #: includes/Services/Receipt_Data_Schema.php:327
 #: includes/Services/Receipt_I18n_Labels.php:114
 #: includes/Services/Reports_Registry.php:188
@@ -70,7 +70,7 @@ msgid "Cashier"
 msgstr ""
 
 #. translators: 1: WCPOS Pro URL, 2: Minimum Pro version, 3: Plugins URL.
-#: includes/Activator.php:1649
+#: includes/Activator.php:1651
 #, php-format
 msgid "<strong>WCPOS</strong> requires <a href=\"%1$s\">WCPOS Pro %2$s or higher</a>. Please <a href=\"%3$s\">install and activate WCPOS Pro</a>"
 msgstr ""
@@ -161,7 +161,7 @@ msgid "Search for a cashier&hellip;"
 msgstr ""
 
 #: includes/Admin/Orders/Single_Order.php:117
-#: includes/API/V2/Writers/Order_Writer.php:1002
+#: includes/API/V2/Writers/Order_Writer.php:1019
 msgid "POS cashier or store change was not applied because its change record could not be written. Try again."
 msgstr ""
 
@@ -390,6 +390,36 @@ msgstr ""
 msgid "WCPOS account identities reset. Users affected: %d."
 msgstr ""
 
+#: includes/Admin/User_Profile_Pin.php:50
+msgid "WCPOS cashier PIN"
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:53
+msgid "PIN"
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:59
+msgid "No PIN set."
+msgstr ""
+
+#. translators: %s: date the PIN was set.
+#: includes/Admin/User_Profile_Pin.php:62
+#, php-format
+msgid "A PIN is set (since %s)."
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:67
+msgid "Remove PIN"
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:69
+msgid "4 to 6 digits. Used to take over or unlock a shared till. It is never shown again."
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:89
+msgid "The PIN must be 4 to 6 digits."
+msgstr ""
+
 #. translators: REST API schema field label or error message.
 #: includes/API.php:439
 #: includes/API/V1/Cashier.php:124
@@ -518,14 +548,14 @@ msgstr ""
 #. translators: REST API schema field label or error message.
 #: includes/API/V1/Checkout_Controller.php:314
 #: includes/API/V1/Receipts_Controller.php:283
-#: includes/API/V2/Payments_Controller.php:522
+#: includes/API/V2/Payments_Controller.php:534
 #: includes/Payments/Contract/Settlement.php:92
 msgid "Order not found."
 msgstr ""
 
 #: includes/API/V1/Checkout_Controller.php:324
 #: includes/API/V1/Orders_Controller.php:642
-#: includes/API/V2/Payments_Controller.php:526
+#: includes/API/V2/Payments_Controller.php:538
 msgid "Sorry, you are not allowed to edit this order."
 msgstr ""
 
@@ -1086,7 +1116,7 @@ msgstr ""
 msgid "Sorry, you cannot update templates."
 msgstr ""
 
-#: includes/API/V1/Traits/WCPOS_REST_API.php:68
+#: includes/API/V1/Traits/WCPOS_REST_API.php:69
 msgid "Invalid _woocommerce_pos_uuid meta_data value."
 msgstr ""
 
@@ -1104,15 +1134,15 @@ msgstr ""
 msgid "Sorry, you cannot view coupon types."
 msgstr ""
 
-#: includes/API/V2/Payments_Controller.php:197
+#: includes/API/V2/Payments_Controller.php:198
 msgid "Sorry, you cannot manage order payments."
 msgstr ""
 
-#: includes/API/V2/Payments_Controller.php:217
+#: includes/API/V2/Payments_Controller.php:218
 msgid "Payment must be an object."
 msgstr ""
 
-#: includes/API/V2/Payments_Controller.php:288
+#: includes/API/V2/Payments_Controller.php:289
 #: includes/API/V2/Payment_Methods_Controller.php:110
 #: includes/Payments/Contract/Gateway_Handler.php:59
 #: includes/Payments/Contract/Gateway_Submission.php:131
@@ -1120,15 +1150,15 @@ msgstr ""
 msgid "Payment method not found."
 msgstr ""
 
-#: includes/API/V2/Payments_Controller.php:294
+#: includes/API/V2/Payments_Controller.php:295
 msgid "Values must be an object and attempt ID a UUID."
 msgstr ""
 
-#: includes/API/V2/Payments_Controller.php:299
+#: includes/API/V2/Payments_Controller.php:300
 msgid "Attempt ID must name the sent attempt to cancel."
 msgstr ""
 
-#: includes/API/V2/Payments_Controller.php:429
+#: includes/API/V2/Payments_Controller.php:441
 msgid "Invalid payment operation parameters."
 msgstr ""
 
@@ -1250,12 +1280,12 @@ msgid "The session request could not be completed."
 msgstr ""
 
 #. translators: 1: line name, 2: units.
-#: includes/API/V2/Writers/Order_Writer.php:630
+#: includes/API/V2/Writers/Order_Writer.php:642
 #, php-format
 msgid "WCPOS: stock for %1$s could not be adjusted by %2$s; reconcile the product's stock manually."
 msgstr ""
 
-#: includes/API/V2/Writers/Order_Writer.php:933
+#: includes/API/V2/Writers/Order_Writer.php:950
 msgid "POS sale day change was not applied because its change record could not be written. Try again."
 msgstr ""
 
@@ -1308,7 +1338,7 @@ msgstr ""
 #. translators: POS payment gateway label shown during checkout.
 #. translators: Sample receipt label or value used in receipt template previews.
 #: includes/Gateways/Cash.php:28
-#: includes/Services/Permission_Registry.php:336
+#: includes/Services/Permission_Registry.php:352
 #: includes/Services/Preview_Receipt_Builder.php:817
 #: includes/Services/Receipt_I18n_Labels.php:60
 msgid "Cash"
@@ -2067,169 +2097,169 @@ msgstr ""
 msgid "Cash payment received — amount tendered: %1$s, change given: %2$s."
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:331
+#: includes/Services/Permission_Registry.php:347
 msgid "Using the POS"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:332
+#: includes/Services/Permission_Registry.php:348
 msgid "Selling"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:333
+#: includes/Services/Permission_Registry.php:349
 msgid "After the sale"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:334
-#: includes/Services/Permission_Registry.php:379
+#: includes/Services/Permission_Registry.php:350
+#: includes/Services/Permission_Registry.php:395
 msgid "Customers"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:335
+#: includes/Services/Permission_Registry.php:351
 msgid "Products"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:337
+#: includes/Services/Permission_Registry.php:353
 msgid "Pages"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:348
+#: includes/Services/Permission_Registry.php:364
 msgid "Use the POS"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:349
+#: includes/Services/Permission_Registry.php:365
 msgid "Manage POS settings in WP Admin"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:350
+#: includes/Services/Permission_Registry.php:366
 msgid "Give a discount (cart or line)"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:351
+#: includes/Services/Permission_Registry.php:367
 msgid "Change a line's price"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:352
+#: includes/Services/Permission_Registry.php:368
 msgid "Apply a coupon"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:353
+#: includes/Services/Permission_Registry.php:369
 msgid "Add a custom item, fee or shipping"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:354
+#: includes/Services/Permission_Registry.php:370
 msgid "Change tax or mark a sale tax exempt"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:355
+#: includes/Services/Permission_Registry.php:371
 msgid "Void an open sale"
 msgstr ""
 
 #. translators: Fiscal receipt heading for a refund document (credit note).
-#: includes/Services/Permission_Registry.php:356
+#: includes/Services/Permission_Registry.php:372
 #: includes/Services/Receipt_I18n_Labels.php:299
 msgid "Refund"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:357
+#: includes/Services/Permission_Registry.php:373
 msgid "Reopen or edit a completed sale"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:358
+#: includes/Services/Permission_Registry.php:374
 msgid "Change an order's status"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:359
+#: includes/Services/Permission_Registry.php:375
 msgid "Reassign a sale's cashier"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:360
+#: includes/Services/Permission_Registry.php:376
 msgid "See other cashiers' sales"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:361
+#: includes/Services/Permission_Registry.php:377
 msgid "Add a customer"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:362
+#: includes/Services/Permission_Registry.php:378
 msgid "Edit a customer"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:363
+#: includes/Services/Permission_Registry.php:379
 msgid "See customer contact details"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:364
+#: includes/Services/Permission_Registry.php:380
 msgid "Edit products"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:365
+#: includes/Services/Permission_Registry.php:381
 msgid "Change stock levels"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:366
+#: includes/Services/Permission_Registry.php:382
 msgid "Delete products"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:367
+#: includes/Services/Permission_Registry.php:383
 msgid "See cost, profit and margin"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:368
+#: includes/Services/Permission_Registry.php:384
 msgid "Manage coupons"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:369
+#: includes/Services/Permission_Registry.php:385
 msgid "Delete coupons"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:370
+#: includes/Services/Permission_Registry.php:386
 msgid "Manage categories"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:371
+#: includes/Services/Permission_Registry.php:387
 msgid "Open and close the register, cash in and out"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:372
+#: includes/Services/Permission_Registry.php:388
 msgid "Open the drawer without a sale"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:373
+#: includes/Services/Permission_Registry.php:389
 msgid "See expected cash"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:374
+#: includes/Services/Permission_Registry.php:390
 msgid "Approve a variance or recount"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:375
+#: includes/Services/Permission_Registry.php:391
 msgid "Reports"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:376
+#: includes/Services/Permission_Registry.php:392
 msgid "POS settings"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:377
+#: includes/Services/Permission_Registry.php:393
 msgid "Store health and logs"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:378
+#: includes/Services/Permission_Registry.php:394
 msgid "Orders"
 msgstr ""
 
 #. translators: Shown under a permission on the Access screen.
-#: includes/Services/Permission_Registry.php:389
+#: includes/Services/Permission_Registry.php:405
 msgid "When off: your store stops sending cost, profit and margin to this role's tills."
 msgstr ""
 
 #. translators: Shown under a permission on the Access screen.
-#: includes/Services/Permission_Registry.php:391
+#: includes/Services/Permission_Registry.php:407
 msgid "The till keeps the data. For a real limit, switch off See other cashiers' sales."
 msgstr ""
 
 #. translators: Shown under a permission on the Access screen.
-#: includes/Services/Permission_Registry.php:393
+#: includes/Services/Permission_Registry.php:409
 msgid "The till keeps the data. To withhold contact details, switch off See customer contact details."
 msgstr ""
 
@@ -5338,6 +5368,22 @@ msgstr ""
 
 #: includes/Services/Report_Scope_Resolver.php:155
 msgid "The session, register and store must describe the same scope."
+msgstr ""
+
+#: includes/Services/Sale_Action_Guard.php:164
+msgid "You are not allowed to void sales."
+msgstr ""
+
+#: includes/Services/Sale_Action_Guard.php:168
+msgid "You are not allowed to refund sales."
+msgstr ""
+
+#: includes/Services/Sale_Action_Guard.php:172
+msgid "You are not allowed to reopen or edit a completed sale."
+msgstr ""
+
+#: includes/Services/Sale_Action_Guard.php:176
+msgid "You are not allowed to change an order's status."
 msgstr ""
 
 #: includes/Services/Selling_Guard.php:115

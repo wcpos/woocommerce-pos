@@ -17,6 +17,7 @@ use WCPOS\WooCommercePOS\API\V2\Write_Controller;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Services\Auth;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
+use WCPOS\WooCommercePOS\Services\Sale_Action_Guard;
 use WCPOS\WooCommercePOS\Services\Selling_Guard;
 use WCPOS\WooCommercePOS\Services\Settings\Access_Section;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Reader;
@@ -3799,6 +3800,9 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 
 
 	public function test_orders_update_accepts_pull_revision_that_ignores_identity_meta(): void {
+		// The push changes the status, so act as a user Sale_Action_Guard lets do that (626-C).
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::ORDER_STATUS ) );
 		$store = new Fake_Mutation_Store();
 		$store->resolve = 7001;
 		$payload = array(

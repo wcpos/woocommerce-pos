@@ -16,7 +16,38 @@ class Test_Stores_API extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	public function tearDown(): void {
+		delete_option( 'woocommerce_pos_settings_checkout' );
 		parent::tearDown();
+	}
+
+	/**
+	 * The two store values are served on the store object by the stores route
+	 * and read back by the settings route: off and `never` until saved.
+	 */
+	public function test_store_serves_cashier_pins_and_lock_after(): void {
+		$store = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/stores' ) )->get_data()[0];
+		$this->assertFalse( $store['cashier_pins'] );
+		$this->assertSame( 'never', $store['lock_after'] );
+
+		$request = $this->wp_rest_post_request( '/wcpos/v2/settings/checkout' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body(
+			wp_json_encode(
+				array(
+					'till_cashier_pins' => true,
+					'till_lock_after'   => 'after_sale',
+				)
+			)
+		);
+		$this->assertSame( 200, $this->server->dispatch( $request )->get_status() );
+
+		$settings = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/settings/checkout' ) )->get_data();
+		$this->assertTrue( $settings['till_cashier_pins'] );
+		$this->assertSame( 'after_sale', $settings['till_lock_after'] );
+
+		$store = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/stores' ) )->get_data()[0];
+		$this->assertTrue( $store['cashier_pins'] );
+		$this->assertSame( 'after_sale', $store['lock_after'] );
 	}
 
 	public function test_namespace_property(): void {
@@ -57,6 +88,8 @@ class Test_Stores_API extends WCPOS_REST_Unit_Test_Case {
 			'auto_print_receipt',
 			'quick_discounts',
 			'till_locks',
+			'cashier_pins',
+			'lock_after',
 			'tracking_consent',
 			'store_address',
 			'store_address_2',

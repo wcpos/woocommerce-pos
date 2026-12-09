@@ -230,4 +230,50 @@ describe('Till settings', () => {
 		fireEvent.click(screen.getByRole('switch', { name: 'Automatically print receipt' }));
 		expect(mutate).toHaveBeenCalledWith({ till_auto_print_receipt: true });
 	});
+
+	it('shows Cashier PINs off and Lock the till at Never by default, with no cashier lock', () => {
+		render(<TillSettings />);
+
+		expect(switchState('Cashier PINs')).toBe('false');
+		expect(
+			screen.getByText(
+				"PINs stop someone at a shared till. In the browser, the WordPress login is the boundary. Users who manage the POS and can edit the user set PINs, on the user's profile."
+			)
+		).toBeTruthy();
+		const select = screen.getByRole('combobox', { name: 'Lock the till' }) as HTMLSelectElement;
+		expect(select.value).toBe('never');
+		expect(Array.from(select.options).map((option) => [option.value, option.text])).toEqual([
+			['never', 'Never'],
+			['after_sale', 'After each sale'],
+			['1', 'After 1 minute'],
+			['5', 'After 5 minutes'],
+			['15', 'After 15 minutes'],
+			['30', 'After 30 minutes'],
+		]);
+		expect(screen.queryByRole('switch', { name: 'Cashiers can change: Cashier PINs' })).toBeNull();
+		expect(screen.queryByRole('switch', { name: 'Cashiers can change: Lock the till' })).toBeNull();
+	});
+
+	it('reads the stored Cashier PINs and Lock the till', () => {
+		settings = { till_cashier_pins: true, till_lock_after: '15' };
+		render(<TillSettings />);
+
+		expect(switchState('Cashier PINs')).toBe('true');
+		expect(
+			(screen.getByRole('combobox', { name: 'Lock the till' }) as HTMLSelectElement).value
+		).toBe('15');
+	});
+
+	it('saves Cashier PINs and Lock the till', () => {
+		render(<TillSettings />);
+
+		fireEvent.click(screen.getByRole('switch', { name: 'Cashier PINs' }));
+		expect(mutate).toHaveBeenLastCalledWith({ till_cashier_pins: true });
+
+		fireEvent.change(screen.getByRole('combobox', { name: 'Lock the till' }), {
+			target: { value: 'after_sale' },
+		});
+		expect(mutate).toHaveBeenLastCalledWith({ till_lock_after: 'after_sale' });
+		expect(mutate).toHaveBeenCalledTimes(2);
+	});
 });
