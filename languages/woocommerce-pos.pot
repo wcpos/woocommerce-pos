@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-08T00:44:11+00:00\n"
+"POT-Creation-Date: 2026-12-09T10:00:26+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -1099,6 +1099,10 @@ msgstr ""
 msgid "Sorry, you cannot view coupon types."
 msgstr ""
 
+#: includes/API/V2/Integrity_Controller.php:652
+msgid "The product scope query failed."
+msgstr ""
+
 #: includes/API/V2/Payments_Controller.php:197
 msgid "Sorry, you cannot manage order payments."
 msgstr ""
@@ -1145,7 +1149,7 @@ msgstr ""
 msgid "Payment context must be an object."
 msgstr ""
 
-#: includes/API/V2/Proxy/Products_Proxy_Behavior.php:194
+#: includes/API/V2/Proxy/Products_Proxy_Behavior.php:196
 msgid "Could not fetch products."
 msgstr ""
 
