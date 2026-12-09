@@ -1,0 +1,9337 @@
+{
+	"source": "wcpos/monorepo@2eab27d5 packages/order-math/src/cart-line.ts calculateCartLine (computeLineItem)",
+	"sha": "2eab27d5",
+	"generator": "node tests/fixtures/selling-guard/generate-vectors.mjs <git archive of packages/order-math + packages/utils> <dir with esbuild + lodash> tests/fixtures/selling-guard/compute-line-item-vectors.json",
+	"notes": [
+		"The line path has no discount input: computeLineItem sets total = subtotal = price * quantity, so there are no discounted-line vectors. Coupon-discounted stored lines are covered by the PHP sequence tests.",
+		"The adjust flag is not read by computeLineItem (only pos_data price, quantity, tax_class and tax_status are).",
+		"Exempt vectors are exclusive-price only: the app sets vatExempt = !pricesIncludeTax && ... (cart-config-for-order.ts:73), so an inclusive exempt sale cannot occur in the app; computeLineItem would still take the tax out of an inclusive price, while the port uses no rates when exempt.",
+		"Rates are passed with class \"standard\" (normalizeTaxClass of the empty class) and priority as WooCommerce tax_rate_priority."
+	],
+	"vectors": [
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.336449",
+			"total": "9.336449"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "8.394958",
+			"total": "8.394958"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "8.325",
+			"total": "8.325"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "8.809524",
+			"total": "8.809524"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.934579",
+			"total": "0.934579"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.840336",
+			"total": "0.840336"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.833333",
+			"total": "0.833333"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.881834",
+			"total": "0.881834"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "12.990654",
+			"total": "12.990654"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "11.680672",
+			"total": "11.680672"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "11.583333",
+			"total": "11.583333"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "12.257495",
+			"total": "12.257495"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.009346",
+			"total": "0.009346"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.008403",
+			"total": "0.008403"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.008333",
+			"total": "0.008333"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.008818",
+			"total": "0.008818"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "28.009346",
+			"total": "28.009346"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "25.184874",
+			"total": "25.184874"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "24.975",
+			"total": "24.975"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "26.428571",
+			"total": "26.428571"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.803738",
+			"total": "2.803738"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.521008",
+			"total": "2.521008"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.5",
+			"total": "2.5"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.645503",
+			"total": "2.645503"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "38.971963",
+			"total": "38.971963"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "35.042017",
+			"total": "35.042017"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "34.75",
+			"total": "34.75"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "36.772487",
+			"total": "36.772487"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.028037",
+			"total": "0.028037"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.02521",
+			"total": "0.02521"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.025",
+			"total": "0.025"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.026455",
+			"total": "0.026455"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "65.35514",
+			"total": "65.35514"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "58.764706",
+			"total": "58.764706"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "58.275",
+			"total": "58.275"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "61.666667",
+			"total": "61.666667"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "6.542056",
+			"total": "6.542056"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "5.882353",
+			"total": "5.882353"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "5.833333",
+			"total": "5.833333"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "6.172839",
+			"total": "6.172839"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "90.934579",
+			"total": "90.934579"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "81.764706",
+			"total": "81.764706"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "81.083333",
+			"total": "81.083333"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "85.80247",
+			"total": "85.80247"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.065421",
+			"total": "0.065421"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.058824",
+			"total": "0.058824"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.058333",
+			"total": "0.058333"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.061729",
+			"total": "0.061729"
+		},
+		{
+			"incl": true,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.336449",
+			"total": "9.336449"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "8.394958",
+			"total": "8.394958"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "8.325",
+			"total": "8.325"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "8.809524",
+			"total": "8.809524"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.934579",
+			"total": "0.934579"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.840336",
+			"total": "0.840336"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.833333",
+			"total": "0.833333"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.881834",
+			"total": "0.881834"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "12.990654",
+			"total": "12.990654"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "11.680672",
+			"total": "11.680672"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "11.583333",
+			"total": "11.583333"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "12.257496",
+			"total": "12.257496"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.009346",
+			"total": "0.009346"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.008403",
+			"total": "0.008403"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.008333",
+			"total": "0.008333"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.008818",
+			"total": "0.008818"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "28.009346",
+			"total": "28.009346"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "25.184874",
+			"total": "25.184874"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "24.975",
+			"total": "24.975"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "26.428571",
+			"total": "26.428571"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.803738",
+			"total": "2.803738"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.521008",
+			"total": "2.521008"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.5",
+			"total": "2.5"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.645503",
+			"total": "2.645503"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "38.971963",
+			"total": "38.971963"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "35.042017",
+			"total": "35.042017"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "34.75",
+			"total": "34.75"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "36.772487",
+			"total": "36.772487"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.028037",
+			"total": "0.028037"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.02521",
+			"total": "0.02521"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.025",
+			"total": "0.025"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.026455",
+			"total": "0.026455"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "65.35514",
+			"total": "65.35514"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "58.764706",
+			"total": "58.764706"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "58.275",
+			"total": "58.275"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "61.666667",
+			"total": "61.666667"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "6.542056",
+			"total": "6.542056"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "5.882353",
+			"total": "5.882353"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "5.833333",
+			"total": "5.833333"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "6.17284",
+			"total": "6.17284"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "90.934579",
+			"total": "90.934579"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "81.764706",
+			"total": "81.764706"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "81.083333",
+			"total": "81.083333"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "85.802469",
+			"total": "85.802469"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.065421",
+			"total": "0.065421"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.058824",
+			"total": "0.058824"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.058333",
+			"total": "0.058333"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.061728",
+			"total": "0.061728"
+		},
+		{
+			"incl": true,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.336449",
+			"total": "9.336449"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "8.394958",
+			"total": "8.394958"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "8.325",
+			"total": "8.325"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "8.809524",
+			"total": "8.809524"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.934579",
+			"total": "0.934579"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.840336",
+			"total": "0.840336"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.833333",
+			"total": "0.833333"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.881834",
+			"total": "0.881834"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "12.990654",
+			"total": "12.990654"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "11.680672",
+			"total": "11.680672"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "11.583333",
+			"total": "11.583333"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "12.257496",
+			"total": "12.257496"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.009346",
+			"total": "0.009346"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.008403",
+			"total": "0.008403"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.008333",
+			"total": "0.008333"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.008818",
+			"total": "0.008818"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "28.009346",
+			"total": "28.009346"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "25.184874",
+			"total": "25.184874"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "24.975",
+			"total": "24.975"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "26.428571",
+			"total": "26.428571"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.803738",
+			"total": "2.803738"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.521008",
+			"total": "2.521008"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.5",
+			"total": "2.5"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "2.645503",
+			"total": "2.645503"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "38.971963",
+			"total": "38.971963"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "35.042017",
+			"total": "35.042017"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "34.75",
+			"total": "34.75"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "36.772487",
+			"total": "36.772487"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.028037",
+			"total": "0.028037"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.02521",
+			"total": "0.02521"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.025",
+			"total": "0.025"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.026455",
+			"total": "0.026455"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "65.35514",
+			"total": "65.35514"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "58.764706",
+			"total": "58.764706"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "58.275",
+			"total": "58.275"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "61.666667",
+			"total": "61.666667"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "6.542056",
+			"total": "6.542056"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "5.882353",
+			"total": "5.882353"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "5.833333",
+			"total": "5.833333"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "6.17284",
+			"total": "6.17284"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "90.934579",
+			"total": "90.934579"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "81.764706",
+			"total": "81.764706"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "81.083333",
+			"total": "81.083333"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "85.802469",
+			"total": "85.802469"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.065421",
+			"total": "0.065421"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.058824",
+			"total": "0.058824"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.058333",
+			"total": "0.058333"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.061728",
+			"total": "0.061728"
+		},
+		{
+			"incl": true,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 0,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 2,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "9.99",
+			"total": "9.99"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "1",
+			"total": "1"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "13.9",
+			"total": "13.9"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 1,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "0.01",
+			"total": "0.01"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "29.97",
+			"total": "29.97"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "3",
+			"total": "3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "41.7",
+			"total": "41.7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 3,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "0.03",
+			"total": "0.03"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "9.99",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "69.93",
+			"total": "69.93"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "1.00",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "7",
+			"total": "7"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "13.90",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "97.3",
+			"total": "97.3"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "0%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "0.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "7%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "7.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "20%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "20.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "5%+8% compound",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "5.0000",
+					"compound": false,
+					"priority": 1
+				},
+				{
+					"id": 2,
+					"rate": "8.0000",
+					"compound": true,
+					"priority": 2
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "none",
+			"exempt": false,
+			"subtotal": "0.07",
+			"total": "0.07"
+		},
+		{
+			"incl": false,
+			"dp": 3,
+			"quantity": 7,
+			"price": "0.01",
+			"rate_set": "19%",
+			"rates": [
+				{
+					"id": 1,
+					"rate": "19.0000",
+					"compound": false,
+					"priority": 1
+				}
+			],
+			"tax_status": "taxable",
+			"exempt": true,
+			"subtotal": "0.07",
+			"total": "0.07"
+		}
+	]
+}
