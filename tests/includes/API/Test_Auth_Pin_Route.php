@@ -66,10 +66,11 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 
 	/** Drop the counter rows and restore request globals. */
 	public function tearDown(): void {
-		$this->clear_lockout_rows();
 		$_SERVER = $this->globals;
 		unset( $_COOKIE['wcpos_web_session_jti'] );
 		parent::tearDown();
+		// After the rollback: its COMMIT would keep this test's settings writes.
+		$this->clear_lockout_rows();
 	}
 
 	/** Right PIN: a session for B, with B's verifier and no secret beyond it. */
@@ -331,7 +332,7 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 		}
 
 		$message = $this->assert_error( 423, 'wcpos_pin_disabled', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
-		$this->clear_lockout_rows(); // The 15-minute buckets have run out; the PIN stays off.
+		$this->drop_lockout_rows(); // The 15-minute buckets have run out; the PIN stays off.
 		$right = $this->pin_as( $this->caller, $this->target->ID, self::PIN );
 
 		$this->assertSame( 'This PIN is turned off after too many wrong attempts. Sign in with your password to turn it back on.', $message );
@@ -452,7 +453,7 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 		}
 		$this->assertSame( 200, $this->pin_as( $this->caller, $this->target->ID, self::PIN )->get_status() );
 		$this->assertSame( '', get_user_meta( $this->target->ID, Cashier_Pin::FAILURES_META_KEY, true ) );
-		$this->clear_lockout_rows();
+		$this->drop_lockout_rows();
 
 		for ( $i = 0; $i < 9; $i++ ) {
 			$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
@@ -603,7 +604,13 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 	/** Remove lockout rows and locks, committed so no other test inherits a count. */
 	private function clear_lockout_rows(): void {
 		global $wpdb;
-		$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '%wcpos\_auth\_%'" );
+		$this->drop_lockout_rows();
 		$wpdb->query( 'COMMIT' );
+	}
+
+	/** Remove lockout rows mid-test, uncommitted, so the test's other writes still roll back. */
+	private function drop_lockout_rows(): void {
+		global $wpdb;
+		$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '%wcpos\_auth\_%'" );
 	}
 }

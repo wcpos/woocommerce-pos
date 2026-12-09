@@ -67,10 +67,13 @@ class Test_Pin_Session_Ceiling_Multisite extends WCPOS_REST_Unit_Test_Case {
 		AuthService::instance()->authenticate_request();
 		if ( is_multisite() ) {
 			revoke_super_admin( $this->user );
-			$this->clear_lockout_rows();
 		}
 		$_SERVER = $this->globals;
 		parent::tearDown();
+		if ( is_multisite() ) {
+			// After the rollback: its COMMIT would keep this test's settings writes.
+			$this->clear_lockout_rows();
+		}
 	}
 
 	/** X1: network options, WCPOS settings and user creation are refused. */

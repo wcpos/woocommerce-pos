@@ -103,10 +103,11 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		foreach ( $this->cashier_caps as $cap => $grant ) {
 			$role->add_cap( $cap, $grant );
 		}
-		$this->clear_lockout_rows();
 		$_SERVER = $this->globals;
 		$this->reset_ceiling_memo();
 		parent::tearDown();
+		// After the rollback: its COMMIT would keep this test's settings writes.
+		$this->clear_lockout_rows();
 	}
 
 	/** Forget the ceiling's memoized capabilities so each test reads the registry afresh. */
