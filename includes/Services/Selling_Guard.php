@@ -114,10 +114,11 @@ final class Selling_Guard {
 		// The app writes one cash rounding fee per sale, on the leg that settles it: count the stored ones the push keeps.
 		$gone    = array_map( 'intval', array_column( array_filter( (array) ( $forward['fee_lines'] ?? array() ), static fn( $line ) => is_array( $line ) && self::is_removal( 'fee_lines', $line ) ), 'id' ) );
 		$rounds  = $stored ? count( array_filter( $stored->get_fees(), static fn( $fee ) => ! in_array( $fee->get_id(), $gone, true ) && is_array( ( (array) Meta_Normalizer::decode_to_array( $fee->get_meta( self::POS_DATA ) ) )['rounding'] ?? null ) ) ) : 0;
+		$loc     = wc_prices_include_tax() && ! empty( $forward['line_items'] ) && ! current_user_can( self::CUSTOM_LINES ) ? self::tax_location( $stored, $forward, $create_store ) : array();
 		foreach ( current_user_can( self::CUSTOM_LINES ) ? array() : array( 'line_items', 'fee_lines', 'shipping_lines' ) as $key ) {
 			foreach ( (array) ( $forward[ $key ] ?? array() ) as $i => $line ) {
 				if ( 'line_items' === $key ) {
-					$view = self::line_view( $stored, $line, $store );
+					$view = self::line_view( $stored, $line, $store, $loc );
 					$item = $view['item'] ?? null;
 					$ref  = null !== $item ? self::reference( $view ) : null;
 					// A new line naming a product that does not resolve is stored by wc/v3 as a custom item.
@@ -237,6 +238,15 @@ final class Selling_Guard {
 			}
 			if ( ! $paid || $same ) {
 				$forward['meta_data'] = array_values( $meta );
+			}
+		}
+		// A refused basis goes back with the money: the app took the tax off at the pushed location, so each line keeps its gross at the stored one.
+		$back = $loc && ! $paid ? self::tax_location( $stored, $forward, $create_store ) : $loc;
+		foreach ( $back !== $loc ? (array) ( $forward['line_items'] ?? array() ) : array() as $i => $line ) {
+			$view = self::line_view( $stored, $line, $store, $loc );
+			foreach ( null === $view ? array() : array_intersect( array( 'subtotal', 'total' ), array_keys( array_filter( $line, 'is_numeric' ) ) ) as $field ) {
+				$gross                                 = (float) $line[ $field ] + array_sum( \WC_Tax::calc_tax( (float) $line[ $field ], self::line_rates( $view, $line ), false ) );
+				$forward['line_items'][ $i ][ $field ] = wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, self::line_rates( array( 'loc' => $back ) + $view, $line ), true ) ) );
 			}
 		}
 		return self::result( $forward, $refused ? array( self::TAXES => true ) : array(), $paid );
@@ -449,8 +459,10 @@ final class Selling_Guard {
 		// The subtotal check: a tax change moves the ex-tax subtotal in a tax-inclusive store, and that is judge_taxes' to judge.
 		if ( null !== $view['item'] && ( null === $ref || 0 === self::cmp( $price, $ref[0] ) ) && isset( $line['subtotal'] ) && ! ( wc_prices_include_tax() && self::tax_moved( $view, $line ) ) ) {
 			list( $stored_qty, $pushed_qty ) = self::quantities( $view, $line );
-			$moved                           = $stored_qty > 0 && $pushed_qty > 0 ? self::cmp( $line['subtotal'], (float) $view['item']->get_subtotal() * $pushed_qty / $stored_qty ) : null;
-			if ( null !== $moved && 0 !== $moved ) {
+			$model                           = self::stored_money( $view, $line, 'subtotal' );
+			$moved                           = $stored_qty > 0 && $pushed_qty > 0 ? self::cmp( $line['subtotal'], $model ) : null;
+			// At a tax location the app takes the tax off the stored gross with its own float maths (as for a new line below).
+			if ( null !== $moved && 0 !== $moved && ! ( $view['loc'] && abs( Money::minor( $line['subtotal'] ) - Money::minor( $model ) ) <= 1 ) ) {
 				$needs[ 1 === $moved || $any ? self::PRICES : self::DISCOUNTS ] = true;
 			}
 		}
@@ -483,18 +495,29 @@ final class Selling_Guard {
 		if ( null === $product || ! wc_prices_include_tax() || ! $view['loc'] ) {
 			return null === $product ? null : wc_format_decimal( wc_get_price_excluding_tax( $product, $args ) );
 		}
+		$gross = max( 0.0, (float) $price ) * $args['qty'];
+		return wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, self::line_rates( $view, $line, $status ), true ) ) );
+	}
+
+	/**
+	 * The tax rates at the view's location for the line's effective tax class and status (as pushed, else its reference),
+	 * the ones calculate_taxes() will use.
+	 *
+	 * @param array       $view   Line view.
+	 * @param array       $line   Pushed line.
+	 * @param string|null $status The tax status the line is restored with, if any.
+	 */
+	private static function line_rates( array $view, array $line, ?string $status = null ): array {
 		list( $class, $ref ) = self::tax_refs( $view );
 		$class               = isset( $line['tax_class'] ) && is_scalar( $line['tax_class'] ) ? (string) $line['tax_class'] : $class;
 		$status              = $status ?? ( is_string( $view['push']['tax_status'] ?? null ) ? $view['push']['tax_status'] : $ref );
-		$gross               = max( 0.0, (float) $price ) * $args['qty'];
-		$rates               = wc_tax_enabled() && 'taxable' === $status ? \WC_Tax::find_rates( array( 'tax_class' => $class ) + $view['loc'] ) : array();
-		return wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, $rates, true ) ) );
+		return wc_tax_enabled() && 'taxable' === $status ? \WC_Tax::find_rates( array( 'tax_class' => $class ) + $view['loc'] ) : array();
 	}
 
 	/**
 	 * The location WooCommerce taxes the saved sale at (get_taxable_location(), so Orders::get_tax_location() and Pro's store
-	 * address apply): the stored order, or on a create a POS order at the till store, with the push's addresses and the tax basis
-	 * judge_taxes() lets through.
+	 * address apply): the stored order, or on a create a POS order at the till store, with the push's addresses and tax basis,
+	 * where the app priced the sale (judge_taxes() moves the money back with a basis it refuses).
 	 *
 	 * @param \WC_Order|null $stored       The stored order; null on create.
 	 * @param array          $forward      The forward payload.
@@ -514,7 +537,7 @@ final class Selling_Guard {
 		}
 		$at = array_filter( (array) ( $forward['meta_data'] ?? array() ), static fn( $entry ) => '_woocommerce_pos_tax_based_on' === Meta_Entry::key( $entry ) );
 		if ( $at ) {
-			$basis = current_user_can( self::TAXES ) ? Meta_Entry::value( end( $at ) ) : ( null !== $stored ? $stored->get_meta( '_woocommerce_pos_tax_based_on' ) : self::store_basis( $create_store ) );
+			$basis = Meta_Entry::value( end( $at ) );
 			$probe->update_meta_data( '_woocommerce_pos_tax_based_on', is_scalar( $basis ) ? (string) $basis : '' );
 		}
 		return $probe->get_taxable_location();
@@ -559,6 +582,26 @@ final class Selling_Guard {
 	}
 
 	/**
+	 * A stored line's money at the pushed quantity; with the sale's tax location (a tax-inclusive store), the gross the app
+	 * priced it at (the money and its tax at the stored location; the app ignores a VAT exemption there) less the tax at the
+	 * pushed location, so a moved location is not a price change; the stored money when within a minor unit of it.
+	 *
+	 * @param array       $view   Line view.
+	 * @param array       $line   Pushed line.
+	 * @param string      $field  `subtotal` or `total`.
+	 * @param string|null $status The tax status the line is restored with, if any.
+	 */
+	private static function stored_money( array $view, array $line, string $field, ?string $status = null ): string {
+		list( $stored_qty, $pushed_qty ) = self::quantities( $view, $line );
+		$scale                           = $pushed_qty === $stored_qty || $stored_qty <= 0 ? 1.0 : $pushed_qty / $stored_qty;
+		$plain                           = 1.0 === $scale ? (string) $view['item']->{'get_' . $field}() : wc_format_decimal( (float) $view['item']->{'get_' . $field}() * $scale );
+		$from                            = $view['loc'] ? self::tax_location( $view['item']->get_order() ? $view['item']->get_order() : null, array(), 0 ) : array();
+		$gross                           = (float) $plain + array_sum( \WC_Tax::calc_tax( (float) $plain, self::line_rates( array( 'loc' => $from ) + $view, $line, $status ), false ) );
+		$at                              = $view['loc'] ? wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, self::line_rates( $view, $line, $status ), true ) ) ) : $plain;
+		return abs( Money::minor( $at ) - Money::minor( $plain ) ) <= 1 ? $plain : $at;
+	}
+
+	/**
 	 * Put a line's price back: pos_data to the reference with $set merged in (dropped on a stored line with no
 	 * reference), the money to the stored line's at the pushed quantity, or on a new line to the reference price
 	 * (ex tax, as wc/v3 prices the catalogue, so a per-store price is not lost to it; none without a reference);
@@ -575,10 +618,8 @@ final class Selling_Guard {
 			unset( $line['id'] );
 		}
 		if ( null !== $view['item'] ) {
-			list( $stored_qty, $pushed_qty ) = self::quantities( $view, $line );
 			foreach ( array( 'subtotal', 'total' ) as $field ) {
-				$amount         = $view['item']->{'get_' . $field}();
-				$line[ $field ] = $pushed_qty === $stored_qty || $stored_qty <= 0 ? (string) $amount : wc_format_decimal( (float) $amount * $pushed_qty / $stored_qty );
+				$line[ $field ] = self::stored_money( $view, $line, $field, $set['tax_status'] ?? null );
 			}
 		} elseif ( null !== $ref && null !== self::product( $view ) ) {
 			$line['subtotal'] = self::new_line_money( $view, $line, $ref[0], $set['tax_status'] ?? null );

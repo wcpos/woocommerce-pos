@@ -1909,4 +1909,273 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( $forward, $judged['forward'] );
 		$this->assertSame( array( array_merge( $this->refusal( Selling_Guard::TAXES ), array( 'kept' => true ) ) ), $judged['refused'] );
 	}
+
+	// ---- D2: a stored line under a moved tax location is judged at its stored gross (#2986 Codex D2). ----
+
+	/** Taxes on; the base country taxed at 20%, a second country at 10% and a third at 0%; returns those two. */
+	private function d2_rates( bool $inclusive = true ): array {
+		update_option( 'woocommerce_calc_taxes', 'yes' );
+		update_option( 'woocommerce_prices_include_tax', $inclusive ? 'yes' : 'no' );
+		$base   = WC()->countries->get_base_country();
+		$others = array_values( array_diff( array( 'DE', 'FR', 'IT' ), array( $base ) ) );
+		foreach ( array(
+			$base       => '20.0000',
+			$others[0]  => '10.0000',
+			$others[1]  => '0.0000',
+		) as $country => $rate ) {
+			\WC_Tax::_insert_tax_rate(
+				array(
+					'tax_rate_country'  => $country,
+					'tax_rate'          => $rate,
+					'tax_rate_name'     => 'VAT ' . $country,
+					'tax_rate_priority' => 1,
+					'tax_rate_compound' => 0,
+					'tax_rate_shipping' => 1,
+					'tax_rate_order'    => 1,
+					'tax_rate_class'    => '',
+				)
+			);
+		}
+
+		return array( $others[0], $others[1] );
+	}
+
+	/**
+	 * An open sale billed to $country and taxed at the billing address, with one line at 11 (pos_data) whose stored money is
+	 * $money; a custom item when $product is null. Returns the order and item ids.
+	 */
+	private function d2_sale( ?\WC_Product $product, string $country, string $money, string $gross ): array {
+		$order = wc_create_order();
+		$order->set_billing_country( $country );
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->update_meta_data( '_woocommerce_pos_tax_based_on', 'billing' );
+		$item = new \WC_Order_Item_Product();
+		if ( null === $product ) {
+			$item->set_name( 'Gift wrap' );
+		} else {
+			$item->set_product( $product );
+		}
+		$item->set_quantity( 1 );
+		$item->set_subtotal( $money );
+		$item->set_total( $money );
+		$item->add_meta_data(
+			'_woocommerce_pos_data',
+			wp_json_encode(
+				array(
+					'price'         => '11',
+					'regular_price' => '11',
+					'tax_status'    => 'taxable',
+				)
+			)
+		);
+		$order->add_item( $item );
+		$order->calculate_totals();
+		$order->set_status( 'pos-open' );
+		$order->update_meta_data( '_woocommerce_pos_uuid', self::REC );
+		$order->save();
+		$this->assertSame( array( $gross, $gross ), $this->gross( $this->only_line( $order->get_id() ) ), 'precondition: the stored gross' );
+
+		return array( $order->get_id(), $item->get_id() );
+	}
+
+	/** The stored line pushed at pos_data $price with the ex-tax money $money. */
+	private function d2_line( int $item_id, ?\WC_Product $product, string $price, string $money ): array {
+		return array(
+			'id'         => $item_id,
+			'product_id' => null === $product ? 0 : $product->get_id(),
+			'quantity'   => 1,
+			'subtotal'   => $money,
+			'total'      => $money,
+			'meta_data'  => array(
+				array(
+					'key'   => '_woocommerce_pos_data',
+					'value' => wp_json_encode(
+						array(
+							'price'         => $price,
+							'regular_price' => '11',
+							'tax_status'    => 'taxable',
+						)
+					),
+				),
+			),
+		);
+	}
+
+	/** Push $line with the order fields in $order (a basis entry goes in `basis`). */
+	private function d2_push( int $order_id, array $line, array $order = array() ) {
+		$basis = isset( $order['basis'] ) ? array(
+			array(
+				'key'   => '_woocommerce_pos_tax_based_on',
+				'value' => $order['basis'],
+			),
+		) : array();
+		unset( $order['basis'] );
+
+		return $this->push_envelope(
+			'update',
+			array(
+				'line_items' => array( $line ),
+				'meta_data'  => array_merge( $this->uuid_meta(), $basis ),
+			) + $order,
+			$this->order_revision( $order_id )
+		);
+	}
+
+	public function test_d2_incl_basis_moved_with_tax_permission_at_the_same_price_is_not_refused(): void {
+		// Arrange: 11 gross, taxed at the billing address (10%); the cashier may not discount.
+		list( $billing ) = $this->d2_rates();
+		$product         = $this->product( '11' );
+		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: the basis moves to the shop base (20%); the app takes the tax off the same 11 there.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '9.166667' ), array( 'basis' => 'base' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
+	}
+
+	public function test_d2_incl_billing_moved_to_a_zero_rate_at_the_same_price_is_not_refused(): void {
+		// Arrange: the cashier may change neither tax, prices nor discounts.
+		list( $billing, $zero )     = $this->d2_rates();
+		$product                    = $this->product( '11' );
+		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
+		$this->deny( Selling_Guard::TAXES );
+		$this->deny( Selling_Guard::PRICES );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: the customer's address moves to a country taxed at 0%; the ex-tax money is the whole 11.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '11.000000' ), array( 'billing' => array( 'country' => $zero ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
+	}
+
+	public function test_d2_incl_basis_moved_with_tax_permission_and_a_price_cut_is_refused_at_the_stored_gross(): void {
+		// Arrange.
+		list( $billing )            = $this->d2_rates();
+		$product                    = $this->product( '11' );
+		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: the basis moves to the shop base and the price is cut to 9.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '9', '7.500000' ), array( 'basis' => 'base' ) );
+
+		// Assert: refused, and the line keeps its stored gross at the new location.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
+	}
+
+	public function test_d2_incl_basis_moved_without_tax_permission_is_refused_as_tax_only(): void {
+		// Arrange.
+		list( $billing )            = $this->d2_rates();
+		$product                    = $this->product( '11' );
+		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
+		$this->deny( Selling_Guard::TAXES );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '9.166667' ), array( 'basis' => 'base' ) );
+
+		// Assert: the basis goes back, and the money with it, so the gross is the stored one.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( 'billing', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
+	}
+
+	public function test_d2_incl_basis_moved_without_tax_permission_and_a_price_cut_is_refused_for_both(): void {
+		// Arrange.
+		list( $billing )            = $this->d2_rates();
+		$product                    = $this->product( '11' );
+		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
+		$this->deny( Selling_Guard::TAXES );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '9', '7.500000' ), array( 'basis' => 'base' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ), $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( 'billing', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
+	}
+
+	public function test_d2_control_incl_price_cut_without_a_move_is_refused(): void {
+		// Arrange.
+		list( $billing )            = $this->d2_rates();
+		$product                    = $this->product( '11' );
+		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '9', '8.181818' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
+	}
+
+	public function test_d2_control_excl_basis_moved_with_tax_permission_at_the_same_price_is_not_refused(): void {
+		// Arrange: a tax-exclusive store; the line's money is its price.
+		list( $billing )            = $this->d2_rates( false );
+		$product                    = $this->product( '11' );
+		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '11', '12.10' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '11.00' ), array( 'basis' => 'base' ) );
+
+		// Assert: the money stays; the tax is added at the shop base.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$item = $this->only_line( $order_id );
+		$this->assertSame( array( '11.00', '11.00' ), $this->money( $item ) );
+		$this->assertSame( '2.20', wc_format_decimal( $item->get_total_tax(), 2 ) );
+	}
+
+	public function test_d2_sibling_incl_custom_item_with_billing_moved_to_a_zero_rate_is_not_refused(): void {
+		// Arrange: a stored custom item at 11 gross; the cashier may not add or change custom lines.
+		list( $billing, $zero )     = $this->d2_rates();
+		list( $order_id, $item_id ) = $this->d2_sale( null, $billing, '10', '11.00' );
+		$this->deny( Selling_Guard::CUSTOM_LINES );
+
+		// Act.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, null, '11', '11.000000' ), array( 'billing' => array( 'country' => $zero ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
+	}
+
+	public function test_d2_control_incl_vat_exempt_sale_unchanged_line_is_not_refused(): void {
+		// Arrange: a VAT-exempt sale (WooCommerce stores no tax; in a tax-inclusive store the app ignores the exemption, so it takes 10% off 11).
+		list( $billing )            = $this->d2_rates();
+		$product                    = $this->product( '11' );
+		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
+		$order                      = wc_get_order( $order_id );
+		$order->update_meta_data( 'is_vat_exempt', 'yes' );
+		$order->calculate_totals();
+		$order->save();
+		$this->assertSame( array( '10.00', '10.00' ), $this->gross( $this->only_line( $order_id ) ), 'precondition: no tax stored' );
+		$this->deny( Selling_Guard::PRICES );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: the line pushed back as the app holds it.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '10.000000' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( '10.00', '10.00' ), $this->money( $this->only_line( $order_id ) ) );
+	}
 }
