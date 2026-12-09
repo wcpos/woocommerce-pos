@@ -70,6 +70,24 @@ class Test_Withheld_Customer_Details_Wp_Users extends Sync_REST_Store_Test_Case 
 		$this->assertSame( array(), $column );
 	}
 
+	/** A name containing "@" is still found: withholding the email column leaves name search working. */
+	public function test_wp_users_restricted_token_search_finds_at_sign_in_display_name(): void {
+		// Arrange.
+		$shop = self::factory()->user->create(
+			array(
+				'role'         => 'customer',
+				'user_login'   => 'shopcorner',
+				'display_name' => 'Shop@Corner',
+				'user_email'   => 'owner@elsewhere.test',
+			)
+		);
+		$this->sign_in_with_token( $this->contact_restricted_cashier() );
+		// Act.
+		$ids = $this->user_ids( array( 'search' => 'Shop@Corner' ) );
+		// Assert.
+		$this->assertSame( array( $shop ), $ids );
+	}
+
 	/** Ordering by email is ignored: the order is the default order by name. */
 	public function test_wp_users_restricted_token_orderby_email_falls_back_to_name(): void {
 		// Arrange.
