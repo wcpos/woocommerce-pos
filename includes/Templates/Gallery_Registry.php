@@ -400,7 +400,7 @@ class Gallery_Registry {
 				'engine'        => 'logicless',
 				'output_type'   => 'html',
 				'paper_width'   => null,
-				'version'       => 4,
+				'version'       => 5,
 				'preview_data'  => 'base-receipt',
 			),
 			'gift-receipt' => array(
@@ -477,7 +477,7 @@ class Gallery_Registry {
 				'engine'        => 'logicless',
 				'output_type'   => 'html',
 				'paper_width'   => null,
-				'version'       => 3,
+				'version'       => 4,
 				'preview_data'  => 'quote',
 			),
 			'standard-receipt' => array(
@@ -517,7 +517,7 @@ class Gallery_Registry {
 				'engine'        => 'thermal',
 				'output_type'   => 'escpos',
 				'paper_width'   => '58mm',
-				'version'       => 3,
+				'version'       => 4,
 				'preview_data'  => 'base-receipt',
 			),
 			'thermal-detailed-80mm' => array(
@@ -530,7 +530,7 @@ class Gallery_Registry {
 				'engine'        => 'thermal',
 				'output_type'   => 'escpos',
 				'paper_width'   => '80mm',
-				'version'       => 3,
+				'version'       => 4,
 				'preview_data'  => 'base-receipt',
 			),
 			'thermal-kitchen-ticket' => array(

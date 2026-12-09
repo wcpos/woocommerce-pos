@@ -200,9 +200,14 @@ Note: Logicless output passes through wp_kses_post, which strips
 
 		<div style="font-size: 13px;">
 			<div style="display: flex; justify-content: space-between; padding: 2px 0;"><span style="color: #6b7280;">{{i18n.subtotal}}</span><span style="font-variant-numeric: tabular-nums;">{{totals.subtotal_display}}</span></div>
+			{{^totals.stored_value}}
 			{{#totals.discount_total}}
 			<div style="display: flex; justify-content: space-between; padding: 2px 0;"><span style="color: #6b7280;">{{i18n.discount}}</span><span style="font-variant-numeric: tabular-nums;">-{{totals.discount_total_display}}</span></div>
 			{{/totals.discount_total}}
+			{{/totals.stored_value}}
+			{{#totals.stored_value.discount_total}}
+			<div style="display: flex; justify-content: space-between; padding: 2px 0;"><span style="color: #6b7280;">{{i18n.discount}}</span><span style="font-variant-numeric: tabular-nums;">-{{totals.stored_value.discount_total_display}}</span></div>
+			{{/totals.stored_value.discount_total}}
 			{{#totals.tax_total}}
 			<div style="display: flex; justify-content: space-between; padding: 2px 0;"><span style="color: #6b7280;">{{#tax.display_excl}}{{i18n.total_tax}}{{/tax.display_excl}}{{#tax.display_incl}}{{i18n.included_tax}}{{/tax.display_incl}}</span><span style="font-variant-numeric: tabular-nums;">{{totals.tax_total_display}}</span></div>
 			{{/totals.tax_total}}
