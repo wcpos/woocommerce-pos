@@ -133,10 +133,11 @@ final class Session_Registry {
 	 * @param string          $jti     The token JTI.
 	 * @param int             $expires The expiration timestamp.
 	 * @param Session_Context $context Request state the session is recorded against.
+	 * @param bool            $pin     Whether a Cashier PIN minted the session; stored as `'auth' => 'pin'` (#2998).
 	 *
 	 * @return array|null Evicted entries keyed by refresh token JTI, or null when the session could not be stored.
 	 */
-	public function record( int $user_id, string $jti, int $expires, Session_Context $context ): ?array {
+	public function record( int $user_id, string $jti, int $expires, Session_Context $context, bool $pin = false ): ?array {
 		// BEFORE the read: a pre-cap row can be too large to load, and this is the first
 		// point in the login flow where WCPOS knows the user id.
 		$this->discard_oversized_row( $user_id );
@@ -187,6 +188,9 @@ final class Session_Registry {
 			'user_agent'  => $user_agent,
 			'device_info' => $device_info,
 		);
+		if ( $pin ) {
+			$entry['auth'] = 'pin';
+		}
 
 		$evicted = array();
 		$written = $this->mutate_row(

@@ -274,41 +274,51 @@ class Auth extends WP_REST_Controller {
 			return $refuse( 'wcpos_pin_invalid', __( 'A PIN is 4 to 6 digits.', 'woocommerce-pos' ), 400 );
 		}
 
-		// Count the attempt in the peer, cashier and account buckets before the PIN is checked
-		// (CWE-307); the account bucket is the one the WordPress password shares.
-		$login           = $target->user_login;
+		// Count the attempt in the peer and cashier buckets before the PIN is checked (CWE-307).
+		// The WordPress password bucket is not touched: a wrong PIN must not lock the password out.
 		$peer            = md5( 'peer:' . Credential_Lockout::client_ip() );
 		$per_cashier     = md5( 'pin:' . $target_id );
 		$peer_attempt    = Credential_Lockout::reserve_bucket_attempt( $peer, self::PIN_PEER_LIMIT, self::PIN_WINDOW );
 		$cashier_attempt = null === $peer_attempt ? null : Credential_Lockout::reserve_bucket_attempt( $per_cashier, self::PIN_CASHIER_LIMIT, self::PIN_WINDOW );
-		$account_attempt = null === $cashier_attempt ? null : Credential_Lockout::reserve_attempt( $login );
-		if ( null === $account_attempt ) {
+		$release         = static function () use ( $peer, $peer_attempt, $per_cashier, $cashier_attempt ): void {
 			if ( null !== $peer_attempt ) {
 				Credential_Lockout::release_bucket_attempt( $peer, $peer_attempt );
 			}
 			if ( null !== $cashier_attempt ) {
 				Credential_Lockout::release_bucket_attempt( $per_cashier, $cashier_attempt );
 			}
+		};
+		if ( null === $cashier_attempt ) {
+			$release();
 
 			return $refuse( 'wcpos_pin_locked', __( 'Too many PIN attempts. Try again later.', 'woocommerce-pos' ), 429 );
 		}
 
+		$disabled_message = __( 'This PIN is turned off after too many wrong attempts. Sign in with your password to turn it back on.', 'woocommerce-pos' );
+		if ( Cashier_Pin::is_disabled( $target_id ) ) {
+			$release();
+
+			return $refuse( 'wcpos_pin_disabled', $disabled_message, 423 );
+		}
+
 		// As on the login page, a failure keeps every attempt it counted.
 		if ( ! Cashier_Pin::verify( $target_id, $pin ) ) {
-			Credential_Lockout::record_failure( $login );
+			$now_disabled = Cashier_Pin::record_failure( $target_id );
 			Credential_Lockout::record_bucket_failure( $peer, self::PIN_WINDOW );
 			Credential_Lockout::record_bucket_failure( $per_cashier, self::PIN_WINDOW );
 
-			return $refuse( 'wcpos_pin_refused', __( 'That PIN is not right.', 'woocommerce-pos' ), 403 );
+			return $now_disabled
+				? $refuse( 'wcpos_pin_disabled', $disabled_message, 423 )
+				: $refuse( 'wcpos_pin_refused', __( 'That PIN is not right.', 'woocommerce-pos' ), 403 );
 		}
 
-		Credential_Lockout::clear( $login );
-		Credential_Lockout::release_bucket_attempt( $peer, $peer_attempt );
-		Credential_Lockout::release_bucket_attempt( $per_cashier, $cashier_attempt );
+		Cashier_Pin::record_success( $target_id );
+		$release();
 
 		// Never the web-session path: the browser's web-session cookie belongs to the user signed in
 		// to WordPress, and a PIN handover must not rebind it to the target.
-		$data = AuthService::instance()->get_user_data( $target, false );
+		// PIN-marked: the session carries the target's identity under the till ceiling (#2998).
+		$data = AuthService::instance()->get_user_data( $target, false, true );
 		if ( array() === $data ) {
 			return $refuse( 'wcpos_pin_session_failed', __( 'Could not start a session for this cashier.', 'woocommerce-pos' ), 500 );
 		}

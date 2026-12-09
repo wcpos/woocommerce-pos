@@ -10,6 +10,9 @@ namespace WCPOS\WooCommercePOS\Tests\API;
 use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Services\Auth as AuthService;
 use WCPOS\WooCommercePOS\Services\Cashier_Pin;
+use WCPOS\WooCommercePOS\Services\Credential_Lockout;
+use WCPOS\WooCommercePOS\Templates\Auth as Auth_Template;
+use ReflectionMethod;
 use WP_REST_Response;
 use WP_User;
 
@@ -176,21 +179,25 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 		$this->assert_nothing_counted();
 	}
 
-	/** A wrong PIN is refused and counted in all three buckets. */
+	/** A wrong PIN is refused and counted in the peer and cashier buckets, never the password's (C8). */
 	public function test_pin_route_wrong_pin_is_refused_and_counts(): void {
 		$response = $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN );
 
 		$this->assert_error( 403, 'wcpos_pin_refused', $response );
 		$this->assertSame( 1, $this->bucket_count( $this->cashier_bucket( $this->target->ID ) ) );
 		$this->assertSame( 1, $this->bucket_count( $this->peer_bucket( self::PEER ) ) );
-		$this->assertSame( 1, $this->bucket_count( $this->account_bucket( $this->target->ID, self::PEER ) ) );
+		$this->assertNull( $this->bucket_count( $this->account_bucket( $this->target->ID, self::PEER ) ) );
 	}
 
-	/** Ten failures from ten peers lock the cashier, even for the right PIN from a new peer. */
+	/** Ten failures from ten peers lock the cashier, even for the right PIN from a new peer; the 10th wrong PIN turns the PIN off. */
 	public function test_pin_route_locks_per_cashier_across_peers(): void {
 		for ( $i = 1; $i <= 10; $i++ ) {
 			$_SERVER['REMOTE_ADDR'] = '203.0.113.' . ( 20 + $i );
-			$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
+			if ( 10 === $i ) {
+				$this->assert_error( 423, 'wcpos_pin_disabled', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
+			} else {
+				$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
+			}
 		}
 
 		$_SERVER['REMOTE_ADDR'] = '198.51.100.7';
@@ -221,16 +228,19 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 200, $this->pin_as( $this->caller, $third->ID, self::PIN )->get_status() );
 	}
 
-	/** The right PIN after two wrong ones clears the account bucket. */
-	public function test_pin_route_right_pin_clears_account_lockout(): void {
-		$this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN );
-		$this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN );
+	/** The right PIN leaves the password's account lockout untouched. */
+	public function test_pin_route_right_pin_leaves_account_lockout_untouched(): void {
+		// Two wrong passwords, counted as the login page counts them.
+		for ( $i = 0; $i < 2; $i++ ) {
+			$this->assertNotNull( Credential_Lockout::reserve_attempt( $this->target->user_login ) );
+			Credential_Lockout::record_failure( $this->target->user_login );
+		}
 		$this->assertSame( 2, $this->bucket_count( $this->account_bucket( $this->target->ID, self::PEER ) ) );
 
 		$response = $this->pin_as( $this->caller, $this->target->ID, self::PIN );
 
 		$this->assertSame( 200, $response->get_status() );
-		$this->assertNull( $this->bucket_count( $this->account_bucket( $this->target->ID, self::PEER ) ) );
+		$this->assertSame( 2, $this->bucket_count( $this->account_bucket( $this->target->ID, self::PEER ) ) );
 	}
 
 	/** A success gives back its peer reservation, so the peer still has its full budget left. */
@@ -252,19 +262,6 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 			$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $targets[ $i % 3 ], self::WRONG_PIN ) );
 		}
 		$this->assert_error( 429, 'wcpos_pin_locked', $this->pin_as( $this->caller, $third->ID, self::PIN ) );
-	}
-
-	/** An account lock gives back the peer and cashier reservations it made. */
-	public function test_pin_route_account_lock_releases_cashier_reservation(): void {
-		for ( $i = 0; $i < 5; $i++ ) {
-			$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
-		}
-
-		$response = $this->pin_as( $this->caller, $this->target->ID, self::PIN );
-
-		$this->assert_error( 429, 'wcpos_pin_locked', $response );
-		$this->assertSame( 5, $this->bucket_count( $this->peer_bucket( self::PEER ) ) );
-		$this->assertSame( 5, $this->bucket_count( $this->cashier_bucket( $this->target->ID ) ) );
 	}
 
 	/** A web-session cookie naming a live session of the target is neither read nor reused. */
@@ -323,6 +320,111 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 			}
 		}
 		$this->assertSame( array( 'wcpos_pin_refused', 'ok', 'wcpos_pin_forbidden', 'wcpos_pin_invalid' ), $outcomes );
+	}
+
+	/** C1–C3: nine wrong PINs are refused, the tenth turns the PIN off, and the right PIN then mints nothing. */
+	public function test_pin_route_ten_wrong_pins_disable_pin(): void {
+		$auth  = AuthService::instance();
+		$count = count( $auth->get_user_sessions( $this->target->ID ) );
+		for ( $i = 1; $i <= 9; $i++ ) {
+			$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
+		}
+
+		$message = $this->assert_error( 423, 'wcpos_pin_disabled', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
+		$this->clear_lockout_rows(); // The 15-minute buckets have run out; the PIN stays off.
+		$right = $this->pin_as( $this->caller, $this->target->ID, self::PIN );
+
+		$this->assertSame( 'This PIN is turned off after too many wrong attempts. Sign in with your password to turn it back on.', $message );
+		$this->assert_error( 423, 'wcpos_pin_disabled', $right );
+		$this->assertTrue( Cashier_Pin::is_disabled( $this->target->ID ) );
+		$this->assertSame( $count, count( $auth->get_user_sessions( $this->target->ID ) ) );
+	}
+
+	/** C4: a password sign-in's user data carries no PIN verifier while the PIN is off. */
+	public function test_pin_route_disabled_pin_has_no_verifier(): void {
+		$this->disable_pin( $this->target->ID );
+
+		$data = AuthService::instance()->get_user_data( $this->target );
+
+		$this->assertNull( $data['pin_verifier'] );
+	}
+
+	/** C5: a WordPress password sign-in turns the PIN back on. */
+	public function test_pin_route_wp_login_resets_failures(): void {
+		$this->disable_pin( $this->target->ID );
+
+		do_action( 'wp_login', $this->target->user_login, $this->target ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WP core hook.
+
+		$this->assert_counter_clear( $this->target->ID );
+		$this->assertSame( 200, $this->pin_as( $this->caller, $this->target->ID, self::PIN )->get_status() );
+	}
+
+	/** C6: the POS sign-in form's password check turns the PIN back on. */
+	public function test_pin_route_pos_form_password_sign_in_resets_failures(): void {
+		wp_set_password( 'right-Password-1!', $this->target->ID );
+		$this->disable_pin( $this->target->ID );
+		$form   = new Auth_Template();
+		$method = new ReflectionMethod( Auth_Template::class, 'authenticate_direct' );
+		$method->setAccessible( true );
+
+		$user = $method->invoke( $form, $this->target->user_login, 'right-Password-1!' );
+
+		$this->assertInstanceOf( WP_User::class, $user );
+		$this->assert_counter_clear( $this->target->ID );
+	}
+
+	/** C7: the right PIN resets the count, so nine more wrong ones do not turn it off. */
+	public function test_pin_route_right_pin_resets_count(): void {
+		for ( $i = 0; $i < 5; $i++ ) {
+			$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
+		}
+		$this->assertSame( 200, $this->pin_as( $this->caller, $this->target->ID, self::PIN )->get_status() );
+		$this->assertSame( '', get_user_meta( $this->target->ID, Cashier_Pin::FAILURES_META_KEY, true ) );
+		$this->clear_lockout_rows();
+
+		for ( $i = 0; $i < 9; $i++ ) {
+			$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
+		}
+
+		$this->assertFalse( Cashier_Pin::is_disabled( $this->target->ID ) );
+	}
+
+	/** C8: ten wrong PINs leave the WordPress password sign-in unlocked. */
+	public function test_pin_route_wrong_pins_never_lock_password(): void {
+		for ( $i = 1; $i <= 10; $i++ ) {
+			$peer                   = '203.0.113.' . ( 60 + $i );
+			$_SERVER['REMOTE_ADDR'] = $peer;
+			$this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN );
+			$this->assertNull( $this->bucket_count( $this->account_bucket( $this->target->ID, $peer ) ) );
+		}
+
+		$attempt = Credential_Lockout::reserve_attempt( $this->target->user_login );
+
+		$this->assertNotNull( $attempt );
+		Credential_Lockout::release_attempt( $this->target->user_login, $attempt );
+	}
+
+	/**
+	 * Turn a PIN off through ten recorded failures.
+	 *
+	 * @param int $user_id PIN owner.
+	 */
+	private function disable_pin( int $user_id ): void {
+		for ( $i = 0; $i < Cashier_Pin::MAX_CONSECUTIVE_FAILURES; $i++ ) {
+			Cashier_Pin::record_failure( $user_id );
+		}
+		$this->assertTrue( Cashier_Pin::is_disabled( $user_id ) );
+	}
+
+	/**
+	 * Both counter keys are gone.
+	 *
+	 * @param int $user_id PIN owner.
+	 */
+	private function assert_counter_clear( int $user_id ): void {
+		$this->assertSame( '', get_user_meta( $user_id, Cashier_Pin::FAILURES_META_KEY, true ) );
+		$this->assertSame( '', get_user_meta( $user_id, Cashier_Pin::DISABLED_META_KEY, true ) );
+		$this->assertFalse( Cashier_Pin::is_disabled( $user_id ) );
 	}
 
 	/**
@@ -417,7 +519,7 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * The shared account-and-peer lockout bucket.
+	 * The WordPress password's account-and-peer lockout bucket, which a PIN attempt never touches.
 	 *
 	 * @param int    $user_id Account.
 	 * @param string $ip      Peer.

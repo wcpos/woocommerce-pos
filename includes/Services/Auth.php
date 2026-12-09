@@ -27,6 +27,15 @@ class Auth {
 	private const WEB_SESSION_REUSE_MIN_REMAINING = DAY_IN_SECONDS;
 
 	/**
+	 * Longest life of a PIN-minted refresh token: one shift. The till lock already re-asks
+	 * for the PIN when idle, and a re-PIN costs seconds (#2998).
+	 */
+	private const PIN_REFRESH_TTL = 12 * HOUR_IN_SECONDS;
+
+	/** The `amr` claim value, and the session registry `auth` value, of a PIN-minted session. */
+	private const PIN_MARK = 'pin';
+
+	/**
 	 * The single instance of the class.
 	 *
 	 * @var null|Auth
@@ -46,6 +55,13 @@ class Auth {
 	 * @var int
 	 */
 	private $token_user_id = 0;
+
+	/**
+	 * Whether the token last authenticated is PIN-marked (claim or session entry).
+	 *
+	 * @var bool
+	 */
+	private $token_is_pin = false;
 
 	/**
 	 * Constructor is private to prevent direct instantiation.
@@ -143,6 +159,7 @@ class Auth {
 	 */
 	public function authenticate_request() {
 		$this->token_user_id = 0;
+		$this->token_is_pin  = false;
 		$auth_header         = $this->get_auth_header();
 		$token               = $this->extract_token( $auth_header );
 		if ( null === $token ) {
@@ -155,7 +172,55 @@ class Auth {
 		}
 
 		$this->token_user_id = absint( $decoded_token->data->user->id );
+		// Either mark is enough (fail closed): the signed claim, or the server-side entry.
+		$this->token_is_pin = $this->has_pin_claim( $decoded_token )
+			|| ( isset( $decoded_token->refresh_jti ) && $this->is_pin_session( $this->token_user_id, (string) $decoded_token->refresh_jti ) );
+
 		return $this->token_user_id;
+	}
+
+	/**
+	 * Whether the token last authenticated was minted by a Cashier PIN (#2998).
+	 */
+	public function token_is_pin(): bool {
+		return $this->token_is_pin;
+	}
+
+	/**
+	 * Whether a decoded token carries the PIN `amr` claim.
+	 *
+	 * @param object $decoded Decoded token.
+	 */
+	private function has_pin_claim( $decoded ): bool {
+		return isset( $decoded->amr ) && self::PIN_MARK === $decoded->amr;
+	}
+
+	/**
+	 * Whether the stored session entry is marked as PIN-minted.
+	 *
+	 * @param int    $user_id User ID.
+	 * @param string $jti     Refresh token JTI.
+	 */
+	private function is_pin_session( int $user_id, string $jti ): bool {
+		return '' !== $jti && self::PIN_MARK === ( $this->sessions->entry( $user_id, $jti )['auth'] ?? '' );
+	}
+
+	/**
+	 * Put the PIN `amr` claim on a payload, after every before-sign filter so none can drop it.
+	 *
+	 * @param mixed $payload Filtered payload.
+	 *
+	 * @return mixed
+	 */
+	private function mark_pin_payload( $payload ) {
+		if ( \is_object( $payload ) ) {
+			$payload->amr = self::PIN_MARK;
+		} else {
+			$payload        = (array) $payload;
+			$payload['amr'] = self::PIN_MARK;
+		}
+
+		return $payload;
 	}
 
 	/**
@@ -395,10 +460,11 @@ class Auth {
 	 *
 	 * @param WP_User $user        The user object.
 	 * @param string  $refresh_jti Optional refresh token JTI to link access token to session.
+	 * @param bool    $pin         Whether the session was minted by a Cashier PIN.
 	 *
 	 * @return array|WP_Error
 	 */
-	private function generate_access_token_data( WP_User $user, string $refresh_jti = '' ) {
+	private function generate_access_token_data( WP_User $user, string $refresh_jti = '', bool $pin = false ) {
 		// First thing, check the secret key if not exist return a error.
 		if ( ! $this->get_secret_key() ) {
 			return new WP_Error(
@@ -449,7 +515,10 @@ class Auth {
 		 */
 		$payload = apply_filters( 'wcpos_jwt_access_token_before_sign', $token, $user );
 		$payload = apply_filters_deprecated( 'woocommerce_pos_jwt_access_token_before_sign', array( $payload, $user ), '2.0.0', 'wcpos_jwt_access_token_before_sign' );
-		$token   = JWT::encode( $payload, $this->get_secret_key(), 'HS256' );
+		if ( $pin ) {
+			$payload = $this->mark_pin_payload( $payload );
+		}
+		$token = JWT::encode( $payload, $this->get_secret_key(), 'HS256' );
 
 		$expires_at        = $this->get_payload_claim( $payload, 'exp' );
 		$access_jti        = $this->get_payload_claim( $payload, 'jti' );
@@ -489,10 +558,11 @@ class Auth {
 	 * @param string      $jti        Existing session JTI, or empty to create one.
 	 * @param int         $expire     Existing session expiry.
 	 * @param string|null $issued_jti JTI recorded by this issuance, null when none was.
+	 * @param bool        $pin        Whether a new session is minted by a Cashier PIN.
 	 *
 	 * @return string|WP_Error
 	 */
-	private function issue_refresh_token( WP_User $user, string $jti = '', int $expire = 0, ?string &$issued_jti = null ) {
+	private function issue_refresh_token( WP_User $user, string $jti = '', int $expire = 0, ?string &$issued_jti = null, bool $pin = false ) {
 		$issued_jti = null;
 		// First thing, check the secret key if not exist return a error.
 		if ( ! $this->get_refresh_secret_key() ) {
@@ -509,6 +579,16 @@ class Auth {
 		$issued_at = time();
 		$reuse     = '' !== $jti;
 		$expire    = $reuse ? $expire : $this->get_refresh_token_expire( $issued_at );
+		if ( $reuse ) {
+			// A reused PIN session keeps its mark and never outlives its stored expiry.
+			$entry = $this->sessions->entry( $user->ID, $jti );
+			if ( self::PIN_MARK === ( $entry['auth'] ?? '' ) ) {
+				$pin    = true;
+				$expire = min( $expire, (int) $entry['expires'] );
+			}
+		} elseif ( $pin ) {
+			$expire = min( $expire, $issued_at + self::PIN_REFRESH_TTL );
+		}
 
 		// Generate unique JTI (JWT ID) for refresh token tracking.
 		$jti = $reuse ? $jti : wp_generate_uuid4();
@@ -540,6 +620,9 @@ class Auth {
 		 */
 		$token = apply_filters( 'wcpos_jwt_refresh_token_before_sign', $token, $user );
 		$token = apply_filters_deprecated( 'woocommerce_pos_jwt_refresh_token_before_sign', array( $token, $user ), '2.0.0', 'wcpos_jwt_refresh_token_before_sign' );
+		if ( $pin ) {
+			$token = $this->mark_pin_payload( $token );
+		}
 		$token = JWT::encode( $token, $this->get_refresh_secret_key(), 'HS256' );
 
 		if ( $reuse ) {
@@ -549,7 +632,7 @@ class Auth {
 		}
 
 		// Store refresh token JTI for potential revocation.
-		$evicted   = $this->sessions->record( $user->ID, $jti, $expire, Session_Context::from_request() );
+		$evicted   = $this->sessions->record( $user->ID, $jti, $expire, Session_Context::from_request(), $pin );
 		if ( null === $evicted ) {
 			return new WP_Error(
 				'woocommerce_pos_auth_session_not_stored',
@@ -583,15 +666,16 @@ class Auth {
 	 * Generate both access and refresh tokens.
 	 *
 	 * @param WP_User $user The user object.
+	 * @param bool    $pin  Whether the pair is minted by a Cashier PIN: marked, and its refresh capped at 12 h.
 	 *
 	 * @throws \Throwable When token validation or access signing fails.
 	 *
 	 * @return array|WP_Error
 	 */
-	public function generate_token_pair( WP_User $user ) {
+	public function generate_token_pair( WP_User $user, bool $pin = false ) {
 		// Generate refresh token first to get its JTI.
 		$issued_jti    = null;
-		$refresh_token = $this->issue_refresh_token( $user, '', 0, $issued_jti );
+		$refresh_token = $this->issue_refresh_token( $user, '', 0, $issued_jti, $pin );
 		if ( is_wp_error( $refresh_token ) ) {
 			return $refresh_token;
 		}
@@ -601,7 +685,7 @@ class Auth {
 			if ( is_wp_error( $decoded_refresh ) ) {
 				return $this->discard_issued_session( $user, $issued_jti, $decoded_refresh );
 			}
-			$access_token_data = $this->generate_access_token_data( $user, $decoded_refresh->jti ?? '' );
+			$access_token_data = $this->generate_access_token_data( $user, $decoded_refresh->jti ?? '', $pin );
 			if ( is_wp_error( $access_token_data ) ) {
 				return $this->discard_issued_session( $user, $issued_jti, $access_token_data );
 			}
@@ -649,15 +733,24 @@ class Auth {
 	 * @param bool    $is_web_frontend Whether this is the web frontend context.
 	 *                                 When true, manages web session cookie to prevent
 	 *                                 session proliferation on page refresh.
+	 * @param bool    $pin             Whether the session is minted by a Cashier PIN (the PIN route).
+	 *                                 Also true whenever this request is itself authenticated by a
+	 *                                 PIN-marked token of this user, so no mint path drops the mark.
 	 *
 	 * @return array
 	 */
-	public function get_user_data( WP_User $user, bool $is_web_frontend = false ): array {
+	public function get_user_data( WP_User $user, bool $is_web_frontend = false, bool $pin = false ): array {
+		$pin     = $pin || ( $this->token_is_pin() && $user->ID === $this->token_user_id() );
 		$jti     = $is_web_frontend && isset( $_COOKIE['wcpos_web_session_jti'] ) ? sanitize_text_field( wp_unslash( $_COOKIE['wcpos_web_session_jti'] ) ) : '';
 		$session = '' !== $jti && $this->sessions->is_live( $user->ID, $jti ) ? $this->sessions->entry( $user->ID, $jti ) : array();
+		// A PIN session never reuses a session that is not itself PIN-marked.
+		if ( $pin && self::PIN_MARK !== ( $session['auth'] ?? '' ) ) {
+			$session = array();
+		}
 		if ( ! empty( $session ) && $session['expires'] > time() + self::WEB_SESSION_REUSE_MIN_REMAINING ) {
+			$reused  = self::PIN_MARK === ( $session['auth'] ?? '' );
 			$refresh = $this->issue_refresh_token( $user, $jti, (int) $session['expires'] );
-			$access  = $this->generate_access_token_data( $user, $jti );
+			$access  = $this->generate_access_token_data( $user, $jti, $reused );
 			if ( is_wp_error( $refresh ) || is_wp_error( $access ) ) {
 				return array();
 			}
@@ -668,11 +761,16 @@ class Auth {
 				'expires_at'    => (int) $access['expires_at'],
 			);
 		} else {
-			$tokens = $this->generate_token_pair( $user );
+			$tokens = $this->generate_token_pair( $user, $pin );
 		}
 
 		if ( is_wp_error( $tokens ) ) {
 			return array();
+		}
+		$capabilities = Access_Section::effective_capabilities( $user );
+		if ( $pin ) {
+			// The PIN route's own credential is the caller's, so the ceiling filter is not active for the target here.
+			$capabilities = array_values( array_intersect( $capabilities, Pin_Session_Ceiling::capabilities() ) );
 		}
 
 		// Track the browser session for page-load reuse and WordPress logout.
@@ -691,7 +789,7 @@ class Auth {
 			'display_name' => $user->display_name,
 			'roles'        => array_values( $user->roles ),
 			// The helper reports effective grants, including role-editor denies.
-			'capabilities' => Access_Section::effective_capabilities( $user ),
+			'capabilities' => $capabilities,
 			// The offline PIN unlock verifier, or null (roadmap#634, DESIGN.md contract 1).
 			'pin_verifier' => $this->pin_verifier( $user ),
 			'avatar_url'   => get_avatar_url( $user->ID ),
@@ -774,7 +872,9 @@ class Auth {
 		$this->update_session_activity( $decoded->data->user->id, $decoded->jti ?? '' );
 
 		// Generate new access token with link to refresh token (refresh token stays the same).
-		$new_access_token_data = $this->generate_access_token_data( $user, $decoded->jti ?? '' );
+		// It keeps the PIN mark: copied from the claim, or from the session entry.
+		$pin                   = $this->has_pin_claim( $decoded ) || $this->is_pin_session( (int) $user->ID, (string) ( $decoded->jti ?? '' ) );
+		$new_access_token_data = $this->generate_access_token_data( $user, $decoded->jti ?? '', $pin );
 		if ( is_wp_error( $new_access_token_data ) ) {
 			return $new_access_token_data;
 		}

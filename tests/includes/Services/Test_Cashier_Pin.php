@@ -210,4 +210,19 @@ class Test_Cashier_Pin extends WP_UnitTestCase {
 			}
 		);
 	}
+
+	/** C10: setting a new PIN clears the failure count and turns the PIN back on (#2998). */
+	public function test_cashier_pin_set_clears_failure_keys(): void {
+		Cashier_Pin::set( $this->cashier, '4821', $this->admin );
+		for ( $i = 0; $i < Cashier_Pin::MAX_CONSECUTIVE_FAILURES; $i++ ) {
+			Cashier_Pin::record_failure( $this->cashier );
+		}
+		$this->assertTrue( Cashier_Pin::is_disabled( $this->cashier ) );
+
+		$this->assertTrue( Cashier_Pin::set( $this->cashier, '1357', $this->admin ) );
+
+		$this->assertSame( '', get_user_meta( $this->cashier, Cashier_Pin::FAILURES_META_KEY, true ) );
+		$this->assertSame( '', get_user_meta( $this->cashier, Cashier_Pin::DISABLED_META_KEY, true ) );
+		$this->assertFalse( Cashier_Pin::is_disabled( $this->cashier ) );
+	}
 }

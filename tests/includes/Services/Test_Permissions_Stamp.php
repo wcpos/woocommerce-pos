@@ -145,6 +145,24 @@ class Test_Permissions_Stamp extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $stamps[0], $stamps[3], 'A cleared PIN is the same state as never having one.' );
 	}
 
+	/** A PIN turned off by wrong attempts, and turned back on, each move the stamp (#2998). */
+	public function test_stamp_changes_when_the_pin_is_disabled_and_reset(): void {
+		$user  = new WP_User( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		Cashier_Pin::set( $user->ID, '4821', $admin );
+		$stamps = array( Permissions_Stamp::for_user( $user ) );
+
+		for ( $i = 0; $i < Cashier_Pin::MAX_CONSECUTIVE_FAILURES; $i++ ) {
+			Cashier_Pin::record_failure( $user->ID );
+		}
+		$stamps[] = Permissions_Stamp::for_user( $user );
+		Cashier_Pin::reset_failures( $user->ID );
+		$stamps[] = Permissions_Stamp::for_user( $user );
+
+		$this->assertNotSame( $stamps[0], $stamps[1], 'Turning the PIN off moves the stamp.' );
+		$this->assertNotSame( $stamps[1], $stamps[2], 'Turning it back on moves the stamp.' );
+	}
+
 	/** Another user's PIN change leaves the signed-in user's stamp alone. */
 	public function test_stamp_unchanged_when_another_users_pin_changes(): void {
 		$user   = new WP_User( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
