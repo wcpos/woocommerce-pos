@@ -235,7 +235,7 @@ final class Cashier_Pin {
 	}
 
 	/**
-	 * Clear the count and turn the PIN back on: a password sign-in, or a new PIN.
+	 * Clear the count, empty the cashier's PIN bucket and turn the PIN back on: a password sign-in, or a new PIN.
 	 *
 	 * @param int $user_id User ID.
 	 */
@@ -245,6 +245,16 @@ final class Cashier_Pin {
 		}
 		delete_user_meta( $user_id, self::FAILURES_META_KEY );
 		delete_user_meta( $user_id, self::DISABLED_META_KEY );
+		Credential_Lockout::clear_bucket( self::rate_bucket( $user_id ) );
+	}
+
+	/**
+	 * The per-cashier bucket the PIN route counts attempts in (the peer bucket is separate).
+	 *
+	 * @param int $user_id User ID.
+	 */
+	public static function rate_bucket( int $user_id ): string {
+		return md5( 'pin:' . $user_id );
 	}
 
 	/**

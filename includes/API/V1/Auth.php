@@ -277,7 +277,7 @@ class Auth extends WP_REST_Controller {
 		// Count the attempt in the peer and cashier buckets before the PIN is checked (CWE-307).
 		// The WordPress password bucket is not touched: a wrong PIN must not lock the password out.
 		$peer            = md5( 'peer:' . Credential_Lockout::client_ip() );
-		$per_cashier     = md5( 'pin:' . $target_id );
+		$per_cashier     = Cashier_Pin::rate_bucket( $target_id );
 		$peer_attempt    = Credential_Lockout::reserve_bucket_attempt( $peer, self::PIN_PEER_LIMIT, self::PIN_WINDOW );
 		$cashier_attempt = null === $peer_attempt ? null : Credential_Lockout::reserve_bucket_attempt( $per_cashier, self::PIN_CASHIER_LIMIT, self::PIN_WINDOW );
 		$release         = static function () use ( $peer, $peer_attempt, $per_cashier, $cashier_attempt ): void {
