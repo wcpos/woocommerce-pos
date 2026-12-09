@@ -1121,6 +1121,50 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertTrue( user_can( $user->ID, 'wcpos_test_role_held_cap' ) );
 	}
 
+	/** A split source held directly, with POS access only through a role, still gains the split on the user's own capabilities. */
+	public function test_direct_grant_split_source_held_directly_with_access_through_a_role_gains_the_split(): void {
+		// Arrange: edit_product_terms splits from manage_product_terms and requires access_woocommerce_pos.
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		add_role(
+			'wcpos_test_pos_role',
+			'Test POS role',
+			array(
+				'read'                   => true,
+				'access_woocommerce_pos' => true,
+			)
+		);
+		$user = self::factory()->user->create_and_get( array( 'role' => 'wcpos_test_pos_role' ) );
+		$user->add_cap( 'manage_product_terms' );
+
+		// Act.
+		$activator->single_activate( false, false );
+
+		// Assert.
+		$this->assertArrayNotHasKey( 'access_woocommerce_pos', self::own_caps( $user->ID ) );
+		$this->assertSame( true, self::own_caps( $user->ID )['edit_product_terms'] ?? null );
+		$this->assertTrue( user_can( $user->ID, 'edit_product_terms' ) );
+	}
+
+	/** A cashier who also holds POS access directly gets none of the pass's new capabilities as own keys: the role gives them. */
+	public function test_direct_grant_upgrade_from_two_point_one_cashier_with_direct_access_gets_no_redundant_own_keys(): void {
+		// Arrange.
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		$known = array_keys( get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'] );
+		$user  = self::factory()->user->create_and_get( array( 'role' => 'cashier' ) );
+		$user->add_cap( 'access_woocommerce_pos' );
+
+		// Act.
+		$activator->single_activate( false, false );
+
+		// Assert.
+		$added = array_values( array_diff( array_keys( get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'] ), $known ) );
+		$this->assertContains( 'void_woocommerce_pos_sales', $added );
+		$this->assertSame( array(), array_values( array_intersect( $added, array_keys( self::own_caps( $user->ID ) ) ) ) );
+		$this->assertTrue( user_can( $user->ID, 'void_woocommerce_pos_sales' ) );
+	}
+
 	/** The request that wins the lock grants for real and adds no overlay, so a removal in the same request holds. */
 	public function test_upgrade_lock_winner_registers_no_overlay(): void {
 		// Arrange.

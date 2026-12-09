@@ -1462,6 +1462,7 @@ class Activator {
 	 * grant_introduced_capabilities(). A marked capability, or one with any value set, is left alone.
 	 * Per site: another blog's capabilities pass through. While the marker write keeps failing, every
 	 * lock-losing request is shown the pending grants (in memory only).
+	 * A user built for another site without switching is not shown this site's pending grants.
 	 */
 	private static function overlay_pending_grants(): void {
 		$marker  = (array) ( ( (array) get_option( 'woocommerce_pos_role_caps_synced', array() ) )['_introduced'] ?? array() );
@@ -1475,7 +1476,7 @@ class Activator {
 		add_filter(
 			'user_has_cap',
 			static function ( $allcaps, $caps, $args, $user ) use ( $pending, $blog_id ) {
-				if ( ! \is_array( $allcaps ) || ! $user instanceof \WP_User || get_current_blog_id() !== $blog_id ) {
+				if ( ! \is_array( $allcaps ) || ! $user instanceof \WP_User || get_current_blog_id() !== $blog_id || $user->get_site_id() !== $blog_id ) {
 					return $allcaps;
 				}
 				foreach ( $pending as $entry ) {
