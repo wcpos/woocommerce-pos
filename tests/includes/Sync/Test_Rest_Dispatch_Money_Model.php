@@ -3137,14 +3137,17 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		return $document;
 	}
 
-	/** Push the entries in place of the stored basis entry of a refunded billing-basis order, and assert the lock refused it with nothing moved. */
-	private function assert_basis_entries_refused_with_a_refund( callable $entries ): void {
+	/** Push the entries in place of the stored basis entry of a refunded billing-basis order (without billing and shipping when meta-only), and assert the lock refused it with nothing moved. */
+	private function assert_basis_entries_refused_with_a_refund( callable $entries, bool $meta_only = false ): void {
 		// Arrange.
 		$order_id = $this->refunded_taxed_pos_order( 'pos-open', 'billing', true );
 		$location = wc_get_order( $order_id )->get_taxable_location();
 		$keys     = array( '_woocommerce_pos_tax_based_on' );
 		$before   = $this->stored_meta_rows( $order_id, $keys );
 		$document = $this->document_with_basis_entries( $order_id, $entries( $before[0][0] ) );
+		if ( $meta_only ) {
+			unset( $document['billing'], $document['shipping'] );
+		}
 
 		// Act.
 		$response = $this->push_envelope( 'update', $document, $this->order_revision( $order_id ) );
@@ -3177,6 +3180,19 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 					'value' => 'x',
 				),
 			)
+		);
+	}
+
+	public function test_basis_row_renamed_by_id_in_a_meta_only_push_on_an_order_with_a_refund_is_refused(): void {
+		$this->assert_basis_entries_refused_with_a_refund(
+			static fn( int $id ): array => array(
+				array(
+					'id'    => $id,
+					'key'   => 'other_key',
+					'value' => 'x',
+				),
+			),
+			true
 		);
 	}
 
