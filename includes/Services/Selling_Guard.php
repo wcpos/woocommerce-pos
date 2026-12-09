@@ -443,7 +443,7 @@ final class Selling_Guard {
 			}
 		}
 		// A new line's money against what wc/v3 sets at its pos_data price (else the reference); a coupon's share sits in the total, so then only the subtotal.
-		$model = null === $view['item'] && null !== $ref && is_numeric( $price ?? $ref[0] ) && ! ( wc_prices_include_tax() && self::tax_moved( $view, $line ) ) ? self::new_line_money( $view, $line, $price ?? $ref[0] ) : null;
+		$model = null === $view['item'] && null !== $ref && is_numeric( $price ?? $ref[0] ) && ! ( wc_prices_include_tax() && ! current_user_can( self::TAXES ) && self::tax_moved( $view, $line ) ) ? self::new_line_money( $view, $line, $price ?? $ref[0] ) : null;
 		foreach ( null === $model ? array() : ( $coupons ? array( 'subtotal' ) : array( 'subtotal', 'total' ) ) as $field ) {
 			$moved = self::cmp( $line[ $field ] ?? $model, $model );
 			// The app derives a tax-inclusive line's ex-tax money with its own float maths at six decimals: a tie can round one minor unit off WooCommerce's.
@@ -457,21 +457,25 @@ final class Selling_Guard {
 	/**
 	 * A new line's ex-tax money at $price and the pushed quantity (default 1): in a tax-exclusive store what wc/v3 sets
 	 * (wc_get_price_excluding_tax()); in a tax-inclusive store the gross less its tax at the rates of the sale's tax location,
-	 * as the app takes it off (order-math computeLineItem) and calculate_taxes() puts it back, so the gross stays price × qty.
+	 * as the app takes it off (order-math computeLineItem) and calculate_taxes() puts it back, so the gross stays price × qty;
+	 * at the line's effective tax class and status (as pushed, else its reference), the ones calculate_taxes() will use.
 	 *
-	 * @param array      $view  Line view.
-	 * @param array      $line  Pushed line.
-	 * @param int|string $price Unit price.
+	 * @param array       $view   Line view.
+	 * @param array       $line   Pushed line.
+	 * @param int|string  $price  Unit price.
+	 * @param string|null $status The tax status the line is restored with, if any.
 	 */
-	private static function new_line_money( array $view, array $line, $price ): ?string {
+	private static function new_line_money( array $view, array $line, $price, ?string $status = null ): ?string {
 		$product = self::product( $view );
 		$args    = array_combine( array( 'qty', 'price' ), array( is_numeric( $line['quantity'] ?? null ) ? max( 0.0, (float) $line['quantity'] ) : 1.0, $price ) );
 		if ( null === $product || ! wc_prices_include_tax() || ! $view['loc'] ) {
 			return null === $product ? null : wc_format_decimal( wc_get_price_excluding_tax( $product, $args ) );
 		}
-		list( $class, $status ) = self::tax_refs( $view );
-		$gross                  = max( 0.0, (float) $price ) * $args['qty'];
-		$rates                  = wc_tax_enabled() && 'taxable' === $status ? \WC_Tax::find_rates( array( 'tax_class' => $class ) + $view['loc'] ) : array();
+		list( $class, $ref ) = self::tax_refs( $view );
+		$class               = isset( $line['tax_class'] ) && is_scalar( $line['tax_class'] ) ? (string) $line['tax_class'] : $class;
+		$status              = $status ?? ( is_string( $view['push']['tax_status'] ?? null ) ? $view['push']['tax_status'] : $ref );
+		$gross               = max( 0.0, (float) $price ) * $args['qty'];
+		$rates               = wc_tax_enabled() && 'taxable' === $status ? \WC_Tax::find_rates( array( 'tax_class' => $class ) + $view['loc'] ) : array();
 		return wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, $rates, true ) ) );
 	}
 
@@ -565,7 +569,7 @@ final class Selling_Guard {
 				$line[ $field ] = $pushed_qty === $stored_qty || $stored_qty <= 0 ? (string) $amount : wc_format_decimal( (float) $amount * $pushed_qty / $stored_qty );
 			}
 		} elseif ( null !== $ref && null !== self::product( $view ) ) {
-			$line['subtotal'] = self::new_line_money( $view, $line, $ref[0] );
+			$line['subtotal'] = self::new_line_money( $view, $line, $ref[0], $set['tax_status'] ?? null );
 			$line['total']    = $line['subtotal'];
 		}
 		$set += null === $ref ? array() : array_combine( array( 'price', 'regular_price' ), $ref );

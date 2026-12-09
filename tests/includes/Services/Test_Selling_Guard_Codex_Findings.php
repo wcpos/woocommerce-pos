@@ -1141,4 +1141,146 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( $forward, $judged['forward'] );
 		$this->assertSame( array( array_merge( $this->refusal( Selling_Guard::TAXES ), array( 'kept' => true ) ) ), $judged['refused'] );
 	}
+
+	// ---- C2: a restored new line's money is taken at its effective tax class and status (#2986 Codex C2). ----
+
+	/** Standard 10%; `reduced-rate` taxed at 5%; `zero-rate` taxed at 0%. */
+	private function c2_classes( bool $inclusive ): void {
+		$this->ten_percent_tax( $inclusive );
+		foreach ( array( 'reduced-rate' => array( 'Reduced rate', '5.0000' ), 'zero-rate' => array( 'Zero rate', '0.0000' ) ) as $slug => $class ) {
+			if ( ! in_array( $slug, \WC_Tax::get_tax_class_slugs(), true ) ) {
+				\WC_Tax::create_tax_class( $class[0] );
+			}
+			\WC_Tax::_insert_tax_rate(
+				array(
+					'tax_rate_country'  => '',
+					'tax_rate'          => $class[1],
+					'tax_rate_name'     => 'VAT ' . $slug,
+					'tax_rate_priority' => 1,
+					'tax_rate_compound' => 0,
+					'tax_rate_shipping' => 1,
+					'tax_rate_order'    => 1,
+					'tax_rate_class'    => $slug,
+				)
+			);
+		}
+	}
+
+	/** A new line of $product in tax class $class with pos_data price $price (regular 10) and status $status, its money as given. */
+	private function c2_line( \WC_Product $product, string $class, string $status, string $price, string $money ): array {
+		return array(
+			'product_id' => $product->get_id(),
+			'quantity'   => 1,
+			'tax_class'  => $class,
+			'subtotal'   => $money,
+			'total'      => $money,
+			'meta_data'  => array(
+				array(
+					'key'   => '_woocommerce_pos_data',
+					'value' => wp_json_encode(
+						array(
+							'price'         => $price,
+							'regular_price' => '10',
+							'tax_status'    => $status,
+						)
+					),
+				),
+			),
+		);
+	}
+
+	/** @return array<string, array{0: bool, 1: string, 2: string}> Prices include tax, the pushed class and pos_data status. */
+	public function c2_effective_taxes(): array {
+		return array(
+			'incl, zero class'            => array( true, 'zero-rate', 'taxable' ),
+			'incl, reduced 5% class'      => array( true, 'reduced-rate', 'taxable' ),
+			'incl, standard, status none' => array( true, '', 'none' ),
+			'excl, zero class (control)'  => array( false, 'zero-rate', 'taxable' ),
+		);
+	}
+
+	/** @dataProvider c2_effective_taxes */
+	public function test_c2_refused_cut_with_a_permitted_tax_change_is_stored_at_the_reference_gross( bool $inclusive, string $class, string $status ): void {
+		// Arrange: a product at 10; the cashier may change tax but not discount.
+		$this->c2_classes( $inclusive );
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: the pos_data price is cut to 8.
+		$response = $this->create( $this->c2_line( $product, $class, $status, '8', '8.00' ) );
+
+		// Assert: refused; the permitted class and status stand and the line's gross is the reference 10.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$item = $this->only_item( $response );
+		$this->assertSame( $class, $item->get_tax_class() );
+		$this->assertSame( array( '10.00', '10.00' ), $this->gross( $item ) );
+	}
+
+	public function test_c2_refused_cut_with_a_refused_tax_change_is_stored_at_the_reference_class_and_gross(): void {
+		// Arrange: the cashier may neither discount nor change tax.
+		$this->c2_classes( true );
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::TAXES );
+
+		// Act.
+		$response = $this->create( $this->c2_line( $product, 'zero-rate', 'taxable', '8', '8.00' ) );
+
+		// Assert: both refused; the reference class and gross.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ), $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
+		$item = $this->only_item( $response );
+		$this->assertSame( '', $item->get_tax_class() );
+		$this->assertSame( array( '10.00', '10.00' ), $this->gross( $item ) );
+	}
+
+	public function test_c2_refused_cut_at_the_store_location_with_tax_permission_is_stored_at_the_reference_gross(): void {
+		// Arrange: base 10%, the till store's location 20%; reference class.
+		$this->g1e_location( '20.0000' );
+		$product = $this->product( '12' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act.
+		$response = $this->create( $this->g1_line( $product, '12', 1, '10.000000', null, array( 'meta_data' => array( array( 'key' => '_woocommerce_pos_data', 'value' => wp_json_encode( array( 'price' => '9', 'regular_price' => '12', 'tax_status' => 'taxable' ) ) ) ) ) ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( '12.00', '12.00' ), $this->gross( $this->only_item( $response ) ) );
+	}
+
+	public function test_c2_sibling_money_cut_with_a_permitted_tax_class_change_is_refused(): void {
+		// Arrange: prices include tax; the cashier may change tax but not discount.
+		$this->c2_classes( true );
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: pos_data at the reference price in the 5% class (honest money 9.523810), the money cut to 6.
+		$response = $this->create( $this->c2_line( $product, 'reduced-rate', 'taxable', '10', '6.000000' ) );
+
+		// Assert: refused and stored at the reference gross in the permitted class.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$item = $this->only_item( $response );
+		$this->assertSame( 'reduced-rate', $item->get_tax_class() );
+		$this->assertSame( array( '10.00', '10.00' ), $this->gross( $item ) );
+	}
+
+	public function test_c2_control_sibling_honest_money_with_a_permitted_tax_class_change_is_not_refused(): void {
+		// Arrange.
+		$this->c2_classes( true );
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act: 10 gross less 5%.
+		$response = $this->create( $this->c2_line( $product, 'reduced-rate', 'taxable', '10', '9.523810' ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( '10.00', '10.00' ), $this->gross( $this->only_item( $response ) ) );
+	}
+
 }
