@@ -15,8 +15,11 @@ namespace WCPOS\WooCommercePOS\Tests\Sync;
 
 // phpcs:disable Squiz.Commenting, Generic.Commenting -- Compact pin scenarios.
 
+use ReflectionProperty;
 use WC_Coupon;
 use WC_Order_Item_Coupon;
+use WC_Payment_Gateways;
+use WCPOS\WooCommercePOS\Gateways;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
 use WCPOS\WooCommercePOS\Sync\Api;
 use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
@@ -39,6 +42,7 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 	private const CUSTOM_LINES = 'add_woocommerce_pos_custom_lines';
 	private const TAXES        = 'edit_woocommerce_pos_taxes';
 	private $mutation_seq = 0;
+	private $gateways_built_early = false;
 
 	public function setUp(): void {
 		parent::setUp();
@@ -49,6 +53,10 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		unset( $_SERVER['HTTP_X_WCPOS'] );
 		remove_all_filters( 'wcpos_selling_reference' );
 		remove_all_filters( 'wcpos_get_store' );
+		if ( $this->gateways_built_early ) {
+			$this->reset_gateway_singleton();
+			WC()->payment_gateways();
+		}
 		parent::tearDown();
 	}
 
@@ -1938,6 +1946,142 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		// Assert.
 		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
 		$this->assertSame( array( 7 ), array_values( array_unique( $stores ) ) );
+	}
+
+	/** Forget WooCommerce's gateway singleton so the next accessor call rebuilds it. */
+	private function reset_gateway_singleton(): void {
+		$property = new ReflectionProperty( WC_Payment_Gateways::class, '_instance' );
+		$property->setAccessible( true );
+		$property->setValue( null, null );
+	}
+
+	/** Build the gateway singleton the way a plugin calling it at plugins_loaded would: before the WCPOS filter exists (#2642). */
+	private function build_gateway_singleton_before_wcpos_filter(): void {
+		global $wp_filter;
+		$removed = array();
+		foreach ( $wp_filter['woocommerce_payment_gateways']->callbacks ?? array() as $priority => $callbacks ) {
+			foreach ( $callbacks as $callback ) {
+				if ( array( Gateways::class, 'payment_gateways' ) === $callback['function'] ) {
+					$removed[] = array( $callback['function'], $priority );
+					remove_filter( 'woocommerce_payment_gateways', $callback['function'], $priority );
+				}
+			}
+		}
+		$this->assertNotEmpty( $removed, 'The WCPOS gateway filter was expected to be registered.' );
+
+		$this->gateways_built_early = true;
+		$this->reset_gateway_singleton();
+		WC()->payment_gateways();
+
+		// Then the WCPOS filter is registered, after the list is already cached.
+		foreach ( $removed as $entry ) {
+			add_filter( 'woocommerce_payment_gateways', $entry[0], $entry[1] );
+		}
+	}
+
+	public function test_selling_cash_rounding_fee_with_gateway_list_built_early_is_kept(): void {
+		// Arrange: an open sale of 10.02, cash rounds to 0.05, and WooCommerce's cached gateway list lacks pos_cash.
+		$order_id = $this->make_pos_order( 'pos-open', 1, '10.02', '10.02' );
+		$this->cash_rounding_increment( '0.05' );
+		$this->build_gateway_singleton_before_wcpos_filter();
+		$this->assertArrayNotHasKey( 'pos_cash', WC()->payment_gateways()->payment_gateways() );
+		$this->deny( self::CUSTOM_LINES );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'fee_lines' => array( $this->rounding_fee( '-0.02' ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertCount( 1, wc_get_order( $order_id )->get_fees() );
+		$this->assertSame( '10.00', wc_format_decimal( wc_get_order( $order_id )->get_total(), 2 ) );
+	}
+
+	public function test_selling_echo_of_a_line_whose_variation_was_deleted_is_not_refused(): void {
+		// Arrange: an open sale of one variation line (2 × 10); the variation is deleted while its parent lives on.
+		$parent    = \Automattic\WooCommerce\RestApi\UnitTests\Helpers\ProductHelper::create_variation_product();
+		$variation = wc_get_product( $parent->get_children()[0] );
+		$variation->set_regular_price( '10' );
+		$variation->set_price( '10' );
+		$variation->save();
+		$order = wc_create_order();
+		$item  = new \WC_Order_Item_Product();
+		$item->set_product( $variation );
+		$item->set_quantity( 2 );
+		$item->set_subtotal( '20' );
+		$item->set_total( '20' );
+		$item->add_meta_data( '_woocommerce_pos_data', wp_json_encode( $this->pos_data( '10', '10' ) ) );
+		$order->add_item( $item );
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->calculate_totals();
+		$order->set_status( 'pos-open' );
+		$order->update_meta_data( '_woocommerce_pos_uuid', self::REC );
+		$order->save();
+		$order_id = $order->get_id();
+		$item_id  = $item->get_id();
+		$pid      = $parent->get_id();
+		$vid      = $variation->get_id();
+		$variation->delete( true );
+		wp_cache_flush();
+		$this->assertSame( array( $pid, 0 ), array( $this->first_item( $order_id )->get_product_id(), $this->first_item( $order_id )->get_variation_id() ) );
+		$this->deny( self::CUSTOM_LINES );
+		$line = array_merge(
+			$this->pos_line( $item_id, '10', '10', 2 ),
+			array(
+				'product_id'   => $pid,
+				'variation_id' => $vid,
+			)
+		);
+
+		// Act: the app still names (parent, variation).
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $line ) ) );
+
+		// Assert: wc/v3 rebinds only to the variation when it resolves, so the line is kept as stored.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( $item_id, $this->first_item( $order_id )->get_id() );
+		$this->assertSame( 2, $this->first_item( $order_id )->get_quantity() );
+		$this->assertSame( '20.00', $this->subtotal( $order_id ) );
+	}
+
+	public function test_selling_create_tax_class_reference_is_judged_at_the_till_store(): void {
+		// Arrange: till store 7 sells at the reduced rate; the default store and the catalogue product are standard rate.
+		if ( ! in_array( 'reduced-rate', \WC_Tax::get_tax_class_slugs(), true ) ) {
+			\WC_Tax::create_tax_class( 'Reduced rate' );
+		}
+		add_filter(
+			'wcpos_selling_reference',
+			static function ( $ref, $product, $store_id ) {
+				if ( 7 === $store_id ) {
+					$ref['tax_class'] = 'reduced-rate';
+				}
+				return $ref;
+			},
+			10,
+			3
+		);
+		$this->deny( self::TAXES );
+		$meta              = $this->uuid_meta();
+		$meta[]            = array(
+			'key'   => '_pos_store',
+			'value' => '7',
+		);
+		$line              = $this->catalogue_line( $this->product() );
+		$line['tax_class'] = 'reduced-rate';
+
+		// Act.
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $line ),
+				'meta_data'  => $meta,
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( 'reduced-rate', $this->first_item( (int) $response->get_data()['document']['id'] )->get_tax_class() );
 	}
 
 	protected function cash_payment( string $amount ): array {

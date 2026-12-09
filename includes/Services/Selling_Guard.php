@@ -7,6 +7,7 @@
 
 namespace WCPOS\WooCommercePOS\Services;
 
+use WCPOS\WooCommercePOS\Gateways;
 use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Payments\Contract\Descriptor_Builder;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
@@ -250,7 +251,7 @@ final class Selling_Guard {
 		$pos       = array_filter( (array) ( $line['meta_data'] ?? array() ), static fn( $entry ) => self::POS_DATA === Meta_Entry::key( $entry ) );
 		$pos       = $pos ? Meta_Normalizer::decode_to_array( Meta_Entry::value( end( $pos ) ) ) : null;
 		$top       = 0.0;
-		$instances = WC()->payment_gateways() ? (array) WC()->payment_gateways()->payment_gateways() : array();
+		$instances = WC()->payment_gateways() ? Gateways::registered() : array();
 		foreach ( (array) ( ( (array) wcpos_get_settings( 'payment_gateways' ) )['gateways'] ?? array() ) as $id => $gateway ) {
 			$increment = ( (array) $gateway )['rounding_increment'] ?? '';
 			$cash      = ( $instances[ $id ] ?? null ) instanceof \WC_Payment_Gateway && 'cash' === Descriptor_Builder::resolve_kind( $instances[ $id ] );
