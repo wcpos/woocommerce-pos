@@ -48,6 +48,7 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 	public function tearDown(): void {
 		unset( $_SERVER['HTTP_X_WCPOS'] );
 		remove_all_filters( 'wcpos_selling_reference' );
+		remove_all_filters( 'wcpos_get_store' );
 		parent::tearDown();
 	}
 
@@ -1249,6 +1250,75 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		// Assert.
 		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
 		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+	}
+
+	public function test_selling_create_with_the_till_store_tax_basis_without_permission_is_not_refused(): void {
+		// Arrange.
+		$this->store_seven_bases_on_shipping();
+		$this->assertNotSame( 'shipping', $this->store_basis() );
+		$this->deny( self::TAXES );
+
+		// Act.
+		$response = $this->create_at_store_seven( 'shipping' );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$order_id = (int) $response->get_data()['document']['id'];
+		$this->assertSame( 'shipping', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
+	}
+
+	public function test_selling_create_with_neither_store_tax_basis_without_permission_takes_the_till_store_basis(): void {
+		// Arrange.
+		$this->store_seven_bases_on_shipping();
+		$this->assertNotSame( 'shipping', $this->store_basis() );
+		$this->deny( self::TAXES );
+
+		// Act.
+		$response = $this->create_at_store_seven( 'billing' );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::TAXES, false ) ), $response->get_data()['refused'] );
+		$order_id = (int) $response->get_data()['document']['id'];
+		$this->assertSame( 'shipping', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
+	}
+
+	/** The default store bases tax on the shop base; till store 7 bases it on the shipping address. */
+	private function store_seven_bases_on_shipping(): void {
+		update_option( 'woocommerce_tax_based_on', 'base' );
+		add_filter(
+			'wcpos_get_store',
+			static function ( $store, $the_store ) {
+				return 7 === (int) $the_store ? new class() {
+					public function get_tax_based_on(): string {
+						return 'shipping';
+					}
+				} : $store;
+			},
+			10,
+			2
+		);
+	}
+
+	private function create_at_store_seven( string $basis ) {
+		$meta   = $this->uuid_meta();
+		$meta[] = array(
+			'key'   => '_pos_store',
+			'value' => '7',
+		);
+		$meta[] = array(
+			'key'   => '_woocommerce_pos_tax_based_on',
+			'value' => $basis,
+		);
+
+		return $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $this->catalogue_line( $this->product() ) ),
+				'meta_data'  => $meta,
+			)
+		);
 	}
 
 	public function test_selling_every_permission_leaves_price_custom_line_and_tax_changes_and_the_ack_unchanged(): void {

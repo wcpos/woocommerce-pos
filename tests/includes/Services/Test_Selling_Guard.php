@@ -305,11 +305,11 @@ class Test_Selling_Guard extends WP_UnitTestCase {
 		);
 
 		// Act.
-		$judged = Selling_Guard::judge_taxes( null, $forward, false );
+		$judged = Selling_Guard::judge_taxes( null, $forward, false, 999 );
 		remove_filter( 'wcpos_get_store', $unknown, 10 );
 
 		// Assert.
-		$this->assertContains( '999', $asked );
+		$this->assertContains( 999, $asked );
 		$this->assertSame( array( 'edit_woocommerce_pos_taxes' ), array_column( $judged['refused'], 'permission' ) );
 		$this->assertSame(
 			array(

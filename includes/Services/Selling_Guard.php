@@ -195,7 +195,7 @@ final class Selling_Guard {
 		$meta = (array) ( $forward['meta_data'] ?? array() );
 		foreach ( array(
 			'is_vat_exempt'                 => $stored ? $stored->get_meta( 'is_vat_exempt' ) : '',
-			'_woocommerce_pos_tax_based_on' => $stored ? $stored->get_meta( '_woocommerce_pos_tax_based_on' ) : self::store_basis( $meta ),
+			'_woocommerce_pos_tax_based_on' => $stored ? $stored->get_meta( '_woocommerce_pos_tax_based_on' ) : self::store_basis( $create_store ),
 		) as $key => $was ) {
 			$at    = array_keys( array_filter( $meta, static fn( $entry ) => Meta_Entry::key( $entry ) === $key ) );
 			$value = $at ? Meta_Entry::value( $meta[ end( $at ) ] ) : null;
@@ -218,18 +218,13 @@ final class Selling_Guard {
 	}
 
 	/**
-	 * The tax basis of the store a create names in `_pos_store`, or of the default store when it names none
+	 * The tax basis of the till store the caller passes on a create (the forward's `_pos_store` is stripped), or of the default store when it is 0
 	 * or the id does not resolve (Pro's wcpos_get_store gives false for an unknown store).
 	 *
-	 * @param array $meta The forward's order meta entries.
+	 * @param int $create_store The till store on a create.
 	 */
-	private static function store_basis( array $meta ): string {
-		$store = false;
-		foreach ( $meta as $entry ) {
-			if ( '_pos_store' === Meta_Entry::key( $entry ) && is_scalar( Meta_Entry::value( $entry ) ) && '' !== (string) Meta_Entry::value( $entry ) ) {
-				$store = wcpos_get_store( Meta_Entry::value( $entry ) );
-			}
-		}
+	private static function store_basis( int $create_store ): string {
+		$store = $create_store > 0 ? wcpos_get_store( $create_store ) : false;
 		$store = is_object( $store ) && method_exists( $store, 'get_tax_based_on' ) ? $store : wcpos_get_store();
 		return is_object( $store ) && method_exists( $store, 'get_tax_based_on' ) ? (string) $store->get_tax_based_on() : '';
 	}
