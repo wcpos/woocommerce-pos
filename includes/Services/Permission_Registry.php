@@ -28,7 +28,8 @@ final class Permission_Registry {
 	/**
 	 * Get entries without loading translations during activation.
 	 *
-	 * @return array[] Capability, row, group, kind, tier, defaults, introduced and split_from.
+	 * @return array[] Capability, row, group, kind, tier, defaults, introduced, split_from, and an optional
+	 *                 requires: capabilities a role must also hold to receive the marker grant.
 	 */
 	public static function entries(): array {
 		$managers            = array( 'administrator', 'shop_manager' );
@@ -286,6 +287,21 @@ final class Permission_Registry {
 			),
 		);
 		array_splice( $entries, $after_wcpos, 0, $data );
+		// WooCommerce checks edit_product_terms for a category create or edit, so the row's split follows its read cap.
+		$after_terms = 1 + (int) array_search( 'manage_product_terms', array_column( $entries, 'capability' ), true );
+		$terms_edit  = array(
+			'capability' => 'edit_product_terms',
+			'row'        => 'manage_categories',
+			'group'      => 'products',
+			'kind'       => 'action',
+			'tier'       => 'store',
+			'defaults'   => $cashier,
+			'introduced' => '2.2.0',
+			'split_from' => 'manage_product_terms',
+			// A WooCommerce capability: a non-POS role keeps its own category setup.
+			'requires'   => array( 'access_woocommerce_pos' ),
+		);
+		array_splice( $entries, $after_terms, 0, array( $terms_edit ) );
 		return array_merge( $entries, self::$test_entries );
 	}
 

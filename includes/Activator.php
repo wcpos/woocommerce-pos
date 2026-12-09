@@ -620,7 +620,7 @@ class Activator {
 	private function role_caps_fingerprint(): string {
 		$entries = array();
 		foreach ( Permission_Registry::entries() as $entry ) {
-			$entries[] = array_intersect_key( $entry, array_flip( array( 'capability', 'introduced', 'split_from' ) ) );
+			$entries[] = array_intersect_key( $entry, array_flip( array( 'capability', 'introduced', 'split_from', 'requires' ) ) );
 		}
 		return md5( wp_json_encode( array( self::role_capability_definition(), $entries ) ) );
 	}
@@ -649,9 +649,11 @@ class Activator {
 					$marker_failed = true;
 					continue;
 				}
-				$source = $entry['split_from'] ?? 'access_woocommerce_pos';
+				$source   = $entry['split_from'] ?? 'access_woocommerce_pos';
+				$requires = $entry['requires'] ?? array();
 				foreach ( wp_roles()->role_objects as $role ) {
-					if ( $role->has_cap( $source ) && ! $role->has_cap( $capability ) ) {
+					$eligible = array_filter( $requires, array( $role, 'has_cap' ) ) === $requires;
+					if ( $eligible && $role->has_cap( $source ) && ! $role->has_cap( $capability ) ) {
 						$role->add_cap( $capability );
 					}
 				}
