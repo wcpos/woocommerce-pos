@@ -452,9 +452,12 @@ function build_inventory( $classes, $annotations ) {
 				&& ! empty( $judged_positive ) && empty( array_diff( $judged_positive, array( 'storefront', 'wp2' ) ) );
 			// Both categories are "not proven to cover current behaviour", and the ratchet guards
 			// their union — otherwise a new test could slip past the gate simply by building its
-			// route out of variables. Judged on the case's own lanes, so a runtime helper elsewhere
-			// in the class does not taint a case whose only own route is a CURRENT_V1_ROUTES literal.
-			$unresolved  = in_array( 'unresolved', $judged_lanes, true ) && ! $on_current && ! $v1_only && ! $storefront;
+			// route out of variables. Judged on the case's own lanes only when the case has own v1
+			// literals and every one is a CURRENT_V1_ROUTES literal, so a runtime helper elsewhere in
+			// the class does not taint it; a v1 lane without an own literal (an inline V1 controller)
+			// is still judged on the class's lanes.
+			$own_v1_current = ! empty( $method['v1_literals'] ) && empty( array_filter( array_keys( $method['v1_literals'] ), 'is_non_current_v1_literal' ) );
+			$unresolved  = in_array( 'unresolved', $own_v1_current ? $judged_lanes : $lanes, true ) && ! $on_current && ! $v1_only && ! $storefront;
 			$warnings = array_merge( $class['warnings'], $method['warnings'] );
 			if ( $method['has_assertion'] && $method['has_response_access'] ) {
 				foreach ( array_keys( $method['stub_sites'] ) as $line ) {
