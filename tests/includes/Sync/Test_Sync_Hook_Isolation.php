@@ -58,7 +58,7 @@ class Test_Sync_Hook_Isolation extends WCPOS_REST_Unit_Test_Case {
 			array( Proxy_Uuid_Stamper::class, 'proxy_stampers' ),
 		) as $target ) {
 			$property = new \ReflectionProperty( $target[0], $target[1] );
-			$property->setAccessible( true );
+			wcpos_tests_reflection_access( $property );
 			$this->manifest_statics[] = array( $property, $property->getValue() );
 		}
 
@@ -370,7 +370,7 @@ class Test_Sync_Hook_Isolation extends WCPOS_REST_Unit_Test_Case {
 
 		$controller = new Write_Controller();
 		$document   = new \ReflectionMethod( $controller, 'document_for' );
-		$document->setAccessible( true );
+		wcpos_tests_reflection_access( $document );
 		$meta = array(
 			'route'     => '/wc/v3/products',
 			'id_type'   => 'post',
@@ -382,7 +382,7 @@ class Test_Sync_Hook_Isolation extends WCPOS_REST_Unit_Test_Case {
 			$variable_product->get_id()
 		);
 		$envelope = new \ReflectionMethod( $controller, 'envelope_document' );
-		$envelope->setAccessible( true );
+		wcpos_tests_reflection_access( $envelope );
 		$response = $envelope->invoke(
 			$controller,
 			$raw_document,
@@ -482,7 +482,7 @@ class Test_Sync_Hook_Isolation extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 10, has_filter( 'wcpos_sync_proxy_response', array( Integrity_Digest::class, 'stamp_digests' ) ) );
 		// Pin the actual priority of the projection containing the UUID augmenter.
 		$projections = new \ReflectionProperty( Augmentation_Pipeline::class, 'projections' );
-		$projections->setAccessible( true );
+		wcpos_tests_reflection_access( $projections );
 		$uuid_priority = false;
 		foreach ( $projections->getValue() as $projection ) {
 			if ( Augmentation_Pipeline::SERIALIZED_FILTER !== $projection[0] ) {

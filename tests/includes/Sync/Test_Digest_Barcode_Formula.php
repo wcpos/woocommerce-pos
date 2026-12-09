@@ -60,7 +60,7 @@ class Test_Digest_Barcode_Formula extends Sync_REST_Store_Test_Case {
 	 */
 	private function reset_digested_meta_keys(): void {
 		$property = new ReflectionProperty( Digest_Index::class, 'memoized_digested_meta_keys' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		$property->setValue( null, array() );
 	}
 
@@ -241,7 +241,7 @@ class Test_Digest_Barcode_Formula extends Sync_REST_Store_Test_Case {
 		Digest_Index::digested_meta_keys();
 
 		$property = new ReflectionProperty( Digest_Index::class, 'memoized_digested_meta_keys' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 
 		$this->assertSame( array( get_current_blog_id() ), array_keys( (array) $property->getValue() ) );
 	}

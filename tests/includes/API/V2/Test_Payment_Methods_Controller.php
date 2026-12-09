@@ -71,7 +71,7 @@ class Test_Payment_Methods_Controller extends WCPOS_REST_Unit_Test_Case {
 			remove_filter( 'wcpos_payment_method_capture_modes', $filter );
 			$reflection = new \ReflectionClass( $registry );
 			$property = $reflection->getProperty( 'instance' );
-			$property->setAccessible( true );
+			wcpos_tests_reflection_access( $property );
 			$property->setValue( null, null );
 		}
 	}

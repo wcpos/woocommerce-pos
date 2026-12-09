@@ -26,7 +26,7 @@ use Automattic\WooCommerce\Utilities\OrderUtil;
  * | Level                    | Drops                                                         | Used by                          |
  * |--------------------------|---------------------------------------------------------------|----------------------------------|
  * | forget_datastore_cache() | HPOS data-store row and meta                                  | reread_meta(); Pro               |
- * | reread_meta()            | the above, then a forced meta read into the caller's object   | print counter, late legs, command log, gateway undo |
+ * | reread_meta()            | the above, then a forced meta read into the caller's object   | print counter, late legs, command log, gateway undo, fiscal writers |
  * | forget_meta()            | WC_Data meta key, post meta, OrderCache, HPOS data store      | receipt snapshot cleanup         |
  * | forget()                 | WC_Data meta key, posts (`last_changed`), the item list, OrderCache, HPOS data store | fresh(); session figures |
  * | forget_items()           | each item's row, item meta and WC_Data meta (ids read from the item table) | Ledger retotal (item totals) |

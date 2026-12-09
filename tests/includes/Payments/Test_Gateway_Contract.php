@@ -392,7 +392,7 @@ class Test_Gateway_Contract extends WCPOS_REST_Unit_Test_Case {
 			remove_filter( 'wcpos_payment_method_capture_mode', $mode_filter, 10 );
 			$reflection = new \ReflectionClass( \WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry::class );
 			$property   = $reflection->getProperty( 'instance' );
-			$property->setAccessible( true );
+			wcpos_tests_reflection_access( $property );
 			$property->setValue( null, null );
 			\WC_Payment_Gateways::instance()->init();
 		}

@@ -32,6 +32,7 @@ trait Closure_Test_Fixture {
 				$wpdb->delete( $store->table_name(), array( 'register_id' => $id ) );
 			}
 		}
+		$this->delete_committed_orders();
 		$wpdb->query( 'COMMIT' );
 		// The fixtures COMMIT mid-test, which also commits whatever a test did to the site clock
 		// (several users set `timezone_string` in setUp); the parent rollback cannot undo it and
@@ -39,6 +40,48 @@ trait Closure_Test_Fixture {
 		// Tests shard 4 on #2294). Restore the clock after the commit so the restore is durable.
 		update_option( 'timezone_string', '' );
 		update_option( 'gmt_offset', 0 );
+	}
+
+	/**
+	 * Delete the orders a fixture COMMIT made durable, with their WooCommerce rows.
+	 *
+	 * Runs after the framework's rollback, so every order still stored was committed. WordPress's
+	 * end-of-class cleanup deletes the order posts but not WooCommerce's tables, and the next
+	 * PHPUnit process recreates wp_posts from id 1: a new order then inherits the old items.
+	 * Plain SQL, so no order-delete hook writes anything of its own.
+	 */
+	private function delete_committed_orders(): void {
+		global $wpdb;
+		$ids = array_map(
+			'intval',
+			array_merge(
+				$wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type IN ( 'shop_order', 'shop_order_refund', 'shop_order_placehold' )" ),
+				$wpdb->get_col( "SELECT id FROM {$wpdb->prefix}wc_orders" )
+			)
+		);
+		if ( ! $ids ) {
+			return;
+		}
+		$in = implode( ',', array_unique( $ids ) );
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- integer ids from intval() and fixed table names.
+		$wpdb->query( "DELETE FROM {$wpdb->prefix}woocommerce_order_itemmeta WHERE order_item_id IN ( SELECT order_item_id FROM {$wpdb->prefix}woocommerce_order_items WHERE order_id IN ( $in ) )" );
+		$wpdb->query( "DELETE FROM {$wpdb->postmeta} WHERE post_id IN ( $in )" );
+		$wpdb->query( "DELETE FROM {$wpdb->posts} WHERE ID IN ( $in )" );
+		$tables = array(
+			'woocommerce_order_items'   => 'order_id',
+			'wc_orders'                 => 'id',
+			'wc_orders_meta'            => 'order_id',
+			'wc_order_addresses'        => 'order_id',
+			'wc_order_operational_data' => 'order_id',
+			'wc_order_stats'            => 'order_id',
+			'wc_order_product_lookup'   => 'order_id',
+			'wc_order_tax_lookup'       => 'order_id',
+			'wc_order_coupon_lookup'    => 'order_id',
+		);
+		foreach ( $tables as $table => $column ) {
+			$wpdb->query( "DELETE FROM {$wpdb->prefix}{$table} WHERE {$column} IN ( $in )" );
+		}
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 
 	/** Create a session; without a register, a new one in the in-memory repository.

@@ -58,7 +58,9 @@ $wcpos_plan = new \WCPOS\WooCommercePOS\Sync\Collection_Rules_Plan(
 );
 $wcpos_behavior = new \WCPOS\WooCommercePOS\API\V2\Proxy\Orders_Proxy_Behavior();
 $wcpos_property = new ReflectionProperty( $wcpos_behavior, 'plan' );
-$wcpos_property->setAccessible( true );
+if ( PHP_VERSION_ID < 80100 ) {
+	$wcpos_property->setAccessible( true );
+}
 $wcpos_property->setValue( $wcpos_behavior, $wcpos_plan );
 
 // Act / Assert: the parent test requires exactly the legacy search hook.

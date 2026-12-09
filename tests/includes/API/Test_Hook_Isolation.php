@@ -206,7 +206,7 @@ class Test_Hook_Isolation extends WCPOS_REST_Unit_Test_Case {
 
 		$reflection = new \ReflectionClass( $api );
 		$property   = $reflection->getProperty( 'registry' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		$route_map = $property->getValue( $api )->routes();
 
 		$prefixes = array_map(

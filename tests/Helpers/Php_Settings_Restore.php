@@ -9,6 +9,7 @@ namespace WCPOS\WooCommercePOS\Tests\Helpers;
 
 use PHPUnit\Runner\AfterTestHook;
 use PHPUnit\Runner\BeforeTestHook;
+use PHPUnit\Util\ErrorHandler;
 
 /**
  * Restores `error_reporting`, `display_errors`, `precision` and `serialize_precision`.
@@ -23,6 +24,11 @@ use PHPUnit\Runner\BeforeTestHook;
  * `setUpBeforeClass()` that dispatches; a per-test capture would adopt such a leak as the
  * new baseline. Registered in `.phpunit.xml.dist` and `.phpunit.multisite.xml.dist`, so it
  * runs for every test class whichever base class it extends.
+ *
+ * Around each test it also stands in front of PHPUnit's error handler (PHPUnit registers its
+ * own only when no other handler is set), so a deprecation fails the test only when this
+ * plugin's code raised it. WooCommerce and WordPress raise PHP deprecations on new PHP
+ * versions that are theirs to fix; every notice, warning and error still fails the test.
  */
 final class Php_Settings_Restore implements BeforeTestHook, AfterTestHook {
 	/**
@@ -45,6 +51,13 @@ final class Php_Settings_Restore implements BeforeTestHook, AfterTestHook {
 	private $ini = array();
 
 	/**
+	 * PHPUnit's handler, with the convert*ToExceptions="true" both phpunit configs set.
+	 *
+	 * @var ErrorHandler
+	 */
+	private $phpunit_errors;
+
+	/**
 	 * Captures the settings the bootstrap left.
 	 */
 	public function __construct() {
@@ -52,6 +65,36 @@ final class Php_Settings_Restore implements BeforeTestHook, AfterTestHook {
 		foreach ( self::INI_KEYS as $key ) {
 			$this->ini[ $key ] = ini_get( $key );
 		}
+		$this->phpunit_errors = new ErrorHandler( true, true, true, true );
+	}
+
+	/**
+	 * Whether a file is this plugin's own code: inside the plugin, outside vendor/ and vendor_prefixed/.
+	 *
+	 * @param string $file Path of the file that raised the error.
+	 */
+	public static function is_plugin_code( string $file ): bool {
+		$root = \dirname( __DIR__, 2 ) . '/';
+
+		return 0 === strpos( $file, $root )
+			&& 0 !== strpos( $file, $root . 'vendor/' )
+			&& 0 !== strpos( $file, $root . 'vendor_prefixed/' );
+	}
+
+	/**
+	 * Skips a deprecation another package raised; hands everything else to PHPUnit.
+	 *
+	 * @param int    $level   Error level.
+	 * @param string $message Error message.
+	 * @param string $file    File that raised it.
+	 * @param int    $line    Line that raised it.
+	 */
+	public function handle_error( int $level, string $message, string $file, int $line ): bool {
+		if ( ( E_DEPRECATED === $level || E_USER_DEPRECATED === $level ) && ! self::is_plugin_code( $file ) ) {
+			return true;
+		}
+
+		return ( $this->phpunit_errors )( $level, $message, $file, $line );
 	}
 
 	/**
@@ -61,6 +104,7 @@ final class Php_Settings_Restore implements BeforeTestHook, AfterTestHook {
 	 */
 	public function executeBeforeTest( string $test ): void {
 		$this->restore();
+		set_error_handler( array( $this, 'handle_error' ) );
 	}
 
 	/**
@@ -70,6 +114,7 @@ final class Php_Settings_Restore implements BeforeTestHook, AfterTestHook {
 	 * @param float  $time Test duration.
 	 */
 	public function executeAfterTest( string $test, float $time ): void {
+		restore_error_handler();
 		$this->restore();
 	}
 

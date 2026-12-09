@@ -116,7 +116,7 @@ class Test_Receipts_Controller extends WCPOS_REST_Unit_Test_Case {
 		// labels visibly locale-dependent so an English fallback cannot pass.
 		global $wp_locale_switcher;
 		$languages = new \ReflectionProperty( \WP_Locale_Switcher::class, 'available_languages' );
-		$languages->setAccessible( true );
+		wcpos_tests_reflection_access( $languages );
 		$available = $languages->getValue( $wp_locale_switcher );
 		$languages->setValue( $wp_locale_switcher, array_merge( $available, array( 'fr_FR' ) ) );
 		$translate = static function () {
@@ -465,8 +465,19 @@ class Test_Receipts_Controller extends WCPOS_REST_Unit_Test_Case {
 	 * @return string
 	 */
 	private function serve_raw_response_body( \WP_REST_Response $response, \WP_REST_Request $request ): string {
+		// Listeners send headers (Rest_Cors); the CLI has already written output, so header() would warn.
+		$server = new class() extends \WP_REST_Server {
+			/**
+			 * Drop the header: only the body is under test.
+			 *
+			 * @param string $key   Header name.
+			 * @param string $value Header value.
+			 */
+			public function send_header( $key, $value ) {}
+		};
+
 		ob_start();
-		apply_filters( 'rest_pre_serve_request', false, $response, $request, $this->server );
+		apply_filters( 'rest_pre_serve_request', false, $response, $request, $server );
 		$body = ob_get_clean();
 
 		return false === $body ? '' : $body;

@@ -52,9 +52,12 @@ final class Order_Lock_Guard implements TestListener {
 	private function locks(): array {
 		global $wpdb;
 		$owners = new \ReflectionProperty( Order_Lock::class, 'owners' );
-		$owners->setAccessible( true );
-		$held = new \ReflectionProperty( Order_Lock::class, 'held' );
-		$held->setAccessible( true );
+		$held   = new \ReflectionProperty( Order_Lock::class, 'held' );
+		// A no-op since PHP 8.1 and deprecated in 8.5; PHP 7.4 still needs it.
+		if ( PHP_VERSION_ID < 80100 ) {
+			$owners->setAccessible( true );
+			$held->setAccessible( true );
+		}
 		return array(
 			'leases' => $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'wcpos_payment_lock_' ) . '%' ) ),
 			'owners' => $owners->getValue(),

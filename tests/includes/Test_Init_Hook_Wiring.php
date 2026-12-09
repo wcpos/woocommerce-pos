@@ -802,7 +802,7 @@ class Test_Init_Hook_Wiring extends WC_Unit_Test_Case {
 	 */
 	private static function static_property( array $target ): ReflectionProperty {
 		$property = new ReflectionProperty( $target[0], $target[1] );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 
 		return $property;
 	}

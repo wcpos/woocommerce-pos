@@ -327,8 +327,7 @@ class Ledger {
 		}
 		$deleting = false;
 		try {
-			$property = new \ReflectionProperty( \WC_Data::class, 'meta_data' );
-			$property->setAccessible( true );
+			$property = self::reflect_property( \WC_Data::class, 'meta_data' );
 			foreach ( $property->getValue( $order ) as $meta ) {
 				if ( self::META_KEY === $meta->key && null === $meta->value ) {
 					$deleting = true;
@@ -932,6 +931,7 @@ class Ledger {
 			)
 		);
 		// Persist before contacting the provider: a lost answer must not erase the leg.
+		$had_ledger = null !== $this->stored( $order->get_id(), false );
 		$this->write( $order, static fn( Ledger_Draft $draft ) => $draft->put( $row ), self::MODE_HOLD, $command );
 		$this->refresh( $order );
 		$handler = Capture_Mode_Registry::instance()->resolve( $row['capture_mode'], $row['provider'] );
@@ -946,10 +946,13 @@ class Ledger {
 			// Unanswered, the leg stays with a warning and the order projects it; refused, only this intent goes.
 			$this->write(
 				$order,
-				static function ( Ledger_Draft $draft ) use ( $row, $indeterminate, $event ): void {
+				static function ( Ledger_Draft $draft ) use ( $row, $indeterminate, $event, $had_ledger ): void {
 					$stored = $draft->row( $row['id'] );
 					if ( ! $indeterminate ) {
 						$draft->drop( $row['id'] );
+						if ( ! $had_ledger ) {
+							$draft->unledger();
+						}
 					} elseif ( $stored ) {
 						$stored['events'][] = $event;
 						$draft->put( $stored );
@@ -1924,9 +1927,23 @@ class Ledger {
 		$order->get_data_store()->read( $order );
 		$order->read_meta_data( true );
 		// Its items too (a tip fee the write added): WooCommerce reads them again on the next get_items().
-		$items = new \ReflectionProperty( \WC_Abstract_Order::class, 'items' );
-		$items->setAccessible( true );
-		$items->setValue( $order, array() );
+		self::reflect_property( \WC_Abstract_Order::class, 'items' )->setValue( $order, array() );
+	}
+
+	/**
+	 * Reflect a protected WooCommerce property so it can be read or written.
+	 *
+	 * PHP 7.4 needs setAccessible() for a protected member; it is a no-op since 8.1 and deprecated in 8.5.
+	 *
+	 * @param string $class Declaring class.
+	 * @param string $name  Property name.
+	 */
+	private static function reflect_property( string $class, string $name ): \ReflectionProperty {
+		$property = new \ReflectionProperty( $class, $name );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$property->setAccessible( true );
+		}
+		return $property;
 	}
 
 	/**
@@ -2682,6 +2699,14 @@ class Ledger {
 		if ( $ledgered ) {
 			$this->stage( $order, $rows );
 		}
+		// An empty map on an order that had none moves the revision the till holds.
+		if ( $draft->unledgers() && ! $rows && ! $projection['completes'] ) {
+			if ( ! $ledgered ) {
+				$this->stage( $order, array() );
+			}
+			$order->delete_meta_data( self::META_KEY );
+			$ledgered = false;
+		}
 		// What storage must hold afterwards, as sets (HPOS reuses meta ids): taken now, as the save re-reads the meta.
 		$values = static function ( WC_Order $read, string $key ): array {
 			$list = array_map( static fn( $meta ) => $meta->value, $read->get_meta( $key, false ) );
@@ -3334,8 +3359,7 @@ class Ledger {
 	 * @param WC_Order $to   The order read under the lock.
 	 */
 	private function carry_staged_meta( WC_Order $from, WC_Order $to ): void {
-		$property = new \ReflectionProperty( \WC_Data::class, 'meta_data' );
-		$property->setAccessible( true );
+		$property = self::reflect_property( \WC_Data::class, 'meta_data' );
 		foreach ( $property->getValue( $from ) ?? array() as $meta ) {
 			if ( null === $meta->value ) {
 				$to->delete_meta_data_by_mid( $meta->id );

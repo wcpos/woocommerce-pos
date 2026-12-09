@@ -107,11 +107,11 @@ class Test_Pressure_Header extends WCPOS_REST_Unit_Test_Case {
 	 */
 	private function set_pressure_bucket( ?string $bucket, bool $checked = true ): void {
 		$bucket_property = new ReflectionProperty( Ping::class, 'host_pressure_bucket' );
-		$bucket_property->setAccessible( true );
+		wcpos_tests_reflection_access( $bucket_property );
 		$bucket_property->setValue( null, $bucket );
 
 		$checked_property = new ReflectionProperty( Ping::class, 'host_pressure_checked' );
-		$checked_property->setAccessible( true );
+		wcpos_tests_reflection_access( $checked_property );
 		$checked_property->setValue( null, $checked );
 	}
 
@@ -123,11 +123,11 @@ class Test_Pressure_Header extends WCPOS_REST_Unit_Test_Case {
 	 */
 	private function set_host_cpu_count( ?int $count, bool $resolved = true ): void {
 		$count_property = new ReflectionProperty( Ping::class, 'host_cpu_count' );
-		$count_property->setAccessible( true );
+		wcpos_tests_reflection_access( $count_property );
 		$count_property->setValue( null, $count );
 
 		$resolved_property = new ReflectionProperty( Ping::class, 'host_cpu_count_resolved' );
-		$resolved_property->setAccessible( true );
+		wcpos_tests_reflection_access( $resolved_property );
 		$resolved_property->setValue( null, $resolved );
 	}
 }

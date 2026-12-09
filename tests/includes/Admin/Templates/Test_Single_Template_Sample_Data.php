@@ -34,7 +34,7 @@ class Test_Single_Template_Sample_Data extends WC_REST_Unit_Test_Case {
 		try {
 			$this->assertIsInt( $post_id );
 			$method = new \ReflectionMethod( Single_Template::class, 'get_editor_inline_script' );
-			$method->setAccessible( true );
+			wcpos_tests_reflection_access( $method );
 
 			// Act.
 			$script = $method->invoke( new Single_Template(), get_post( $post_id ) );
@@ -83,7 +83,7 @@ class Test_Single_Template_Sample_Data extends WC_REST_Unit_Test_Case {
 		);
 		wp_set_object_terms( $post_id, 'report', 'wcpos_template_type' );
 		$method = new \ReflectionMethod( Single_Template::class, 'get_editor_inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		$script = $method->invoke( new Single_Template(), get_post( $post_id ) );
 		$config = json_decode( rtrim( explode( 'var wcposTemplateEditor = ', $script )[1], ';' ), true );
 		$this->assertSame( 'report', $config['type'] );
@@ -107,7 +107,7 @@ class Test_Single_Template_Sample_Data extends WC_REST_Unit_Test_Case {
 		);
 		wp_set_object_terms( $post_id, 'closure', 'wcpos_template_type' );
 		$method = new \ReflectionMethod( Single_Template::class, 'get_editor_inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		$script = $method->invoke( new Single_Template(), get_post( $post_id ) );
 		$config = json_decode( rtrim( explode( 'var wcposTemplateEditor = ', $script )[1], ';' ), true );
 		$this->assertSame( 'closure', $config['type'] );

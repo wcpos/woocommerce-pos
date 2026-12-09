@@ -45,7 +45,7 @@ class Test_Order_Lock extends \WP_UnitTestCase {
 		$filter = '__return_false';
 		add_filter( 'wcpos_order_lock_supports_multiple_locks', $filter );
 		$reflection = new \ReflectionProperty( Order_Lock::class, 'multi_lock' );
-		$reflection->setAccessible( true );
+		wcpos_tests_reflection_access( $reflection );
 		$reflection->setValue( null, null );
 		$outer = new Order_Lock();
 		$inner = new Order_Lock();

@@ -45,7 +45,7 @@ class Test_Products_Controller extends WCPOS_REST_Unit_Test_Case {
 	 */
 	private function skip_if_native_brand_filter_supported(): void {
 		$method = new \ReflectionMethod( Products_Controller::class, 'wcpos_parent_collection_supports_param' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		if ( $method->invoke( $this->endpoint, 'brand' ) ) {
 			$this->markTestSkipped( 'WooCommerce REST supports brand natively; WCPOS brand fallback is not active.' );
@@ -1006,7 +1006,7 @@ class Test_Products_Controller extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function test_product_store_api_tax_operator_mapping(): void {
 		$method = new \ReflectionMethod( Products_Controller::class, 'wcpos_get_store_api_tax_operator' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		$this->assertEquals( 'IN', $method->invoke( $this->endpoint, 'in' ) );
 		$this->assertEquals( 'AND', $method->invoke( $this->endpoint, 'and' ) );
@@ -1025,7 +1025,7 @@ class Test_Products_Controller extends WCPOS_REST_Unit_Test_Case {
 			}
 		};
 		$method = new \ReflectionMethod( $endpoint, 'wcpos_apply_store_api_tax_operator_fallbacks' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		$request = $this->wp_rest_get_request( '/wcpos/v1/products' );
 		$request->set_query_params(

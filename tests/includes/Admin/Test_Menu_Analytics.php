@@ -119,7 +119,7 @@ class Test_Menu_Analytics extends WP_UnitTestCase {
 
 		$events = array_map(
 			static function ( array $request ): array {
-				return (array) json_decode( $request['args']['body'], true );
+				return (array) json_decode( (string) ( $request['args']['body'] ?? '' ), true );
 			},
 			$this->captured_requests
 		);
@@ -152,7 +152,7 @@ class Test_Menu_Analytics extends WP_UnitTestCase {
 		$views = array_filter(
 			$this->captured_requests,
 			static function ( array $request ): bool {
-				$payload = json_decode( $request['args']['body'], true );
+				$payload = json_decode( (string) ( $request['args']['body'] ?? '' ), true );
 
 				return isset( $payload['event'] ) && 'upgrade_cta_viewed' === $payload['event'];
 			}
@@ -172,7 +172,7 @@ class Test_Menu_Analytics extends WP_UnitTestCase {
 		$banner_views = array_filter(
 			$this->captured_requests,
 			static function ( array $request ): bool {
-				$payload = json_decode( $request['args']['body'], true );
+				$payload = json_decode( (string) ( $request['args']['body'] ?? '' ), true );
 
 				return isset( $payload['event'] )
 					&& 'upgrade_cta_viewed' === $payload['event']

@@ -17,9 +17,6 @@ use WCPOS\WooCommercePOS\Logger;
  * the register-sequenced number, print bookkeeping and the frozen document as JSON.
  */
 final class Closure_Store {
-	/** The pre-schema-10 table; sync-schema step 10 copies it into sessions and drops it. */
-	public const LEGACY_TABLE = 'wcpos_closures';
-
 	/** Shared cap for list consumers, including the whole-store export. */
 	public const MAX_PER_PAGE = 100;
 
@@ -148,16 +145,16 @@ final class Closure_Store {
 	 * @param string $id Session UUID.
 	 */
 	public function for_session( string $id ): ?array {
-		return self::with_legacy( $this->list( array( 'session_id' => $id ) )[0] ?? null, 'session_id', $id );
+		return $this->list( array( 'session_id' => $id ) )[0] ?? null;
 	}
 
 	/** Latest numbered document, independently of a till's clock.
 	 *
 	 * @param string $register_id Register UUID.
-	 * @param array  $args Optional list() filters (a caller's reach and dates); the legacy read applies only the dates.
+	 * @param array  $args Optional list() filters (a caller's reach and dates).
 	 */
 	public function last( string $register_id, array $args = array() ): ?array {
-		$row = $this->list(
+		return $this->list(
 			array(
 				'register_id' => $register_id,
 				'number_order' => true,
@@ -165,8 +162,6 @@ final class Closure_Store {
 				'per_page' => 1,
 			) + $args
 		)[0] ?? null;
-		// Mid-fold the highest number may still live only in a legacy table.
-		return self::with_legacy( $row, 'register_id', $register_id, $args );
 	}
 
 	/** Last number, or zero before the first closure.
@@ -253,7 +248,7 @@ final class Closure_Store {
 		return $where;
 	}
 
-	/** The latest numbered closure of each register, in one query once folded.
+	/** The latest numbered closure of each register, in one query.
 	 *
 	 * Each row also carries `counters_started_at_gmt`: the opening of the session holding the
 	 * register's lowest closure number, which is when its counters started and never moves.
@@ -290,15 +285,6 @@ final class Closure_Store {
 			null,
 			'register_id'
 		);
-		// Mid-fold a register's newest closure may still live only in a legacy table.
-		if ( self::migrating_tables() ) {
-			foreach ( $register_ids as $register_id ) {
-				$row = self::with_legacy( $rows[ $register_id ] ?? null, 'register_id', $register_id );
-				if ( null !== $row ) {
-					$rows[ $register_id ] = $row + array( 'counters_started_at_gmt' => $rows[ $register_id ]['counters_started_at_gmt'] ?? null );
-				}
-			}
-		}
 		return $rows;
 	}
 
@@ -468,66 +454,6 @@ final class Closure_Store {
 		return array_map( array( self::class, 'sum' ), $totals );
 	}
 
-	/** Every legacy closures table still to be folded, or none once the latch reaches schema 10.
-	 *
-	 * @throws \RuntimeException When a probe fails; a caller must not assume absence.
-	 */
-	private static function migrating_tables(): array {
-		return Legacy_Tables::pending( self::LEGACY_TABLE, '10', 'Register closure refused: closure storage probe failed', 'Closure storage probe failed.' );
-	}
-
-	/** Whether the closure fold is pending; free once the latch is set. Throws when a probe fails. */
-	public function is_folding(): bool {
-		return array() !== self::migrating_tables();
-	}
-
-	/** The highest-numbered of a session-table row and each legacy table's match; a tie keeps the session row.
-	 *
-	 * @param array|null $row Session-table closure.
-	 * @param string     $column session_id or register_id.
-	 * @param string     $value UUID.
-	 * @param array      $args Optional after/before filters.
-	 * @throws \RuntimeException On probe or read failure.
-	 */
-	private static function with_legacy( ?array $row, string $column, string $value, array $args = array() ): ?array {
-		foreach ( self::migrating_tables() as $table ) {
-			$legacy = self::legacy_row( $table, $column, $value, $args );
-			if ( null !== $legacy && $legacy['number'] > ( $row['number'] ?? 0 ) ) {
-				$row = $legacy;
-			}
-		}
-		return $row;
-	}
-
-	/** The highest-numbered legacy closure matching one column, in the closure row shape.
-	 *
-	 * @param string $table Legacy table.
-	 * @param string $column session_id or register_id.
-	 * @param string $value UUID.
-	 * @param array  $args Optional after/before filters.
-	 * @throws \RuntimeException On read failure.
-	 */
-	private static function legacy_row( string $table, string $column, string $value, array $args = array() ): ?array {
-		global $wpdb;
-		$where = implode( ' AND ', array_merge( array( $wpdb->prepare( "{$column} = %s", $value ) ), self::date_predicates( $args ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Allowlisted column.
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table, prepared predicates.
-		$legacy = $wpdb->get_row( "SELECT * FROM {$table} WHERE {$where} ORDER BY number DESC LIMIT 1", ARRAY_A );
-		if ( self::read_failed() ) {
-			throw new \RuntimeException( 'Closure read failed.' );
-		}
-		if ( ! $legacy ) {
-			return null;
-		}
-		$row = array();
-		foreach ( array_keys( self::ROW ) as $key ) {
-			$row[ $key ] = $legacy[ $key ] ?? null;
-		}
-		foreach ( array( 'expected', 'till_expected', 'counted', 'variance', 'breakdowns', 'findings' ) as $key ) {
-			$row[ $key ] = null === $row[ $key ] ? null : json_decode( $row[ $key ], true );
-		}
-		return self::normalize( $row );
-	}
-
 	/** Whether the last database query failed (read fresh, after any earlier check). */
 	private static function read_failed(): bool {
 		global $wpdb;
@@ -616,19 +542,6 @@ final class Closure_Store {
 		if ( $existing ) {
 			$this->log_replay( $existing );
 			return $existing;
-		}
-		if ( array() !== self::migrating_tables() ) {
-			// Step 10 has not copied every legacy closure yet: a number minted now could
-			// collide with one only a legacy table holds. The outbox retries the 500.
-			// Once the latch reads the current schema the fold is done and nothing is probed.
-			Logger::warning(
-				'Register closure refused: closure storage is migrating',
-				array(
-					'closure_id' => $fields['id'],
-					'session_id' => $fields['session_id'],
-				)
-			);
-			throw new \RuntimeException( 'Closure storage is migrating.' );
 		}
 		$sessions = new Register_Session_Store();
 		$session = $sessions->get( $fields['session_id'] );
