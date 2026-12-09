@@ -286,6 +286,19 @@ final class Permission_Registry {
 			),
 		);
 		array_splice( $entries, $after_wcpos, 0, $data );
+		// WooCommerce checks edit_product_terms for a category create or edit, so the row's split follows its read cap.
+		$after_terms = 1 + (int) array_search( 'manage_product_terms', array_column( $entries, 'capability' ), true );
+		$terms_edit  = array(
+			'capability' => 'edit_product_terms',
+			'row'        => 'manage_categories',
+			'group'      => 'products',
+			'kind'       => 'action',
+			'tier'       => 'store',
+			'defaults'   => $cashier,
+			'introduced' => '2.2.0',
+			'split_from' => 'manage_product_terms',
+		);
+		array_splice( $entries, $after_terms, 0, array( $terms_edit ) );
 		return array_merge( $entries, self::$test_entries );
 	}
 

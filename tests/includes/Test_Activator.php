@@ -510,6 +510,7 @@ class Test_Activator extends WP_UnitTestCase {
 			'stock'         => array( 'edit_woocommerce_pos_stock', 'edit_products', 'cashier' ),
 			'drawer'        => array( 'open_woocommerce_pos_drawer', 'manage_woocommerce_pos_cash', 'cashier' ),
 			'expected cash' => array( 'view_woocommerce_pos_expected_cash', 'view_woocommerce_pos_reports', 'shop_manager' ),
+			'category edit' => array( 'edit_product_terms', 'manage_product_terms', 'cashier' ),
 		);
 	}
 
