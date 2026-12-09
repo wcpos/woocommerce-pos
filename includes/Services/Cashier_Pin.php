@@ -212,6 +212,9 @@ final class Cashier_Pin {
 
 	/**
 	 * Whether the PIN is turned off after too many wrong attempts.
+	 * Reads the stored count, which a parallel request may change between two calls.
+	 *
+	 * @phpstan-impure
 	 *
 	 * @param int $user_id User ID.
 	 */
