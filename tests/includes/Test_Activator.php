@@ -932,6 +932,30 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertFalse( user_can( $roled, 'wcpos_test_requires_cap' ) );
 	}
 
+	/** A lock loser leaves an explicit denial of a pending capability, on the user or on a role, in force. */
+	public function test_upgrade_lock_loser_keeps_an_explicit_denial_of_the_pending_capability(): void {
+		// Arrange.
+		remove_all_actions( 'init' );
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$cashier = self::factory()->user->create( array( 'role' => 'cashier' ) );
+		get_role( 'cashier' )->add_cap( 'wcpos_test_denied_cap', false );
+		$direct = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$direct->add_cap( 'access_woocommerce_pos' );
+		$direct->add_cap( 'wcpos_test_denied_cap', false );
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_denied_cap' ) );
+		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
+		update_option( self::DB_VERSION_OPTION, '1.10.0' );
+		update_option( self::DB_UPGRADE_LOCK_OPTION, time(), false );
+
+		// Act.
+		$this->invoke_version_check( $activator );
+
+		// Assert.
+		$this->assertFalse( user_can( $cashier, 'wcpos_test_denied_cap' ) );
+		$this->assertFalse( user_can( $direct->ID, 'wcpos_test_denied_cap' ) );
+	}
+
 	/** The request that wins the lock grants for real and adds no overlay, so a removal in the same request holds. */
 	public function test_upgrade_lock_winner_registers_no_overlay(): void {
 		// Arrange.
