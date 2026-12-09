@@ -637,7 +637,7 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 	}
 
 	/** A stored open POS sale with one line of $product at its price × $qty; returns the order and item ids. */
-	private function open_sale( \WC_Product $product, int $qty ): array {
+	private function open_sale( \WC_Product $product, int $qty, string $tax_status = 'taxable' ): array {
 		$order = wc_create_order();
 		$item  = new \WC_Order_Item_Product();
 		$item->set_product( $product );
@@ -650,7 +650,7 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 				array(
 					'price'         => $product->get_price(),
 					'regular_price' => $product->get_price(),
-					'tax_status'    => 'taxable',
+					'tax_status'    => $tax_status,
 				)
 			)
 		);
@@ -1018,5 +1018,127 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$item = $this->only_item( $honest );
 		$this->assertSame( array( '12.00', '12.00' ), $this->money( $item ) );
 		$this->assertSame( '2.40', wc_format_decimal( $item->get_total_tax(), 2 ) );
+	}
+
+	// ---- C1: a supplied pos_data that drops the stored tax status override (#2986 Codex C1). ----
+
+	/** The stored line pushed back unchanged except for its pos_data, which carries $pos as given. */
+	private function c1_line( int $item_id, \WC_Product $product, array $pos ): array {
+		return array(
+			'id'         => $item_id,
+			'product_id' => $product->get_id(),
+			'quantity'   => 1,
+			'subtotal'   => '10.00',
+			'total'      => '10.00',
+			'meta_data'  => array(
+				array(
+					'key'   => '_woocommerce_pos_data',
+					'value' => wp_json_encode( $pos ),
+				),
+			),
+		);
+	}
+
+	private function only_line( int $order_id ): \WC_Order_Item_Product {
+		$items = wc_get_order( $order_id )->get_items();
+		$this->assertCount( 1, $items );
+
+		return reset( $items );
+	}
+
+	public function test_c1_stored_tax_status_dropped_from_pos_data_without_tax_permission_is_refused(): void {
+		// Arrange: a taxable product at 10 (10% exclusive), sold untaxed through the stored pos_data override.
+		$this->ten_percent_tax();
+		$product                    = $this->product();
+		list( $order_id, $item_id ) = $this->open_sale( $product, 1, 'none' );
+		$this->deny( Selling_Guard::TAXES );
+
+		// Act: the pos_data is replaced by one without tax_status; price and money unchanged.
+		$response = $this->push_line( $order_id, 'line_items', $this->c1_line( $item_id, $product, array( 'price' => '10', 'regular_price' => '10' ) ) );
+
+		// Assert: refused, and the line stays untaxed with its override.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
+		$item = $this->only_line( $order_id );
+		$this->assertSame( '0.00', wc_format_decimal( $item->get_total_tax(), 2 ) );
+		$this->assertSame( 'none', Meta_Normalizer::decode_to_array( $item->get_meta( '_woocommerce_pos_data' ) )['tax_status'] ?? null );
+	}
+
+	public function test_c1_control_stored_tax_status_dropped_from_pos_data_with_tax_permission_stands(): void {
+		// Arrange.
+		$this->ten_percent_tax();
+		$product                    = $this->product();
+		list( $order_id, $item_id ) = $this->open_sale( $product, 1, 'none' );
+
+		// Act.
+		$response = $this->push_line( $order_id, 'line_items', $this->c1_line( $item_id, $product, array( 'price' => '10', 'regular_price' => '10' ) ) );
+
+		// Assert: the line falls back to the catalogue's taxable status.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( '1.00', wc_format_decimal( $this->only_line( $order_id )->get_total_tax(), 2 ) );
+	}
+
+	public function test_c1_control_status_matching_the_catalogue_dropped_from_pos_data_without_tax_permission_is_not_refused(): void {
+		// Arrange: the stored status is the catalogue's own.
+		$this->ten_percent_tax();
+		$product                    = $this->product();
+		list( $order_id, $item_id ) = $this->open_sale( $product, 1 );
+		$this->deny( Selling_Guard::TAXES );
+
+		// Act.
+		$response = $this->push_line( $order_id, 'line_items', $this->c1_line( $item_id, $product, array( 'price' => '10', 'regular_price' => '10' ) ) );
+
+		// Assert: nothing moves.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( '1.00', wc_format_decimal( $this->only_line( $order_id )->get_total_tax(), 2 ) );
+	}
+
+	public function test_c1_sibling_stored_price_dropped_from_pos_data_without_price_permission_is_refused(): void {
+		// Arrange: a stored line at 10; the cashier may not change prices.
+		$product                    = $this->product();
+		list( $order_id, $item_id ) = $this->open_sale( $product, 1 );
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act: the pos_data is replaced by one without price and regular price (the coupon sale state reads them).
+		$response = $this->push_line( $order_id, 'line_items', $this->c1_line( $item_id, $product, array( 'tax_status' => 'taxable' ) ) );
+
+		// Assert: refused, and the stored price and regular price are put back.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::PRICES ) ), $response->get_data()['refused'] ?? array() );
+		$pos = Meta_Normalizer::decode_to_array( $this->only_line( $order_id )->get_meta( '_woocommerce_pos_data' ) );
+		$this->assertSame( array( '10', '10' ), array( $pos['price'] ?? null, $pos['regular_price'] ?? null ) );
+	}
+
+	public function test_c1_control_sibling_stored_price_dropped_from_pos_data_with_price_permission_stands(): void {
+		// Arrange: the cashier may change prices but not discount, so the judge runs.
+		$product                    = $this->product();
+		list( $order_id, $item_id ) = $this->open_sale( $product, 1 );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act.
+		$response = $this->push_line( $order_id, 'line_items', $this->c1_line( $item_id, $product, array( 'tax_status' => 'taxable' ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertArrayNotHasKey( 'price', Meta_Normalizer::decode_to_array( $this->only_line( $order_id )->get_meta( '_woocommerce_pos_data' ) ) );
+	}
+
+	public function test_c1_stored_tax_status_dropped_on_a_paid_sale_is_kept_and_reported(): void {
+		// Arrange.
+		$this->ten_percent_tax();
+		$product                    = $this->product();
+		list( $order_id, $item_id ) = $this->open_sale( $product, 1, 'none' );
+		$this->deny( Selling_Guard::TAXES );
+		$forward = array( 'line_items' => array( $this->c1_line( $item_id, $product, array( 'price' => '10', 'regular_price' => '10' ) ) ) );
+
+		// Act.
+		$judged = Selling_Guard::judge_taxes( wc_get_order( $order_id ), $forward, true );
+
+		// Assert.
+		$this->assertSame( $forward, $judged['forward'] );
+		$this->assertSame( array( array_merge( $this->refusal( Selling_Guard::TAXES ), array( 'kept' => true ) ) ), $judged['refused'] );
 	}
 }

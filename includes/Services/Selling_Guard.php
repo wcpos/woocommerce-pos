@@ -424,9 +424,10 @@ final class Selling_Guard {
 		$fall    = null !== $view['item'] ? $view['kept'] : null;
 		$price   = $view['push']['price'] ?? $fall['price'] ?? null;
 		$regular = $view['push']['regular_price'] ?? $fall['regular_price'] ?? null;
+		$dropped = null !== $fall && $view['pos_at'] && array_diff_key( array_intersect_key( (array) $fall, array_flip( array( 'price', 'regular_price' ) ) ), (array) $view['push'] ); // A supplied pos_data that drops the stored price unmarks the sale.
 		if ( null !== $ref ) {
 			$top = 1 === self::cmp( $ref[1], $ref[0] ) ? $ref[1] : $ref[0];
-			if ( 0 !== ( self::cmp( $regular, $ref[1] ) ?? 0 ) || 1 === self::cmp( $price, $top ) || ( $any && 0 !== ( self::cmp( $price, $ref[0] ) ?? 0 ) ) ) {
+			if ( $dropped || 0 !== ( self::cmp( $regular, $ref[1] ) ?? 0 ) || 1 === self::cmp( $price, $top ) || ( $any && 0 !== ( self::cmp( $price, $ref[0] ) ?? 0 ) ) ) {
 				$needs[ self::PRICES ] = true;
 			}
 			if ( -1 === self::cmp( $price, $ref[0] ) ) {
@@ -504,15 +505,18 @@ final class Selling_Guard {
 	}
 
 	/**
-	 * Whether the push changes the line's tax class or pos_data tax status.
+	 * Whether the push changes the line's tax class or pos_data tax status, including a supplied pos_data that drops a stored
+	 * status (Orders::order_item_product() then gives the catalogue product's).
 	 *
 	 * @param array $view Line view.
 	 * @param array $line Pushed line.
 	 */
 	private static function tax_moved( array $view, array $line ): bool {
 		list( $class, $status ) = self::tax_refs( $view );
+		$product                = $view['pos_at'] && ! isset( $view['push']['tax_status'] ) && is_string( $view['kept']['tax_status'] ?? null ) ? self::product( $view ) : false;
 		return ( isset( $line['tax_class'] ) && is_scalar( $line['tax_class'] ) && (string) $line['tax_class'] !== $class )
-			|| ( isset( $view['push']['tax_status'] ) && ( ! is_scalar( $view['push']['tax_status'] ) || (string) $view['push']['tax_status'] !== $status ) );
+			|| ( isset( $view['push']['tax_status'] ) && ( ! is_scalar( $view['push']['tax_status'] ) || (string) $view['push']['tax_status'] !== $status ) )
+			|| ( false !== $product && ( $product ? $product->get_tax_status() : 'taxable' ) !== $status );
 	}
 
 	/**
