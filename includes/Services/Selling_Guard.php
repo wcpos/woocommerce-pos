@@ -85,7 +85,7 @@ final class Selling_Guard {
 		$lines   = current_user_can( self::PRICES ) && current_user_can( self::DISCOUNTS ) ? array() : (array) ( $forward['line_items'] ?? array() );
 		$loc     = $lines && wc_prices_include_tax() ? self::tax_location( $stored, $forward, $create_store ) : array();
 		foreach ( $lines as $i => $line ) {
-			$view = self::line_view( $stored, $line, $store, $loc );
+			$view = self::line_view( $stored, $line, $store, $loc, self::exempt( $stored, $forward ) );
 			$ref  = null !== $view && $view['pid'] > 0 ? self::reference( $view ) : null;
 			if ( null === $view || $view['pid'] <= 0 || ( null === $view['item'] && null === $ref ) ) {
 				continue;
@@ -118,7 +118,7 @@ final class Selling_Guard {
 		foreach ( current_user_can( self::CUSTOM_LINES ) ? array() : array( 'line_items', 'fee_lines', 'shipping_lines' ) as $key ) {
 			foreach ( (array) ( $forward[ $key ] ?? array() ) as $i => $line ) {
 				if ( 'line_items' === $key ) {
-					$view = self::line_view( $stored, $line, $store, $loc );
+					$view = self::line_view( $stored, $line, $store, $loc, self::exempt( $stored, $forward ) );
 					$item = $view['item'] ?? null;
 					$ref  = null !== $item ? self::reference( $view ) : null;
 					// A new line naming a product that does not resolve is stored by wc/v3 as a custom item.
@@ -173,7 +173,7 @@ final class Selling_Guard {
 		$store   = self::store_id( $stored, $create_store );
 		$loc     = wc_prices_include_tax() ? self::tax_location( $stored, $forward, $create_store ) : array();
 		foreach ( (array) ( $forward['line_items'] ?? array() ) as $i => $line ) {
-			$view = self::line_view( $stored, $line, $store, $loc );
+			$view = self::line_view( $stored, $line, $store, $loc, self::exempt( $stored, $forward ) );
 			// A new custom item's tax fields come with adding it.
 			if ( null === $view || ( null === $view['item'] && 0 === $view['pid'] ) || ! self::tax_moved( $view, $line ) ) {
 				continue;
@@ -338,9 +338,10 @@ final class Selling_Guard {
 	 * @param mixed          $line   Pushed line item.
 	 * @param int            $store  The store the sale is made at (store_id()).
 	 * @param array          $loc    The sale's tax location in a tax-inclusive store (tax_location()), else empty.
-	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, pos_at: array<int|string>, push: ?array, kept: ?array, store: int, loc: array}|null
+	 * @param bool           $exempt Whether the sale is VAT exempt as stored or as pushed (exempt()).
+	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, pos_at: array<int|string>, push: ?array, kept: ?array, store: int, loc: array, exempt: bool}|null
 	 */
-	private static function line_view( ?\WC_Order $stored, $line, int $store, array $loc = array() ): ?array {
+	private static function line_view( ?\WC_Order $stored, $line, int $store, array $loc = array(), bool $exempt = false ): ?array {
 		if ( ! is_array( $line ) || self::is_removal( 'line_items', $line ) ) {
 			return null;
 		}
@@ -373,16 +374,20 @@ final class Selling_Guard {
 			'kept'    => $kept ? Meta_Normalizer::decode_to_array( $kept->value ) : null,
 			'store'   => $store,
 			'loc'     => $loc,
+			'exempt'  => $exempt,
 		);
+		$gone = false;
 		foreach ( (array) ( $line['meta_data'] ?? array() ) as $k => $entry ) {
 			$id = is_array( $entry ) ? ( $entry['id'] ?? null ) : ( is_object( $entry ) ? ( $entry->id ?? null ) : null );
 			$named = self::POS_DATA === Meta_Entry::key( $entry );
 			if ( $named || ( $kept && is_numeric( $id ) && 0 < (int) $id && (int) $id === (int) $kept->id ) ) {
 				$view['pos_at'][] = $k;
-				// The stored row's id under another key renames it (wc/v3): the line keeps no pos_data, as if it were dropped.
+				// The stored row's id under another key renames it (wc/v3): the line keeps no pos_data, as if it were dropped, whatever other entries say.
 				$view['push'] = $named ? Meta_Normalizer::decode_to_array( Meta_Entry::value( $entry ) ) : ( $view['push'] ?? array() );
+				$gone         = $gone || ! $named;
 			}
 		}
+		$view['push'] = $gone ? array() : $view['push'];
 		return null === $view['pid'] ? null : $view;
 	}
 
@@ -461,8 +466,11 @@ final class Selling_Guard {
 			list( $stored_qty, $pushed_qty ) = self::quantities( $view, $line );
 			$model                           = self::stored_money( $view, $line, 'subtotal' );
 			$moved                           = $stored_qty > 0 && $pushed_qty > 0 ? self::cmp( $line['subtotal'], $model ) : null;
-			// At a tax location the app takes the tax off the stored gross with its own float maths (as for a new line below).
-			if ( null !== $moved && 0 !== $moved && ! ( $view['loc'] && abs( Money::minor( $line['subtotal'] ) - Money::minor( $model ) ) <= 1 ) ) {
+			// At a moved tax location the app takes the tax off the stored gross with its own float maths: the pushed money may be
+			// the model rounded to whole minor units (compared unrounded), no further. With no move it is compared as stored.
+			$off   = null !== $moved && $view['loc'] && self::stored_location( $view ) !== $view['loc'] ? ( (float) $line['subtotal'] - (float) $model ) * 10 ** wc_get_price_decimals() : null;
+			$moved = null === $off ? $moved : ( abs( $off ) <= 0.5 + 1e-6 ? 0 : $off <=> 0 );
+			if ( null !== $moved && 0 !== $moved ) {
 				$needs[ 1 === $moved || $any ? self::PRICES : self::DISCOUNTS ] = true;
 			}
 		}
@@ -583,8 +591,9 @@ final class Selling_Guard {
 
 	/**
 	 * A stored line's money at the pushed quantity; with the sale's tax location (a tax-inclusive store), the gross the app
-	 * priced it at (the money and its tax at the stored location; the app ignores a VAT exemption there) less the tax at the
-	 * pushed location, so a moved location is not a price change; the stored money when within a minor unit of it.
+	 * priced it at (the money and its tax at the stored location) less the tax at the pushed location, so a moved location is
+	 * not a price change; the stored money when within a minor unit of it, or when the sale is VAT exempt as stored or as
+	 * pushed (no tax at either location, so a move does not take a rate off the money the sale was charged).
 	 *
 	 * @param array       $view   Line view.
 	 * @param array       $line   Pushed line.
@@ -595,10 +604,31 @@ final class Selling_Guard {
 		list( $stored_qty, $pushed_qty ) = self::quantities( $view, $line );
 		$scale                           = $pushed_qty === $stored_qty || $stored_qty <= 0 ? 1.0 : $pushed_qty / $stored_qty;
 		$plain                           = 1.0 === $scale ? (string) $view['item']->{'get_' . $field}() : wc_format_decimal( (float) $view['item']->{'get_' . $field}() * $scale );
-		$from                            = $view['loc'] ? self::tax_location( $view['item']->get_order() ? $view['item']->get_order() : null, array(), 0 ) : array();
+		$from                            = self::stored_location( $view );
 		$gross                           = (float) $plain + array_sum( \WC_Tax::calc_tax( (float) $plain, self::line_rates( array( 'loc' => $from ) + $view, $line, $status ), false ) );
-		$at                              = $view['loc'] ? wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, self::line_rates( $view, $line, $status ), true ) ) ) : $plain;
+		$at                              = $view['loc'] && ! $view['exempt'] ? wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, self::line_rates( $view, $line, $status ), true ) ) ) : $plain;
 		return abs( Money::minor( $at ) - Money::minor( $plain ) ) <= 1 ? $plain : $at;
+	}
+
+	/**
+	 * The location a stored line's money was taxed at (the stored order's, tax_location() with no push) in a tax-inclusive store, else empty.
+	 *
+	 * @param array $view Line view of a stored line.
+	 */
+	private static function stored_location( array $view ): array {
+		return $view['loc'] ? self::tax_location( $view['item']->get_order() ? $view['item']->get_order() : null, array(), 0 ) : array();
+	}
+
+	/**
+	 * Whether the sale is VAT exempt as stored or as pushed (the last `is_vat_exempt` entry), read as judge_taxes() reads it.
+	 *
+	 * @param \WC_Order|null $stored  The stored order; null on create.
+	 * @param array          $forward The forward payload.
+	 */
+	private static function exempt( ?\WC_Order $stored, array $forward ): bool {
+		$at = array_filter( (array) ( $forward['meta_data'] ?? array() ), static fn( $entry ) => 'is_vat_exempt' === Meta_Entry::key( $entry ) );
+		$at = $at ? Meta_Entry::value( end( $at ) ) : '';
+		return ( null !== $stored && wc_string_to_bool( (string) $stored->get_meta( 'is_vat_exempt' ) ) ) || ( is_scalar( $at ) && wc_string_to_bool( (string) $at ) );
 	}
 
 	/**
