@@ -363,6 +363,55 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 		$this->assertTrue( Cashier_Pin::is_disabled( $this->target->ID ) );
 	}
 
+	/** C3c: a right PIN whose verify ends after a parallel request turned the PIN off mints nothing and keeps the count. */
+	public function test_pin_route_right_pin_after_parallel_disable_is_refused(): void {
+		global $wpdb;
+		$stamp    = (string) time();
+		$seen     = false;
+		$done     = false;
+		$parallel = function ( $query ) use ( &$seen, &$done, $wpdb, $stamp ) {
+			if ( $done ) {
+				return $query;
+			}
+			if ( ! $seen ) {
+				// The route's first is_disabled() read; the next query comes after the slow verify.
+				$seen = 0 === strpos( $query, 'SELECT MAX' ) && false !== strpos( $query, "'" . Cashier_Pin::DISABLED_META_KEY . "'" );
+
+				return $query;
+			}
+			$done = true;
+			// The parallel request's tenth wrong PIN, written straight to the table.
+			$rows = array(
+				Cashier_Pin::FAILURES_META_KEY => '10',
+				Cashier_Pin::DISABLED_META_KEY => $stamp,
+			);
+			foreach ( $rows as $key => $value ) {
+				$row = array(
+					'user_id'    => $this->target->ID,
+					'meta_key'   => $key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- One user's row.
+					'meta_value' => $value, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- The parallel request's write.
+				);
+				$wpdb->insert( $wpdb->usermeta, $row );
+			}
+
+			return $query;
+		};
+		$stored   = function ( string $key ) use ( $wpdb ) {
+			return $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s", $this->target->ID, $key ) );
+		};
+		add_filter( 'query', $parallel );
+
+		$response = $this->pin_as( $this->caller, $this->target->ID, self::PIN );
+		remove_filter( 'query', $parallel );
+
+		$this->assertTrue( $done );
+		$this->assert_error( 423, 'wcpos_pin_disabled', $response );
+		$this->assertArrayNotHasKey( 'access_token', $response->get_data() );
+		$this->assertSame( '10', $stored( Cashier_Pin::FAILURES_META_KEY ) );
+		$this->assertSame( $stamp, $stored( Cashier_Pin::DISABLED_META_KEY ) );
+		$this->assertTrue( Cashier_Pin::is_disabled( $this->target->ID ) );
+	}
+
 	/** C4: a password sign-in's user data carries no PIN verifier while the PIN is off. */
 	public function test_pin_route_disabled_pin_has_no_verifier(): void {
 		$this->disable_pin( $this->target->ID );

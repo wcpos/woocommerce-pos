@@ -312,6 +312,13 @@ class Auth extends WP_REST_Controller {
 				: $refuse( 'wcpos_pin_refused', __( 'That PIN is not right.', 'woocommerce-pos' ), 403 );
 		}
 
+		// A parallel wrong PIN may have turned the PIN off during the slow verify; off means no sign-in.
+		if ( Cashier_Pin::is_disabled( $target_id ) ) {
+			$release();
+
+			return $refuse( 'wcpos_pin_disabled', $disabled_message, 423 );
+		}
+
 		Cashier_Pin::record_success( $target_id );
 		$release();
 
