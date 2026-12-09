@@ -10,6 +10,7 @@ namespace WCPOS\WooCommercePOS\Services;
 use Exception;
 use WCPOS\Vendor\Firebase\JWT\JWT;
 use WCPOS\Vendor\Firebase\JWT\Key;
+use WCPOS\WooCommercePOS\Abstracts\Store;
 use WCPOS\WooCommercePOS\Services\Settings\Access_Section;
 use WP_Error;
 use WP_User;
@@ -691,6 +692,8 @@ class Auth {
 			'roles'        => array_values( $user->roles ),
 			// The helper reports effective grants, including role-editor denies.
 			'capabilities' => Access_Section::effective_capabilities( $user ),
+			// The offline PIN unlock verifier, or null (roadmap#634, DESIGN.md contract 1).
+			'pin_verifier' => $this->pin_verifier( $user ),
 			'avatar_url'   => get_avatar_url( $user->ID ),
 			// Token data.
 			'access_token'  => $tokens['access_token'],
@@ -1144,6 +1147,28 @@ class Auth {
 
 		// Revoke the previous session (silently - don't care if it fails).
 		$this->revoke_session( $user_id, $previous_jti );
+	}
+
+	/**
+	 * The user's own offline PIN verifier, served only when a store they can open has Cashier
+	 * PINs on; otherwise null, and the app offers no offline unlock for them.
+	 *
+	 * @param WP_User $user The user the payload is for.
+	 *
+	 * @return array{alg: string, iterations: int, salt: string, hash: string}|null
+	 */
+	private function pin_verifier( WP_User $user ): ?array {
+		$verifier = Cashier_Pin::verifier( $user->ID );
+		if ( null === $verifier ) {
+			return null;
+		}
+		foreach ( Cashier::instance()->get_accessible_stores( $user ) as $store ) {
+			if ( $store instanceof Store && $store->get_cashier_pins() ) {
+				return $verifier;
+			}
+		}
+
+		return null;
 	}
 
 	/**

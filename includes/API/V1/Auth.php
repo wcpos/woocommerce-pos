@@ -10,17 +10,40 @@
 
 namespace WCPOS\WooCommercePOS\API\V1;
 
+use WCPOS\WooCommercePOS\Abstracts\Store;
+use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Services\Auth as AuthService;
+use WCPOS\WooCommercePOS\Services\Cashier as CashierService;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
+use WCPOS\WooCommercePOS\Services\Credential_Lockout;
+use WCPOS\WooCommercePOS\Sync\Store_Scope;
+use WP_Error;
 use WP_REST_Controller;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
+use WP_User;
 use const WCPOS\WooCommercePOS\SHORT_NAME;
 
 /**
  * Auth class.
  */
 class Auth extends WP_REST_Controller {
+	/**
+	 * PIN attempts one peer may make per window, across every cashier. The bucket is the POS login
+	 * page's own, so PIN and password guesses from one peer share one budget (DESIGN.md Q-B4).
+	 */
+	private const PIN_PEER_LIMIT = 10;
+
+	/**
+	 * PIN attempts per cashier per window, across every peer, so changing peers does not reset the
+	 * count: the desk's "locks per cashier server-side" (DESIGN.md Q-B4).
+	 */
+	private const PIN_CASHIER_LIMIT = 10;
+
+	/** Seconds a PIN failure keeps counting in the peer and cashier buckets, as on the login page (DESIGN.md Q-B4). */
+	private const PIN_WINDOW = 900;
+
 	/**
 	 * Endpoint namespace.
 	 *
@@ -177,6 +200,121 @@ class Auth extends WP_REST_Controller {
 				'permission_callback' => array( $this, 'check_admin_permissions' ),
 			)
 		);
+
+		// Sign another cashier of this store in on the till by PIN (roadmap#634).
+		register_rest_route(
+			$this->namespace,
+			'/' . $this->rest_base . '/pin',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => array( $this, 'verify_pin' ),
+				'permission_callback' => array( $this, 'check_pin_permissions' ),
+				'args'                => array(
+					'user_id' => array(
+						'description' => __( 'The cashier to sign in.', 'woocommerce-pos' ),
+						'type'        => 'integer',
+						'minimum'     => 1,
+						'required'    => true,
+					),
+					'pin'     => array(
+						'description'       => __( 'The cashier\'s PIN as typed.', 'woocommerce-pos' ),
+						'type'              => 'string',
+						'required'          => true,
+						// The PIN is checked exactly as typed: never trimmed or otherwise sanitised.
+						'validate_callback' => static function ( $param ) {
+							return \is_string( $param );
+						},
+						'sanitize_callback' => static function ( $param ) {
+							return $param;
+						},
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Sign another cashier in on this till by their PIN, as a new session for that cashier.
+	 *
+	 * Refusals before the PIN is checked count no attempt; the target refusal is one code and
+	 * message for every reason, so the route never says which check failed. The PIN is never
+	 * echoed or logged.
+	 *
+	 * @param WP_REST_Request $request The REST request object.
+	 *
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function verify_pin( WP_REST_Request $request ) {
+		$cashier   = CashierService::instance();
+		$caller    = wp_get_current_user();
+		$target_id = (int) $request->get_param( 'user_id' );
+		$pin       = (string) $request->get_param( 'pin' );
+		$store_id  = Store_Scope::resolve( $request ) ?? 0;
+		$store     = $store_id > 0 ? wcpos_get_store( $store_id ) : wcpos_get_store();
+		$refuse    = function ( string $code, string $message, int $status ) use ( $caller, $target_id, $store_id ): WP_Error {
+			$this->log_pin_outcome( $caller->ID, $target_id, $store_id, $code );
+
+			return new WP_Error( $code, $message, array( 'status' => $status ) );
+		};
+
+		if ( ! $store instanceof Store || ! $store->get_cashier_pins() ) {
+			return $refuse( 'wcpos_pin_disabled', __( 'Cashier PINs are off for this store.', 'woocommerce-pos' ), 403 );
+		}
+
+		$target = get_userdata( $target_id );
+		if ( ! $target instanceof WP_User || ! $cashier->can_open_pos( $target ) || ! $cashier->has_store_access( $target, $store_id ) || ! $cashier->has_store_access( $caller, $store_id ) ) {
+			return $refuse( 'wcpos_pin_forbidden', __( 'This cashier cannot be signed in here.', 'woocommerce-pos' ), 403 );
+		}
+
+		if ( ! Cashier_Pin::has_pin( $target_id ) ) {
+			return $refuse( 'wcpos_pin_not_set', __( 'This cashier has no PIN. Sign in with a password.', 'woocommerce-pos' ), 409 );
+		}
+
+		if ( ! Cashier_Pin::is_valid_format( $pin ) ) {
+			return $refuse( 'wcpos_pin_invalid', __( 'A PIN is 4 to 6 digits.', 'woocommerce-pos' ), 400 );
+		}
+
+		// Count the attempt in the peer, cashier and account buckets before the PIN is checked
+		// (CWE-307); the account bucket is the one the WordPress password shares.
+		$login           = $target->user_login;
+		$peer            = md5( 'peer:' . Credential_Lockout::client_ip() );
+		$per_cashier     = md5( 'pin:' . $target_id );
+		$peer_attempt    = Credential_Lockout::reserve_bucket_attempt( $peer, self::PIN_PEER_LIMIT, self::PIN_WINDOW );
+		$cashier_attempt = null === $peer_attempt ? null : Credential_Lockout::reserve_bucket_attempt( $per_cashier, self::PIN_CASHIER_LIMIT, self::PIN_WINDOW );
+		$account_attempt = null === $cashier_attempt ? null : Credential_Lockout::reserve_attempt( $login );
+		if ( null === $account_attempt ) {
+			if ( null !== $peer_attempt ) {
+				Credential_Lockout::release_bucket_attempt( $peer, $peer_attempt );
+			}
+			if ( null !== $cashier_attempt ) {
+				Credential_Lockout::release_bucket_attempt( $per_cashier, $cashier_attempt );
+			}
+
+			return $refuse( 'wcpos_pin_locked', __( 'Too many PIN attempts. Try again later.', 'woocommerce-pos' ), 429 );
+		}
+
+		// As on the login page, a failure keeps every attempt it counted.
+		if ( ! Cashier_Pin::verify( $target_id, $pin ) ) {
+			Credential_Lockout::record_failure( $login );
+			Credential_Lockout::record_bucket_failure( $peer, self::PIN_WINDOW );
+			Credential_Lockout::record_bucket_failure( $per_cashier, self::PIN_WINDOW );
+
+			return $refuse( 'wcpos_pin_refused', __( 'That PIN is not right.', 'woocommerce-pos' ), 403 );
+		}
+
+		Credential_Lockout::clear( $login );
+		Credential_Lockout::release_bucket_attempt( $peer, $peer_attempt );
+		Credential_Lockout::release_bucket_attempt( $per_cashier, $cashier_attempt );
+
+		// Never the web-session path: the browser's web-session cookie belongs to the user signed in
+		// to WordPress, and a PIN handover must not rebind it to the target.
+		$data = AuthService::instance()->get_user_data( $target, false );
+		if ( array() === $data ) {
+			return $refuse( 'wcpos_pin_session_failed', __( 'Could not start a session for this cashier.', 'woocommerce-pos' ), 500 );
+		}
+		$this->log_pin_outcome( $caller->ID, $target_id, $store_id, 'ok' );
+
+		return rest_ensure_response( $data );
 	}
 
 
@@ -526,6 +664,30 @@ class Auth extends WP_REST_Controller {
 		$auth_service = AuthService::instance();
 
 		return $auth_service->can_manage_user_sessions( (int) $target_user_id );
+	}
+
+	/**
+	 * Check the PIN route's caller: a signed-in user who can open the POS. A PIN is never a
+	 * credential on its own (desk condition 1, roadmap#634).
+	 *
+	 * @param WP_REST_Request $request The REST request object.
+	 *
+	 * @return bool
+	 */
+	public function check_pin_permissions( WP_REST_Request $request ): bool {
+		return is_user_logged_in() && CashierService::instance()->can_open_pos( wp_get_current_user() );
+	}
+
+	/**
+	 * Log one PIN route outcome: who asked, for whom, at which store. Never the PIN.
+	 *
+	 * @param int    $caller_id Signed-in till user.
+	 * @param int    $target_id Cashier asked for.
+	 * @param int    $store_id  Store, 0 for the Free store.
+	 * @param string $outcome   Error code, or 'ok'.
+	 */
+	private function log_pin_outcome( int $caller_id, int $target_id, int $store_id, string $outcome ): void {
+		Logger::log( \sprintf( 'WCPOS Auth: PIN sign-in by user %d for user %d at store %d: %s', $caller_id, $target_id, $store_id, $outcome ) );
 	}
 
 	/**
