@@ -67,6 +67,13 @@ class Auth {
 	private $token_is_pin = false;
 
 	/**
+	 * The parent session (refresh JTI) of the token last authenticated; '' when none.
+	 *
+	 * @var string
+	 */
+	private $token_refresh_jti = '';
+
+	/**
 	 * Constructor is private to prevent direct instantiation.
 	 * Or Auth::instance() instead.
 	 */
@@ -161,10 +168,11 @@ class Auth {
 	 * @return false|int|WP_Error User ID, validation error, or false when no WCPOS token is present.
 	 */
 	public function authenticate_request() {
-		$this->token_user_id = 0;
-		$this->token_is_pin  = false;
-		$auth_header         = $this->get_auth_header();
-		$token               = $this->extract_token( $auth_header );
+		$this->token_user_id     = 0;
+		$this->token_is_pin      = false;
+		$this->token_refresh_jti = '';
+		$auth_header             = $this->get_auth_header();
+		$token                   = $this->extract_token( $auth_header );
 		if ( null === $token ) {
 			return false;
 		}
@@ -174,7 +182,8 @@ class Auth {
 			return $decoded_token;
 		}
 
-		$this->token_user_id = absint( $decoded_token->data->user->id );
+		$this->token_user_id     = absint( $decoded_token->data->user->id );
+		$this->token_refresh_jti = isset( $decoded_token->refresh_jti ) ? (string) $decoded_token->refresh_jti : '';
 		// Either mark is enough (fail closed): the signed claim, or the server-side entry.
 		$this->token_is_pin = $this->has_pin_claim( $decoded_token )
 			|| ( isset( $decoded_token->refresh_jti ) && $this->is_pin_session( $this->token_user_id, (string) $decoded_token->refresh_jti ) );
@@ -757,14 +766,19 @@ class Auth {
 	 * @return array
 	 */
 	public function get_user_data( WP_User $user, bool $is_web_frontend = false, bool $pin = false ): array {
-		$pin     = $pin || ( $this->token_is_pin() && $user->ID === $this->token_user_id() );
-		$jti     = $is_web_frontend && isset( $_COOKIE['wcpos_web_session_jti'] ) ? sanitize_text_field( wp_unslash( $_COOKIE['wcpos_web_session_jti'] ) ) : '';
-		$session = '' !== $jti && $this->sessions->is_live( $user->ID, $jti ) ? $this->sessions->entry( $user->ID, $jti ) : array();
+		// Inherited from this request's PIN token, not the PIN route: its own live parent session or nothing (#2998).
+		$inherited = ! $pin && $this->token_is_pin() && $user->ID === $this->token_user_id();
+		$pin       = $pin || $inherited;
+		$jti       = $inherited ? $this->token_refresh_jti : ( $is_web_frontend && isset( $_COOKIE['wcpos_web_session_jti'] ) ? sanitize_text_field( wp_unslash( $_COOKIE['wcpos_web_session_jti'] ) ) : '' );
+		$session   = '' !== $jti && $this->sessions->is_live( $user->ID, $jti ) ? $this->sessions->entry( $user->ID, $jti ) : array();
 		// A PIN session never reuses a session that is not itself PIN-marked.
 		if ( $pin && self::PIN_MARK !== ( $session['auth'] ?? '' ) ) {
 			$session = array();
 		}
-		if ( ! empty( $session ) && $session['expires'] > time() + self::WEB_SESSION_REUSE_MIN_REMAINING ) {
+		if ( $inherited && empty( $session ) ) {
+			return array();
+		}
+		if ( ! empty( $session ) && ( $inherited || $session['expires'] > time() + self::WEB_SESSION_REUSE_MIN_REMAINING ) ) {
 			$reused  = self::PIN_MARK === ( $session['auth'] ?? '' );
 			$refresh = $this->issue_refresh_token( $user, $jti, (int) $session['expires'] );
 			$access  = $this->generate_access_token_data( $user, $jti, $reused );

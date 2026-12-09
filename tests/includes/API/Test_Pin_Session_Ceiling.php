@@ -591,6 +591,70 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		$this->assertNotContains( 'manage_woocommerce_pos', $data['capabilities'] );
 	}
 
+	/** P1a: a PIN token on the /pos page reuses its own session and its stored expiry; nothing new is recorded. */
+	public function test_pin_ceiling_web_frontend_reuses_parent_session(): void {
+		$auth   = AuthService::instance();
+		$parent = $auth->validate_token( $this->pin_session( $this->admin )['refresh_token'], 'refresh' )->jti;
+		$auth->authenticate_request();
+		$expires = (int) $auth->sessions()->entry( $this->admin->ID, $parent )['expires'];
+		$count   = \count( $auth->sessions()->entries( $this->admin->ID ) );
+
+		$data    = $auth->get_user_data( $this->admin, true );
+		$refresh = $auth->validate_token( $data['refresh_token'], 'refresh' );
+
+		$this->assertSame( $parent, $refresh->jti );
+		$this->assertSame( $expires, $refresh->exp );
+		$this->assertSame( 'pin', $refresh->amr ?? null );
+		$this->assertCount( $count, $auth->sessions()->entries( $this->admin->ID ) );
+	}
+
+	/** P1b: a parent with less left than the reuse minimum is still reused, never replaced by a new 12 hours. */
+	public function test_pin_ceiling_web_frontend_short_parent_keeps_its_expiry(): void {
+		$auth   = AuthService::instance();
+		$parent = $auth->validate_token( $this->pin_session( $this->admin )['refresh_token'], 'refresh' )->jti;
+		$short  = time() + 60;
+		$row    = get_user_meta( $this->admin->ID, Session_Registry::META_KEY, true );
+		$row[ $parent ]['expires'] = $short;
+		update_user_meta( $this->admin->ID, Session_Registry::META_KEY, $row );
+		$auth->authenticate_request();
+
+		$data    = $auth->get_user_data( $this->admin, true );
+		$refresh = $auth->validate_token( $data['refresh_token'], 'refresh' );
+
+		$this->assertSame( $parent, $refresh->jti );
+		$this->assertSame( $short, $refresh->exp );
+		$this->assertSame( 'pin', $refresh->amr ?? null );
+	}
+
+	/** P1c: once the parent is revoked, the PIN token mints nothing. */
+	public function test_pin_ceiling_web_frontend_revoked_parent_mints_nothing(): void {
+		$auth   = AuthService::instance();
+		$parent = $auth->validate_token( $this->pin_session( $this->admin )['refresh_token'], 'refresh' )->jti;
+		$auth->authenticate_request();
+		$this->assertTrue( $auth->token_is_pin() );
+		$auth->sessions()->revoke( $this->admin->ID, $parent );
+		$count = \count( $auth->sessions()->entries( $this->admin->ID ) );
+
+		$this->assertSame( array(), $auth->get_user_data( $this->admin, true ) );
+		$this->assertCount( $count, $auth->sessions()->entries( $this->admin->ID ) );
+	}
+
+	/** P1d: a live PIN-marked web-session cookie of another session is not the one reused. */
+	public function test_pin_ceiling_web_frontend_ignores_other_pin_cookie(): void {
+		$auth   = AuthService::instance();
+		$other  = $auth->validate_token( $this->pin_session( $this->admin )['refresh_token'], 'refresh' )->jti;
+		$parent = $auth->validate_token( $this->pin_session( $this->admin )['refresh_token'], 'refresh' )->jti;
+		$this->assertNotSame( $other, $parent );
+		$this->assertTrue( $auth->sessions()->is_live( $this->admin->ID, $other ) );
+		$this->assertSame( 'pin', $auth->sessions()->entry( $this->admin->ID, $other )['auth'] );
+		$_COOKIE['wcpos_web_session_jti'] = $other;
+		$auth->authenticate_request();
+
+		$refresh = $auth->validate_token( $auth->get_user_data( $this->admin, true )['refresh_token'], 'refresh' );
+
+		$this->assertSame( $parent, $refresh->jti );
+	}
+
 	/** P2: the refresh reuse path keeps the mark and never extends the expiry. */
 	public function test_pin_ceiling_refresh_reuse_keeps_mark_and_expiry(): void {
 		$auth    = AuthService::instance();
