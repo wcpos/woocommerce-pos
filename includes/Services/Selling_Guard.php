@@ -555,9 +555,10 @@ final class Selling_Guard {
 	 * @param \WC_Order|null $stored  The order as stored before this push; null on create.
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 * @param int            $create_store Unused: coupons are judged without the store; keeps the judges' signature uniform for judge().
 	 * @return array{forward: array, refused: list<array{permission: string, code: string, message: string, kept: bool}>}
 	 */
-	public static function judge_coupons( ?\WC_Order $stored, array $forward, bool $paid ): array {
+	public static function judge_coupons( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
 		if ( ! isset( $forward['coupon_lines'] ) || ! is_array( $forward['coupon_lines'] ) ) {
 			return array(
 				'forward' => $forward,
