@@ -320,7 +320,7 @@ class Test_Selling_Guard extends WP_UnitTestCase {
 		);
 	}
 
-	/** The reference filter is told the store a create names in `_pos_store`. */
+	/** The reference filter is told the till store judge() is given on a create. */
 	public function test_judge_prices_passes_the_create_store_to_the_reference_filter(): void {
 		// Arrange.
 		$product = ProductHelper::create_simple_product();
@@ -349,7 +349,7 @@ class Test_Selling_Guard extends WP_UnitTestCase {
 
 		// Act.
 		try {
-			$judged = Selling_Guard::judge_prices( null, $forward, false );
+			$judged = Selling_Guard::judge_prices( null, $forward, false, 42 );
 		} finally {
 			remove_filter( 'wcpos_selling_reference', $capture, 10 );
 		}

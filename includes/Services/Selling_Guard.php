@@ -8,6 +8,7 @@
 namespace WCPOS\WooCommercePOS\Services;
 
 use WCPOS\WooCommercePOS\Logger;
+use WCPOS\WooCommercePOS\Payments\Contract\Descriptor_Builder;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Money;
 use WCPOS\WooCommercePOS\Services\Settings\Payment_Gateways_Section;
@@ -52,12 +53,13 @@ final class Selling_Guard {
 	 * @param \WC_Order|null $stored  The order as stored before this push; null on create.
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 * @param int            $create_store On a create, the till store the sale is stamped with (the forward's `_pos_store` is stripped).
 	 * @return array{forward: array, refused: list<array{permission: string, code: string, message: string, kept: bool}>}
 	 */
-	public static function judge( ?\WC_Order $stored, array $forward, bool $paid ): array {
+	public static function judge( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
 		$entries = array();
 		foreach ( array( 'judge_coupons', 'judge_prices', 'judge_custom_lines', 'judge_taxes' ) as $judge ) {
-			$judged  = self::$judge( $stored, $forward, $paid );
+			$judged  = self::$judge( $stored, $forward, $paid, $create_store );
 			$forward = $judged['forward'];
 			$entries = array_column( $judged['refused'], null, 'permission' ) + $entries;
 		}
@@ -73,10 +75,11 @@ final class Selling_Guard {
 	 * @param \WC_Order|null $stored  The stored order; null on create.
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 * @param int            $create_store The till store on a create (judge()).
 	 */
-	public static function judge_prices( ?\WC_Order $stored, array $forward, bool $paid ): array {
+	public static function judge_prices( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
 		$refused = array();
-		$store   = self::store_id( $stored, $forward );
+		$store   = self::store_id( $stored, $create_store );
 		foreach ( current_user_can( self::PRICES ) && current_user_can( self::DISCOUNTS ) ? array() : (array) ( $forward['line_items'] ?? array() ) as $i => $line ) {
 			$view = self::line_view( $stored, $line, $store );
 			$ref  = null !== $view && $view['pid'] > 0 ? self::reference( $view ) : null;
@@ -99,10 +102,11 @@ final class Selling_Guard {
 	 * @param \WC_Order|null $stored  The stored order; null on create.
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 * @param int            $create_store The till store on a create (judge()).
 	 */
-	public static function judge_custom_lines( ?\WC_Order $stored, array $forward, bool $paid ): array {
+	public static function judge_custom_lines( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
 		$refused = false;
-		$store   = self::store_id( $stored, $forward );
+		$store   = self::store_id( $stored, $create_store );
 		foreach ( current_user_can( self::CUSTOM_LINES ) ? array() : array( 'line_items', 'fee_lines', 'shipping_lines' ) as $key ) {
 			foreach ( (array) ( $forward[ $key ] ?? array() ) as $i => $line ) {
 				if ( 'line_items' === $key ) {
@@ -151,13 +155,14 @@ final class Selling_Guard {
 	 * @param \WC_Order|null $stored  The stored order; null on create.
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 * @param int            $create_store The till store on a create (judge()).
 	 */
-	public static function judge_taxes( ?\WC_Order $stored, array $forward, bool $paid ): array {
+	public static function judge_taxes( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
 		if ( current_user_can( self::TAXES ) ) {
 			return self::result( $forward, array(), $paid );
 		}
 		$refused = false;
-		$store   = self::store_id( $stored, $forward );
+		$store   = self::store_id( $stored, $create_store );
 		foreach ( (array) ( $forward['line_items'] ?? array() ) as $i => $line ) {
 			$view = self::line_view( $stored, $line, $store );
 			// A new custom item's tax fields come with adding it.
@@ -230,36 +235,38 @@ final class Selling_Guard {
 	}
 
 	/**
-	 * The store the sale is made at: the stored order's `_pos_store`, on a create the `_pos_store` its meta names (read as store_basis() reads it), else 0.
+	 * The store the sale is made at: the stored order's `_pos_store`, on a create the till store the caller passes, else 0.
 	 *
-	 * @param \WC_Order|null $stored  The stored order; null on create.
-	 * @param array          $forward The shaped forward payload.
+	 * @param \WC_Order|null $stored       The stored order; null on create.
+	 * @param int            $create_store The till store on a create.
 	 */
-	private static function store_id( ?\WC_Order $stored, array $forward ): int {
-		$at = array_filter( (array) ( $forward['meta_data'] ?? array() ), static fn( $entry ) => '_pos_store' === Meta_Entry::key( $entry ) && is_scalar( Meta_Entry::value( $entry ) ) && '' !== (string) Meta_Entry::value( $entry ) );
-		return (int) ( null !== $stored ? $stored->get_meta( '_pos_store' ) : ( $at ? Meta_Entry::value( end( $at ) ) : 0 ) );
+	private static function store_id( ?\WC_Order $stored, int $create_store ): int {
+		return null !== $stored ? (int) $stored->get_meta( '_pos_store' ) : $create_store;
 	}
 
 	/**
 	 * Whether a new fee is the app's cash rounding fee (monorepo `use-tender-flow.ts`, the rounding fee): tax status none,
-	 * pos_data carrying `rounding`, and an amount strictly below the largest gateway's cash rounding increment, so it only rounds.
+	 * pos_data carrying `rounding`, and an amount strictly below the largest cash gateway's rounding increment, so it only rounds.
+	 * Only a gateway of kind cash offers rounding (Descriptor_Builder::build()).
 	 *
 	 * @param array $line Pushed fee line.
 	 */
 	private static function is_cash_rounding_fee( array $line ): bool {
-		$pos = array_filter( (array) ( $line['meta_data'] ?? array() ), static fn( $entry ) => self::POS_DATA === Meta_Entry::key( $entry ) );
-		$pos = $pos ? Meta_Normalizer::decode_to_array( Meta_Entry::value( end( $pos ) ) ) : null;
-		$top = 0.0;
-		foreach ( (array) ( ( (array) wcpos_get_settings( 'payment_gateways' ) )['gateways'] ?? array() ) as $gateway ) {
+		$pos       = array_filter( (array) ( $line['meta_data'] ?? array() ), static fn( $entry ) => self::POS_DATA === Meta_Entry::key( $entry ) );
+		$pos       = $pos ? Meta_Normalizer::decode_to_array( Meta_Entry::value( end( $pos ) ) ) : null;
+		$top       = 0.0;
+		$instances = WC()->payment_gateways() ? (array) WC()->payment_gateways()->payment_gateways() : array();
+		foreach ( (array) ( ( (array) wcpos_get_settings( 'payment_gateways' ) )['gateways'] ?? array() ) as $id => $gateway ) {
 			$increment = ( (array) $gateway )['rounding_increment'] ?? '';
-			$top       = '' !== $increment && in_array( $increment, Payment_Gateways_Section::ROUNDING_INCREMENTS, true ) ? max( $top, (float) $increment ) : $top;
+			$cash      = ( $instances[ $id ] ?? null ) instanceof \WC_Payment_Gateway && 'cash' === Descriptor_Builder::resolve_kind( $instances[ $id ] );
+			$top       = $cash && '' !== $increment && in_array( $increment, Payment_Gateways_Section::ROUNDING_INCREMENTS, true ) ? max( $top, (float) $increment ) : $top;
 		}
 		return 'none' === ( $line['tax_status'] ?? null ) && is_array( $pos['rounding'] ?? null ) && is_numeric( $line['total'] ?? null ) && abs( (float) $line['total'] ) < $top;
 	}
 
 	/**
 	 * A pushed line item as the judges see it, or null for a removal marker or a line with no product id.
-	 * A stored line rebound to another product is seen as a new line of that product; `rebound` keeps the stored id.
+	 * A stored line rebound to another product that resolves is seen as a new line of that product; `rebound` keeps the stored id.
 	 *
 	 * @param \WC_Order|null $stored The stored order.
 	 * @param mixed          $line   Pushed line item.
@@ -279,7 +286,14 @@ final class Selling_Guard {
 		$pid       = $variation instanceof \WC_Product_Variation ? (int) $variation->get_parent_id() : $pid;
 		$was       = $item ? $item->get_id() : 0;
 		if ( $item && ( $pid !== (int) $item->get_product_id() || $vid !== (int) $item->get_variation_id() ) ) {
-			$item = null;
+			// wc/v3 rebinds a stored line only to a product that resolves (the variation, else the product), so a pushed
+			// id of a deleted product leaves the item as stored: WooCommerce zeroes its `_product_id`, the app's copy does not.
+			$named = $vid > 0 ? $vid : (int) $pid;
+			if ( $named > 0 && wc_get_product( $named ) instanceof \WC_Product ) {
+				$item = null;
+			} else {
+				list( $pid, $vid ) = array( (int) $item->get_product_id(), (int) $item->get_variation_id() );
+			}
 		}
 		$kept = $item ? current( array_filter( $item->get_meta_data(), static fn( $meta ) => self::POS_DATA === $meta->key ) ) : false;
 		$view = array(

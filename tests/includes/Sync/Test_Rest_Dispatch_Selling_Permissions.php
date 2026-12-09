@@ -1509,9 +1509,18 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 
 	public function broken_reference_cases(): array {
 		return array(
-			'missing_key'       => array( array( 'tax_status' => null ) ),
-			'non_numeric_price' => array( array( 'regular_price' => 'ten' ) ),
-			'unknown_tax_class' => array( array( 'tax_class' => 'no-such-class' ) ),
+			'missing_key'              => array( array( 'tax_status' => null ) ),
+			'non_numeric_price'        => array( array( 'regular_price' => 'ten' ) ),
+			'unknown_tax_class'        => array( array( 'tax_class' => 'no-such-class' ) ),
+			'extra_key'                => array( array( 'extra' => 'x' ) ),
+			'renamed_key'              => array(
+				array(
+					'regular_price' => null,
+					'regular'       => '10',
+				),
+			),
+			'non_numeric_active_price' => array( array( 'price' => 'ten' ) ),
+			'unknown_tax_status'       => array( array( 'tax_status' => 'bogus' ) ),
 		);
 	}
 
@@ -1522,19 +1531,27 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$this->store_price_reference( $patch );
 		$this->deny( self::DISCOUNTS );
 		$this->deny( self::PRICES );
+		$logged  = array();
+		$capture = $this->capture_log( $logged );
 
 		// Act.
-		$response = $this->push_envelope(
-			'create',
-			array(
-				'line_items' => array( $this->catalogue_line( $product, '8' ) ),
-				'meta_data'  => $this->uuid_meta(),
-			)
-		);
+		try {
+			$response = $this->push_envelope(
+				'create',
+				array(
+					'line_items' => array( $this->catalogue_line( $product, '8' ) ),
+					'meta_data'  => $this->uuid_meta(),
+				)
+			);
+		} finally {
+			remove_filter( 'wcpos_logging', $capture, 10 );
+		}
 
 		// Assert.
 		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
 		$this->assertSame( array( $this->refusal( self::DISCOUNTS, false ) ), $response->get_data()['refused'] );
+		$warning = 'wcpos_selling_reference returned an invalid reference; the catalogue reference is used.';
+		$this->assertNotEmpty( array_filter( $logged, static fn( $message ) => 0 === strpos( (string) $message, $warning ) ), 'Logged: ' . wp_json_encode( $logged ) );
 		$order_id = (int) $response->get_data()['document']['id'];
 		$this->assertSame( '10.00', $this->subtotal( $order_id ) );
 		$this->assertSame( '10', $this->stored_pos( $order_id )['price'] );
@@ -1647,6 +1664,210 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( array( $this->refusal( self::TAXES, false ) ), $response->get_data()['refused'] );
 		$this->assertSame( $product_b->get_id(), $this->first_item( $order_id )->get_product_id() );
 		$this->assertCount( 1, $this->lines_with_uuid( $order_id, $uuid ) );
+	}
+
+	/** The app's copy of the order's one line after its product is force-deleted: WooCommerce zeroed the item's `_product_id`, the app still names the product. */
+	private function line_after_product_delete( int $order_id, int $qty ): array {
+		$item = $this->first_item( $order_id );
+		$pid  = $item->get_product_id();
+		wc_get_product( $pid )->delete( true );
+		$this->assertSame( 0, $this->first_item( $order_id )->get_product_id() );
+
+		return array_merge( $this->pos_line( $item->get_id(), '10', '10', $qty ), array( 'product_id' => $pid ) );
+	}
+
+	public function deleted_product_denials(): array {
+		return array(
+			'custom_lines_denied'     => array( array( self::CUSTOM_LINES ) ),
+			'every_permission_denied' => array( array( self::DISCOUNTS, self::PRICES, self::COUPONS, self::CUSTOM_LINES, self::TAXES ) ),
+		);
+	}
+
+	/** @dataProvider deleted_product_denials */
+	public function test_selling_echo_of_a_stored_line_whose_product_was_deleted_is_not_refused( array $denied ): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$line     = $this->line_after_product_delete( $order_id, 2 );
+		foreach ( $denied as $cap ) {
+			$this->deny( $cap );
+		}
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $line ) ) );
+
+		// Assert: wc/v3 never rebinds the item to a product that does not resolve, so the line is kept as stored.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( $item_id, $this->first_item( $order_id )->get_id() );
+		$this->assertSame( '20.00', $this->subtotal( $order_id ) );
+	}
+
+	public function test_selling_quantity_change_on_a_stored_line_whose_product_was_deleted_is_applied(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$line     = $this->line_after_product_delete( $order_id, 3 );
+		$this->deny_all();
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $line ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( $item_id, $this->first_item( $order_id )->get_id() );
+		$this->assertSame( 3, $this->first_item( $order_id )->get_quantity() );
+		$this->assertSame( '30.00', $this->subtotal( $order_id ) );
+	}
+
+	public function test_selling_echo_of_a_stored_line_whose_product_was_deleted_on_a_paid_sale_is_not_reported(): void {
+		// Arrange: 20.00 with 1.00 cash recorded, so the sale is part-paid.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$recorded = $this->record_cash( $order_id, '1.00' );
+		$this->assertSame( 200, $recorded->get_status(), 'Response: ' . wp_json_encode( $recorded->get_data() ) );
+		$this->assertSame( 'pos-partial', wc_get_order( $order_id )->get_status() );
+		$line = $this->line_after_product_delete( $order_id, 2 );
+		$this->deny_all();
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $line ) ) );
+
+		// Assert: no refusal, not even a kept one.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array(), $this->notes_starting( $order_id, 'Kept without permission' ) );
+	}
+
+	public function test_selling_stored_custom_item_pushed_with_an_unresolvable_product_id_and_a_new_price_is_restored(): void {
+		// Arrange: a stored custom item at 5; the push names a product that does not exist and prices it at 7.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$order    = wc_get_order( $order_id );
+		$custom   = new \WC_Order_Item_Product();
+		$custom->set_name( 'Gift wrap' );
+		$custom->set_quantity( 1 );
+		$custom->set_subtotal( '5' );
+		$custom->set_total( '5' );
+		$custom->add_meta_data( '_woocommerce_pos_data', wp_json_encode( $this->pos_data( '5', '5' ) ) );
+		$order->add_item( $custom );
+		$order->calculate_totals();
+		$order->save();
+		$this->deny( self::CUSTOM_LINES );
+		$line = array_merge( $this->pos_line( $custom->get_id(), '7', '7', 1 ), array( 'product_id' => 999999 ) );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $line ) ) );
+
+		// Assert: still the stored custom item, judged and restored as one.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::CUSTOM_LINES, false ) ), $response->get_data()['refused'] );
+		$stored = wc_get_order( $order_id )->get_item( $custom->get_id() );
+		$this->assertSame( 0, $stored->get_product_id() );
+		$this->assertSame( '5.00', wc_format_decimal( $stored->get_subtotal(), 2 ) );
+		$this->assertSame( '5', Meta_Normalizer::decode_to_array( $stored->get_meta( '_woocommerce_pos_data' ) )['price'] );
+	}
+
+	public function test_selling_create_with_a_filtered_tax_status_without_tax_permission_is_not_refused(): void {
+		// Arrange: the store sells the product untaxed; only tax_status is filtered.
+		$product = $this->product();
+		add_filter(
+			'wcpos_selling_reference',
+			static function ( $ref ) {
+				$ref['tax_status'] = 'none';
+				return $ref;
+			}
+		);
+		$this->deny( self::TAXES );
+		$line                          = $this->catalogue_line( $product );
+		$line['meta_data'][0]['value'] = wp_json_encode( $this->pos_data( '10', '10', array( 'tax_status' => 'none' ) ) );
+
+		// Act.
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $line ),
+				'meta_data'  => $this->uuid_meta(),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+	}
+
+	public function test_selling_new_shipping_line_in_the_rounding_shape_without_custom_line_permission_is_dropped(): void {
+		// Arrange: cash rounds to 0.05; the rounding exemption is for a fee only.
+		$order_id = $this->make_pos_order( 'pos-open', 1, '10.02', '10.02' );
+		$this->cash_rounding_increment( '0.05' );
+		$this->deny( self::CUSTOM_LINES );
+		$shipping = array_merge(
+			$this->rounding_fee( '-0.02' ),
+			array(
+				'method_id'    => 'flat_rate',
+				'method_title' => 'Rounding',
+			)
+		);
+		unset( $shipping['name'] );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'shipping_lines' => array( $shipping ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::CUSTOM_LINES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( array(), wc_get_order( $order_id )->get_shipping_methods() );
+	}
+
+	public function test_selling_rounding_fee_under_an_increment_set_only_on_a_non_cash_gateway_is_dropped(): void {
+		// Arrange: no cash increment; bacs carries one, but only a cash gateway offers rounding.
+		$order_id = $this->make_pos_order( 'pos-open', 1, '10.02', '10.02' );
+		update_option(
+			'woocommerce_pos_settings_payment_gateways',
+			array(
+				'gateways' => array(
+					'pos_cash' => array( 'rounding_increment' => '' ),
+					'bacs'     => array( 'rounding_increment' => '1' ),
+				),
+			)
+		);
+		$this->deny( self::CUSTOM_LINES );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'fee_lines' => array( $this->rounding_fee( '-0.90' ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::CUSTOM_LINES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( array(), wc_get_order( $order_id )->get_fees() );
+	}
+
+	public function test_selling_create_tells_the_reference_filter_the_till_store(): void {
+		// Arrange: the shaped forward loses `_pos_store`; the guard is told the store the order is stamped with.
+		$stores  = array();
+		$capture = static function ( $ref, $product, $store_id ) use ( &$stores ) {
+			$stores[] = $store_id;
+			return $ref;
+		};
+		add_filter( 'wcpos_selling_reference', $capture, 10, 3 );
+		$this->deny( self::PRICES );
+		$meta   = $this->uuid_meta();
+		$meta[] = array(
+			'key'   => '_pos_store',
+			'value' => '7',
+		);
+
+		// Act.
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $this->catalogue_line( $this->product() ) ),
+				'meta_data'  => $meta,
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( 7 ), array_values( array_unique( $stores ) ) );
 	}
 
 	protected function cash_payment( string $amount ): array {
