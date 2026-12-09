@@ -18,7 +18,7 @@ class Test_Settings_InlineScript extends \WP_UnitTestCase {
 	public function test_inline_script_carries_the_access_screen_table(): void {
 		$settings = new \WCPOS\WooCommercePOS\Admin\Settings();
 		$method   = new \ReflectionMethod( \WCPOS\WooCommercePOS\Admin\Settings::class, 'inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		$script = str_replace( ' ', '', $method->invoke( $settings ) );
 

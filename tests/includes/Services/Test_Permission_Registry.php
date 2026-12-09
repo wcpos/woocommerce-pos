@@ -104,7 +104,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 			),
 		);
 		$method = new ReflectionMethod( Access_Section::class, 'get_caps' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		$this->assertSame( $expected, $method->invoke( null ) );
 	}
