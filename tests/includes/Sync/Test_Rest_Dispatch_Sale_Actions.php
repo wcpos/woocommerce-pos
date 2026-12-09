@@ -414,7 +414,7 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 	/**
 	 * A ledger row in the given status, as a declined or released card leg leaves it.
 	 *
-	 * @param string $status `failed`, `voided` or `captured`.
+	 * @param string $status `pending`, `authorized`, `captured`, `failed` or `voided`.
 	 */
 	private function card_row( string $status ): array {
 		$row = $this->cash_payment( '10.00' ) + array(
@@ -859,5 +859,162 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 409, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
 		$this->assertSame( 'woo_rxdb_sync_conflict', $response->get_data()['code'] );
 		$this->assertSame( 'pos-open', wc_get_order( $order_id )->get_status() );
+	}
+
+	/** An open sale whose only item is the given fee or shipping line: no product line, no money. */
+	protected function make_order_with_only( \WC_Order_Item $item ): int {
+		$order_id = $this->make_order( 'pos-open', 0 );
+		$order    = wc_get_order( $order_id );
+		$order->add_item( $item );
+		$order->calculate_totals();
+		$order->save();
+
+		return $order_id;
+	}
+
+	protected function fee_line(): \WC_Order_Item_Fee {
+		$fee = new \WC_Order_Item_Fee();
+		$fee->set_name( 'Service' );
+		$fee->set_amount( '5.00' );
+		$fee->set_total( '5.00' );
+
+		return $fee;
+	}
+
+	protected function shipping_line(): \WC_Order_Item_Shipping {
+		$shipping = new \WC_Order_Item_Shipping();
+		$shipping->set_method_title( 'Flat rate' );
+		$shipping->set_method_id( 'flat_rate' );
+		$shipping->set_total( '5.00' );
+
+		return $shipping;
+	}
+
+	public function test_void_delete_completed_sale_without_refund_capability_returns_403(): void {
+		// Arrange.
+		$order_id = $this->completed_sale();
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_delete( $order_id );
+
+		// Assert: refused, and the order is not trashed.
+		$this->assert_refused( $response, 'wcpos_refund_not_permitted', 'You are not allowed to refund sales.', $order_id, $revision, 'completed', 1 );
+	}
+
+	public function test_void_delete_open_sale_with_captured_row_without_refund_capability_returns_403(): void {
+		// Arrange: an open sale with a captured cash row staged on it.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		$captured = $this->cash_payment( '5.00' ) + array(
+			'status'       => 'captured',
+			'kind'         => 'cash',
+			'capture_mode' => 'manual',
+		);
+		Ledger_Seed::rows( wc_get_order( $order_id ), array( $captured ), false );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+		$rows     = Ledger::instance()->read( wc_get_order( $order_id ) );
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_delete( $order_id );
+
+		// Assert: refused, the order is not trashed and its ledger is untouched.
+		$this->assert_refused( $response, 'wcpos_refund_not_permitted', 'You are not allowed to refund sales.', $order_id, $revision, 'pos-open', 1 );
+		$this->assertSame( $rows, Ledger::instance()->read( wc_get_order( $order_id ) ) );
+	}
+
+	public function test_void_delete_completed_sale_with_both_capabilities_trashes(): void {
+		// Arrange.
+		$order_id = $this->completed_sale();
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::REFUND ) );
+
+		// Act.
+		$response = $this->push_delete( $order_id );
+		$data     = (array) $response->get_data(); // A delete answers with an object body.
+		$code     = $data['code'] ?? null;
+
+		// Assert: neither permission refuses it, and the sale is trashed.
+		$this->assertNotSame( 'wcpos_void_not_permitted', $code );
+		$this->assertNotSame( 'wcpos_refund_not_permitted', $code );
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'trash', wc_get_order( $order_id )->get_status() );
+	}
+
+	public function test_void_cancel_fee_only_sale_without_capability_returns_403(): void {
+		// Arrange: no product line, but a fee line makes it more than an empty cart.
+		$order_id = $this->make_order_with_only( $this->fee_line() );
+		$this->deny( Sale_Action_Guard::VOID );
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assert_refused( $response, 'wcpos_void_not_permitted', 'You are not allowed to void sales.', $order_id, $revision, 'pos-open', 0 );
+		$this->assertCount( 1, wc_get_order( $order_id )->get_items( 'fee' ) );
+	}
+
+	public function test_void_cancel_shipping_only_sale_without_capability_returns_403(): void {
+		// Arrange: no product line, but a shipping line makes it more than an empty cart.
+		$order_id = $this->make_order_with_only( $this->shipping_line() );
+		$this->deny( Sale_Action_Guard::VOID );
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assert_refused( $response, 'wcpos_void_not_permitted', 'You are not allowed to void sales.', $order_id, $revision, 'pos-open', 0 );
+		$this->assertCount( 1, wc_get_order( $order_id )->get_items( 'shipping' ) );
+	}
+
+	public function test_void_delete_fee_only_sale_without_capability_returns_403(): void {
+		// Arrange.
+		$order_id = $this->make_order_with_only( $this->fee_line() );
+		$this->deny( Sale_Action_Guard::VOID );
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_delete( $order_id );
+
+		// Assert: refused, and the order is not trashed.
+		$this->assert_refused( $response, 'wcpos_void_not_permitted', 'You are not allowed to void sales.', $order_id, $revision, 'pos-open', 0 );
+		$this->assertCount( 1, wc_get_order( $order_id )->get_items( 'fee' ) );
+	}
+
+	public function test_void_cancel_with_only_pending_row_without_refund_returns_403(): void {
+		// Arrange: a pending card leg may still take money, so it counts as money held.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		Ledger_Seed::rows( wc_get_order( $order_id ), array( $this->card_row( 'pending' ) ), false );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+		$status   = wc_get_order( $order_id )->get_status();
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assert_refused( $response, 'wcpos_refund_not_permitted', 'You are not allowed to refund sales.', $order_id, $revision, $status, 1 );
+	}
+
+	public function test_void_cancel_with_only_authorized_row_without_refund_returns_403(): void {
+		// Arrange: an authorized card leg holds money until it is captured or released.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		Ledger_Seed::rows( wc_get_order( $order_id ), array( $this->card_row( 'authorized' ) ), false );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+		$status   = wc_get_order( $order_id )->get_status();
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assert_refused( $response, 'wcpos_refund_not_permitted', 'You are not allowed to refund sales.', $order_id, $revision, $status, 1 );
 	}
 }
