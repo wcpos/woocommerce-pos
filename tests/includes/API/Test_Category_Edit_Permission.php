@@ -47,13 +47,19 @@ class Test_Category_Edit_Permission extends WCPOS_REST_Unit_Test_Case {
 
 	/**
 	 * Restore the role objects after a test that wrote Access.
+	 *
+	 * Access_Section::write() edits the in-memory $wp_roles and the wp_user_roles
+	 * option. The rollback restores only the option row, and the runtime cache
+	 * keeps the written value until the next setUp, so the roles are rebuilt
+	 * after the rollback from a flushed cache.
 	 */
 	public function tearDown(): void {
 		wp_delete_user( $this->cashier );
+		parent::tearDown();
+		self::flush_cache();
 		unset( $GLOBALS['wp_user_roles'] );
 		global $wp_roles;
 		$wp_roles = new \WP_Roles(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restoring role state after capability-mutation tests.
-		parent::tearDown();
 	}
 
 	/**
