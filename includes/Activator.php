@@ -1170,6 +1170,10 @@ class Activator {
 		}
 
 		if ( ! $this->acquire_db_upgrade_lock() ) {
+			// The holder grants on init, after a migration that may run for the lock's TTL: show the grant now.
+			if ( $role_caps_need_sync ) {
+				self::overlay_pending_grants();
+			}
 			return;
 		}
 
@@ -1450,6 +1454,45 @@ class Activator {
 					),
 				),
 			)
+		);
+	}
+
+	/**
+	 * Show a request that lost the upgrade lock the pending grant, in memory only: each introduced
+	 * capability not in the marker as read now, given through user_has_cap by the same two rules as
+	 * grant_introduced_capabilities(). A marked capability, or one with any value set, is left alone.
+	 */
+	private static function overlay_pending_grants(): void {
+		$marker  = (array) ( ( (array) get_option( 'woocommerce_pos_role_caps_synced', array() ) )['_introduced'] ?? array() );
+		$pending = array();
+		foreach ( Permission_Registry::entries() as $entry ) {
+			if ( ! isset( $marker[ $entry['capability'] ] ) && version_compare( $entry['introduced'], Permission_Registry::MARKER_BASELINE, '>=' ) ) {
+				$pending[] = $entry;
+			}
+		}
+		add_filter(
+			'user_has_cap',
+			static function ( $allcaps, $caps, $args, $user ) use ( $pending ) {
+				if ( ! \is_array( $allcaps ) || ! $user instanceof \WP_User ) {
+					return $allcaps;
+				}
+				foreach ( $pending as $entry ) {
+					if ( array_key_exists( $entry['capability'], $allcaps ) ) {
+						continue;
+					}
+					$eligible = self::user_takes_grant( (array) $user->caps, $allcaps, $entry );
+					foreach ( (array) $user->roles as $slug ) {
+						$role     = wp_roles()->get_role( $slug );
+						$eligible = $eligible || ( $role && self::role_takes_grant( $role, $entry ) );
+					}
+					if ( $eligible ) {
+						$allcaps[ $entry['capability'] ] = true;
+					}
+				}
+				return $allcaps;
+			},
+			10,
+			4
 		);
 	}
 

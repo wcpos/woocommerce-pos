@@ -866,6 +866,95 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertFalse( user_can( $user->ID, 'void_woocommerce_pos_sales' ) );
 	}
 
+	/** A request that loses the upgrade lock acts on the pending grant, in memory only. */
+	public function test_upgrade_lock_loser_sees_pending_grant_and_writes_nothing(): void {
+		// Arrange.
+		remove_all_actions( 'init' );
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$cashier = self::factory()->user->create( array( 'role' => 'cashier' ) );
+		$direct  = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$direct->add_cap( 'access_woocommerce_pos' );
+		$none = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_loser_cap' ) );
+		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
+		update_option( self::DB_VERSION_OPTION, '1.10.0' );
+		update_option( self::DB_UPGRADE_LOCK_OPTION, time(), false );
+		$before = $this->stored_grant_state( array( $cashier, $direct->ID, $none ) );
+
+		// Act.
+		$this->invoke_version_check( $activator );
+
+		// Assert.
+		$this->assertTrue( user_can( $cashier, 'wcpos_test_loser_cap' ) );
+		$this->assertTrue( user_can( $direct->ID, 'wcpos_test_loser_cap' ) );
+		$this->assertFalse( user_can( $none, 'wcpos_test_loser_cap' ) );
+		$this->assertSame( $before, $this->stored_grant_state( array( $cashier, $direct->ID, $none ) ) );
+		$this->assertFalse( has_action( 'init' ) );
+	}
+
+	/** A lock loser never resurrects a capability the marker records and the owner since removed. */
+	public function test_upgrade_lock_loser_does_not_overlay_a_capability_already_in_the_marker(): void {
+		// Arrange.
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$cashier = self::factory()->user->create( array( 'role' => 'cashier' ) );
+		$direct  = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$direct->add_cap( 'access_woocommerce_pos' );
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_marked_cap' ) );
+		$activator->single_activate( false, false );
+		get_role( 'cashier' )->remove_cap( 'wcpos_test_marked_cap' );
+		( new \WP_User( $direct->ID ) )->remove_cap( 'wcpos_test_marked_cap' );
+		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
+		update_option( self::DB_UPGRADE_LOCK_OPTION, time(), false );
+
+		// Act.
+		$this->invoke_version_check( $activator );
+
+		// Assert.
+		$this->assertFalse( user_can( $cashier, 'wcpos_test_marked_cap' ) );
+		$this->assertFalse( user_can( $direct->ID, 'wcpos_test_marked_cap' ) );
+	}
+
+	/** A lock loser applies the direct rule to the user's own capabilities, not to access a role gives. */
+	public function test_upgrade_lock_loser_does_not_overlay_a_role_held_source_as_a_direct_grant(): void {
+		// Arrange.
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$roled = $this->arrange_role_held_access_user();
+		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
+		update_option( self::DB_UPGRADE_LOCK_OPTION, time(), false );
+
+		// Act.
+		$this->invoke_version_check( $activator );
+
+		// Assert.
+		$this->assertFalse( user_can( $roled, 'wcpos_test_requires_cap' ) );
+	}
+
+	/** The request that wins the lock grants for real and adds no overlay, so a removal in the same request holds. */
+	public function test_upgrade_lock_winner_registers_no_overlay(): void {
+		// Arrange.
+		remove_all_actions( 'init' );
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$cashier = self::factory()->user->create( array( 'role' => 'cashier' ) );
+		$direct  = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$direct->add_cap( 'access_woocommerce_pos' );
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_winner_cap' ) );
+		update_option( self::DB_VERSION_OPTION, '1.10.0' );
+
+		// Act.
+		$this->invoke_version_check( $activator );
+		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
+		get_role( 'cashier' )->remove_cap( 'wcpos_test_winner_cap' );
+		( new \WP_User( $direct->ID ) )->remove_cap( 'wcpos_test_winner_cap' );
+
+		// Assert.
+		$this->assertFalse( user_can( $cashier, 'wcpos_test_winner_cap' ) );
+		$this->assertFalse( user_can( $direct->ID, 'wcpos_test_winner_cap' ) );
+	}
+
 	/**
 	 * Run the private version check.
 	 *
@@ -886,6 +975,24 @@ class Test_Activator extends WP_UnitTestCase {
 	 */
 	private static function own_caps( int $user_id ): array {
 		return ( new \WP_User( $user_id ) )->caps;
+	}
+
+	/**
+	 * Raw stored rows a grant would write: roles, marker and the users' capabilities.
+	 *
+	 * @param int[] $user_ids Users to read.
+	 * @return string[]
+	 */
+	private function stored_grant_state( array $user_ids ): array {
+		global $wpdb;
+		$state = array();
+		foreach ( array( wp_roles()->role_key, self::ROLE_CAPS_SYNCED_OPTION ) as $option ) {
+			$state[ $option ] = (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $option ) );
+		}
+		foreach ( $user_ids as $user_id ) {
+			$state[ 'user_' . $user_id ] = (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s", $user_id, $wpdb->get_blog_prefix() . 'capabilities' ) );
+		}
+		return $state;
 	}
 
 	/**
