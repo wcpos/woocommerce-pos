@@ -445,6 +445,79 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( HOUR_IN_SECONDS, $refresh->exp - $refresh->iat );
 	}
 
+	/** L3: a PIN access token lives at most 30 minutes, minted or refreshed, whatever the expiry filter says; a password one follows the filter. */
+	public function test_pin_ceiling_access_lifetime_capped_at_thirty_minutes(): void {
+		$month = static function ( $expire, $issued_at ) {
+			return $issued_at + 30 * DAY_IN_SECONDS;
+		};
+		add_filter( 'wcpos_jwt_access_token_expire', $month, 10, 2 );
+		$auth = AuthService::instance();
+
+		$data      = $this->pin_session( $this->admin );
+		$pin       = $auth->validate_token( $data['access_token'], 'access' );
+		$refreshed = $auth->refresh_access_token( $data['refresh_token'] );
+		$this->sign_out();
+		$pwd = $auth->validate_token( $auth->generate_token_pair( $this->admin )['access_token'], 'access' );
+
+		remove_filter( 'wcpos_jwt_access_token_expire', $month, 10 );
+		$this->assertSame( 'pin', $pin->amr ?? null );
+		$this->assertLessThanOrEqual( 30 * MINUTE_IN_SECONDS, $pin->exp - $pin->iat );
+		$this->assertSame( $pin->exp, (int) $data['expires_at'] );
+		$this->assertIsArray( $refreshed );
+		$again = $auth->validate_token( $refreshed['access_token'], 'access' );
+		$this->assertLessThanOrEqual( 30 * MINUTE_IN_SECONDS, $again->exp - $again->iat );
+		$this->assertSame( 30 * DAY_IN_SECONDS, $pwd->exp - $pwd->iat );
+	}
+
+	/** L4: a before-sign filter can neither unlink a PIN access token from its 12-hour session nor stretch it. */
+	public function test_pin_ceiling_before_sign_filter_cannot_drop_refresh_jti(): void {
+		$unlink = static function ( $payload ) {
+			$payload = (array) $payload;
+			unset( $payload['refresh_jti'] );
+			$payload['exp'] = $payload['iat'] + 30 * DAY_IN_SECONDS;
+
+			return $payload;
+		};
+		add_filter( 'wcpos_jwt_access_token_before_sign', $unlink );
+
+		$data = $this->pin_session( $this->admin );
+
+		remove_filter( 'wcpos_jwt_access_token_before_sign', $unlink );
+		$auth   = AuthService::instance();
+		$access = $auth->validate_token( $data['access_token'], 'access' );
+		$this->assertSame( $auth->validate_token( $data['refresh_token'], 'refresh' )->jti, $access->refresh_jti ?? null );
+		$this->assertLessThanOrEqual( 30 * MINUTE_IN_SECONDS, $access->exp - $access->iat );
+	}
+
+	/** L5: once its registry entry has run out, the refresh route refuses a PIN refresh token whose JWT is still valid. */
+	public function test_pin_ceiling_refresh_route_refuses_expired_registry_entry(): void {
+		$data = $this->pin_session( $this->admin );
+		$auth = AuthService::instance();
+		$jti  = $auth->validate_token( $data['refresh_token'], 'refresh' )->jti;
+		$row  = get_user_meta( $this->admin->ID, Session_Registry::META_KEY, true );
+		$row[ $jti ]['expires'] = time() - 1;
+		update_user_meta( $this->admin->ID, Session_Registry::META_KEY, $row );
+		$this->sign_out();
+		$this->assertNotWPError( $auth->validate_token( $data['refresh_token'], 'refresh' ) );
+
+		$request = $this->wp_rest_post_request( '/wcpos/v2/auth/refresh' );
+		$request->set_body_params( array( 'refresh_token' => $data['refresh_token'] ) );
+		$response = $this->server->dispatch( $request );
+
+		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( 'Refresh token has been revoked', $response->get_data()['error_description'] );
+	}
+
+	/** A1b: `edit_users` on one's own id is a self edit, refused under a PIN; on a customer it stands. */
+	public function test_pin_ceiling_edit_users_on_self_refused(): void {
+		$customer = self::factory()->user->create( array( 'role' => 'customer' ) );
+
+		$this->pin_session( $this->admin );
+
+		$this->assertFalse( current_user_can( 'edit_users', $this->admin->ID ) );
+		$this->assertTrue( current_user_can( 'edit_users', $customer ) );
+	}
+
 	/** A1: no application password from a PIN session. */
 	public function test_pin_ceiling_application_password_refused_for_pin_allowed_for_password(): void {
 		add_filter( 'wp_is_application_passwords_available', '__return_true' );

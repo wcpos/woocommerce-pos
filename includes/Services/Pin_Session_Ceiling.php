@@ -125,7 +125,8 @@ final class Pin_Session_Ceiling {
 		if ( ! \is_array( $caps ) || ! self::active_for( (int) $user_id ) ) {
 			return $caps;
 		}
-		$self_edit = 'edit_user' === $cap && isset( $args[0] ) && (int) $args[0] === (int) $user_id;
+		// `edit_users` on one's own id is how WooCommerce's REST checks a self edit.
+		$self_edit = \in_array( $cap, array( 'edit_user', 'edit_users' ), true ) && isset( $args[0] ) && (int) $args[0] === (int) $user_id;
 		if ( $self_edit || \in_array( $cap, self::ALWAYS_DENIED, true ) || array() !== array_diff( $caps, self::capabilities() ) ) {
 			$caps[] = 'do_not_allow';
 		}

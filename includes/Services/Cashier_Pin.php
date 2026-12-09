@@ -179,11 +179,17 @@ final class Cashier_Pin {
 	 * @return bool Whether the PIN is now turned off.
 	 */
 	public static function record_failure( int $user_id ): bool {
+		global $wpdb;
 		if ( $user_id < 1 ) {
 			return false;
 		}
-		$failures = 1 + (int) get_user_meta( $user_id, self::FAILURES_META_KEY, true );
-		update_user_meta( $user_id, self::FAILURES_META_KEY, $failures );
+		// One SQL increment, then a read past the object cache: parallel wrong PINs each count,
+		// though each primed the cache before its slow verify (#2998). Two parallel first
+		// failures can both add a row; every increment hits every row, so the highest is the count.
+		add_user_meta( $user_id, self::FAILURES_META_KEY, 0, true );
+		$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->usermeta} SET meta_value = meta_value + 1 WHERE user_id = %d AND meta_key = %s", $user_id, self::FAILURES_META_KEY ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Atomic increment; the cache is cleared below.
+		wp_cache_delete( $user_id, 'user_meta' );
+		$failures = self::stored_int( $user_id, self::FAILURES_META_KEY );
 		if ( $failures < self::MAX_CONSECUTIVE_FAILURES ) {
 			return false;
 		}
@@ -210,7 +216,19 @@ final class Cashier_Pin {
 	 * @param int $user_id User ID.
 	 */
 	public static function is_disabled( int $user_id ): bool {
-		return $user_id > 0 && (int) get_user_meta( $user_id, self::DISABLED_META_KEY, true ) > 0;
+		return $user_id > 0 && self::stored_int( $user_id, self::DISABLED_META_KEY ) > 0;
+	}
+
+	/**
+	 * A counter key read past the object cache, which a parallel request may have left stale.
+	 *
+	 * @param int    $user_id User ID.
+	 * @param string $key     Meta key.
+	 */
+	private static function stored_int( int $user_id, string $key ): int {
+		global $wpdb;
+
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT MAX(CAST(meta_value AS UNSIGNED)) FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s", $user_id, $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Deliberately uncached, see above.
 	}
 
 	/**

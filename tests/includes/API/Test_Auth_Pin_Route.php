@@ -340,6 +340,29 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $count, count( $auth->get_user_sessions( $this->target->ID ) ) );
 	}
 
+	/** C3b: failures a parallel request wrote after this one primed its cache still count, so the 10th turns the PIN off. */
+	public function test_pin_route_failure_count_ignores_stale_cache(): void {
+		global $wpdb;
+		$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
+		$stored = function () use ( $wpdb ) {
+			return $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s", $this->target->ID, Cashier_Pin::FAILURES_META_KEY ) );
+		};
+		$this->assertSame( '1', $stored() );
+		get_user_meta( $this->target->ID ); // Prime the cache, as has_pin() does before the slow verify.
+		$where = array(
+			'user_id'  => $this->target->ID,
+			'meta_key' => Cashier_Pin::FAILURES_META_KEY, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- One user's row.
+		);
+		$wpdb->update( $wpdb->usermeta, array( 'meta_value' => '9' ), $where ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- The parallel request's write.
+		$this->assertSame( '1', get_user_meta( $this->target->ID, Cashier_Pin::FAILURES_META_KEY, true ) );
+
+		$response = $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN );
+
+		$this->assert_error( 423, 'wcpos_pin_disabled', $response );
+		$this->assertSame( '10', $stored() );
+		$this->assertTrue( Cashier_Pin::is_disabled( $this->target->ID ) );
+	}
+
 	/** C4: a password sign-in's user data carries no PIN verifier while the PIN is off. */
 	public function test_pin_route_disabled_pin_has_no_verifier(): void {
 		$this->disable_pin( $this->target->ID );

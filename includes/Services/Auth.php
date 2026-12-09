@@ -32,6 +32,9 @@ class Auth {
 	 */
 	private const PIN_REFRESH_TTL = 12 * HOUR_IN_SECONDS;
 
+	/** Longest life of a PIN-minted access token, whatever a filter asks for (#2998). */
+	private const PIN_ACCESS_TTL = 30 * MINUTE_IN_SECONDS;
+
 	/** The `amr` claim value, and the session registry `auth` value, of a PIN-minted session. */
 	private const PIN_MARK = 'pin';
 
@@ -516,7 +519,21 @@ class Auth {
 		$payload = apply_filters( 'wcpos_jwt_access_token_before_sign', $token, $user );
 		$payload = apply_filters_deprecated( 'woocommerce_pos_jwt_access_token_before_sign', array( $payload, $user ), '2.0.0', 'wcpos_jwt_access_token_before_sign' );
 		if ( $pin ) {
+			// After every filter: the mark, 30 minutes at most, and the link to the 12-hour
+			// session, which validate_token() needs to check the session is still live.
+			if ( '' === $refresh_jti ) {
+				return new WP_Error( 'woocommerce_pos_auth_session_not_stored', __( 'The sign-in could not be saved, please try again.', 'woocommerce-pos' ), array( 'status' => 503 ) );
+			}
 			$payload = $this->mark_pin_payload( $payload );
+			$exp     = $this->get_payload_claim( $payload, 'exp' );
+			$exp     = min( null === $exp ? $expire : (int) $exp, $issued_at + self::PIN_ACCESS_TTL );
+			if ( \is_object( $payload ) ) {
+				$payload->exp         = $exp;
+				$payload->refresh_jti = $refresh_jti;
+			} else {
+				$payload['exp']         = $exp;
+				$payload['refresh_jti'] = $refresh_jti;
+			}
 		}
 		$token = JWT::encode( $payload, $this->get_secret_key(), 'HS256' );
 
