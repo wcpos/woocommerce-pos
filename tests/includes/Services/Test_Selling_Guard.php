@@ -211,6 +211,8 @@ class Test_Selling_Guard extends WP_UnitTestCase {
 	/** A tax-status change moves the ex-tax subtotal in a tax-inclusive store: that is the tax judge's. */
 	public function test_judge_prices_skips_the_subtotal_check_when_the_line_tax_changes(): void {
 		// Arrange.
+		update_option( 'woocommerce_calc_taxes', 'yes' );
+		update_option( 'woocommerce_prices_include_tax', 'yes' );
 		list( $order, $item_id ) = $this->stored_order();
 		$this->deny( 'edit_woocommerce_pos_prices' );
 		$forward = array(
@@ -316,5 +318,44 @@ class Test_Selling_Guard extends WP_UnitTestCase {
 			),
 			array_column( $judged['forward']['meta_data'], 'value', 'key' )
 		);
+	}
+
+	/** The reference filter is told the store a create names in `_pos_store`. */
+	public function test_judge_prices_passes_the_create_store_to_the_reference_filter(): void {
+		// Arrange.
+		$product = ProductHelper::create_simple_product();
+		$stores  = array();
+		$capture = static function ( $ref, $product, $store_id ) use ( &$stores ) {
+			$stores[] = $store_id;
+			return $ref;
+		};
+		add_filter( 'wcpos_selling_reference', $capture, 10, 3 );
+		$this->deny( 'edit_woocommerce_pos_prices' );
+		$forward = array(
+			'line_items' => array(
+				array(
+					'product_id' => $product->get_id(),
+					'quantity'   => 1,
+					'meta_data'  => array( $this->pos_entry( (string) $product->get_price(), (string) $product->get_regular_price() ) ),
+				),
+			),
+			'meta_data'  => array(
+				array(
+					'key'   => '_pos_store',
+					'value' => '42',
+				),
+			),
+		);
+
+		// Act.
+		try {
+			$judged = Selling_Guard::judge_prices( null, $forward, false );
+		} finally {
+			remove_filter( 'wcpos_selling_reference', $capture, 10 );
+		}
+
+		// Assert.
+		$this->assertSame( array(), $judged['refused'] );
+		$this->assertSame( array( 42 ), array_values( array_unique( $stores ) ) );
 	}
 }
