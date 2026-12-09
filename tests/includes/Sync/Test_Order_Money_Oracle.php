@@ -63,10 +63,12 @@ class Test_Order_Money_Oracle extends Sync_REST_Store_Test_Case {
 	}
 
 	/**
-	 * Restore the store settings changed by the test.
+	 * Restore the store settings changed by the test, after the parent's rollback so the
+	 * restore is not itself rolled back (the settings were written before the transaction).
 	 */
 	public function tearDown(): void {
 		unset( $_SERVER['HTTP_X_WCPOS'] );
+		parent::tearDown();
 		foreach ( $this->previous_options as $name => $value ) {
 			if ( null === $value ) {
 				delete_option( $name );
@@ -74,7 +76,6 @@ class Test_Order_Money_Oracle extends Sync_REST_Store_Test_Case {
 				update_option( $name, $value );
 			}
 		}
-		parent::tearDown();
 	}
 
 	/**
