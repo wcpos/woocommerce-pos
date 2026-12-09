@@ -1,6 +1,6 @@
 <?php
 /**
- * Cashier PIN verify route: POST /wcpos/v1/auth/pin (roadmap#634).
+ * Cashier PIN verify route: POST /wcpos/v2/auth/pin (roadmap#634).
  *
  * @package WCPOS\WooCommercePOS\Tests\API
  */
@@ -99,7 +99,7 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 	/** No auth is 401, a caller without POS access is 403, and neither counts an attempt. */
 	public function test_pin_route_requires_authenticated_pos_caller(): void {
 		wp_set_current_user( 0 );
-		$request = $this->wp_rest_post_request( '/wcpos/v1/auth/pin' );
+		$request = $this->wp_rest_post_request( '/wcpos/v2/auth/pin' );
 		$request->set_body_params(
 			array(
 				'user_id' => $this->target->ID,
@@ -339,7 +339,7 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 		global $current_user;
 		$current_user = null; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Re-run token auth for this request.
 
-		$request = $this->wp_rest_post_request( '/wcpos/v1/auth/pin' );
+		$request = $this->wp_rest_post_request( '/wcpos/v2/auth/pin' );
 		$request->set_header( 'Content-Type', 'application/json' );
 		$request->set_body(
 			(string) wp_json_encode(
