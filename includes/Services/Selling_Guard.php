@@ -81,13 +81,14 @@ final class Selling_Guard {
 	public static function judge_prices( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
 		$refused = array();
 		$store   = self::store_id( $stored, $create_store );
+		$coupons = ! empty( $forward['coupon_lines'] ) || ( null !== $stored && array() !== $stored->get_coupons() );
 		foreach ( current_user_can( self::PRICES ) && current_user_can( self::DISCOUNTS ) ? array() : (array) ( $forward['line_items'] ?? array() ) as $i => $line ) {
 			$view = self::line_view( $stored, $line, $store );
 			$ref  = null !== $view && $view['pid'] > 0 ? self::reference( $view ) : null;
 			if ( null === $view || $view['pid'] <= 0 || ( null === $view['item'] && null === $ref ) ) {
 				continue;
 			}
-			$missing  = array_filter( array_keys( self::price_needs( $view, $line, $ref, false ) ), static fn( $cap ) => ! current_user_can( $cap ) );
+			$missing  = array_filter( array_keys( self::price_needs( $view, $line, $ref, false, $coupons ) ), static fn( $cap ) => ! current_user_can( $cap ) );
 			$refused += array_fill_keys( $missing, true );
 			if ( $missing && ! $paid ) {
 				$forward['line_items'][ $i ] = self::restore_line( $line, $view, $ref, array() );
@@ -411,8 +412,9 @@ final class Selling_Guard {
 	 * @param array      $line Pushed line.
 	 * @param array|null $ref  Reference price and regular price.
 	 * @param bool       $any  Whether any change counts.
+	 * @param bool       $coupons Whether the sale carries coupons (then a new line's total holds their share).
 	 */
-	private static function price_needs( array $view, array $line, ?array $ref, bool $any ): array {
+	private static function price_needs( array $view, array $line, ?array $ref, bool $any, bool $coupons = true ): array {
 		$needs   = array();
 		$fall    = null !== $view['item'] ? $view['kept'] : null;
 		$price   = $view['push']['price'] ?? $fall['price'] ?? null;
@@ -434,7 +436,28 @@ final class Selling_Guard {
 				$needs[ 1 === $moved || $any ? self::PRICES : self::DISCOUNTS ] = true;
 			}
 		}
+		// A new line's money against what wc/v3 sets at its pos_data price (else the reference); a coupon's share sits in the total, so then only the subtotal.
+		$model = null === $view['item'] && null !== $ref && is_numeric( $price ?? $ref[0] ) && ! ( wc_prices_include_tax() && self::tax_moved( $view, $line ) ) ? self::new_line_money( $view, $line, $price ?? $ref[0] ) : null;
+		foreach ( null === $model ? array() : ( $coupons ? array( 'subtotal' ) : array( 'subtotal', 'total' ) ) as $field ) {
+			$moved = self::cmp( $line[ $field ] ?? $model, $model );
+			// The app derives a tax-inclusive line's ex-tax money with its own float maths at six decimals: a tie can round one minor unit off WooCommerce's.
+			if ( null !== $moved && 0 !== $moved && ! ( wc_prices_include_tax() && abs( Money::minor( $line[ $field ] ) - Money::minor( $model ) ) <= 1 ) ) {
+				$needs[ 1 === $moved || $any ? self::PRICES : self::DISCOUNTS ] = true;
+			}
+		}
 		return $needs;
+	}
+
+	/**
+	 * What wc/v3 sets as a new line's subtotal at $price: wc_get_price_excluding_tax() at the pushed quantity (default 1).
+	 *
+	 * @param array      $view  Line view.
+	 * @param array      $line  Pushed line.
+	 * @param int|string $price Unit price.
+	 */
+	private static function new_line_money( array $view, array $line, $price ): ?string {
+		$product = self::product( $view );
+		return null === $product ? null : wc_format_decimal( wc_get_price_excluding_tax( $product, array_combine( array( 'qty', 'price' ), array( is_numeric( $line['quantity'] ?? null ) ? (float) $line['quantity'] : 1, $price ) ) ) );
 	}
 
 	/**
@@ -495,8 +518,7 @@ final class Selling_Guard {
 				$line[ $field ] = $pushed_qty === $stored_qty || $stored_qty <= 0 ? (string) $amount : wc_format_decimal( (float) $amount * $pushed_qty / $stored_qty );
 			}
 		} elseif ( null !== $ref && null !== self::product( $view ) ) {
-			$qty              = is_numeric( $line['quantity'] ?? null ) ? (float) $line['quantity'] : 1;
-			$line['subtotal'] = wc_format_decimal( wc_get_price_excluding_tax( self::product( $view ), array_combine( array( 'qty', 'price' ), array( $qty, $ref[0] ) ) ) );
+			$line['subtotal'] = self::new_line_money( $view, $line, $ref[0] );
 			$line['total']    = $line['subtotal'];
 		}
 		$set += null === $ref ? array() : array_combine( array( 'price', 'regular_price' ), $ref );
