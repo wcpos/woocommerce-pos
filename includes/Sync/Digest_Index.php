@@ -706,7 +706,7 @@ final class Digest_Index {
 
 		// Same-formula invariant: the current side must digest identically to the stored side.
 		$this->raise_group_concat_max_len();
-		if ( '' !== $cur_scope ) {
+		if ( '' !== $cur_scope . $d_scope ) {
 			$wpdb->last_error = '';
 		}
 		$rows = $wpdb->get_results(
@@ -731,7 +731,7 @@ final class Digest_Index {
 			),
 			ARRAY_A
 		);
-		self::fail_on_scope_error( $cur_scope );
+		self::fail_on_scope_error( $cur_scope . $d_scope );
 
 		return array_map(
 			static function ( array $row ): array {
