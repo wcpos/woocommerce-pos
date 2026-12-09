@@ -812,19 +812,28 @@ class Order_Writer extends Null_Writer {
 	 *
 	 * The forward's address fields and stamped basis are applied to an unsaved clone, and the
 	 * clone's taxable location (the `woocommerce_order_get_tax_location` filter included) is
-	 * compared with the order's.
+	 * compared with the order's. The probe applies every forwarded basis entry the way wc/v3
+	 * will, by id or by key, so a basis row renamed by id or sent without a value is seen.
 	 *
 	 * @param \WC_Order $order   The order read under the order lock.
 	 * @param array     $forward The forwarded update payload.
 	 */
 	private function tax_location_moves( \WC_Order $order, array $forward ): bool {
-		$basis = null;
-		foreach ( is_array( $forward['meta_data'] ?? null ) ? $forward['meta_data'] : array() as $entry ) {
-			if ( is_array( $entry ) && '_woocommerce_pos_tax_based_on' === ( $entry['key'] ?? '' ) && array_key_exists( 'value', $entry ) ) {
-				$basis = is_scalar( $entry['value'] ) ? (string) $entry['value'] : '';
+		$basis_ids = array();
+		foreach ( $order->get_meta_data() as $meta ) {
+			if ( '_woocommerce_pos_tax_based_on' === $meta->key ) {
+				$basis_ids[] = (int) $meta->id;
 			}
 		}
-		if ( ! is_array( $forward['billing'] ?? null ) && ! is_array( $forward['shipping'] ?? null ) && null === $basis ) {
+		$basis = array();
+		foreach ( is_array( $forward['meta_data'] ?? null ) ? $forward['meta_data'] : array() as $entry ) {
+			$id    = is_array( $entry ) && isset( $entry['id'] ) && is_numeric( $entry['id'] ) ? (int) $entry['id'] : ''; // The id wc/v3 uses: its schema casts a numeric string.
+			$by_id = '' !== $id && in_array( $id, $basis_ids, true );
+			if ( is_array( $entry ) && ( '_woocommerce_pos_tax_based_on' === ( $entry['key'] ?? '' ) || $by_id ) ) {
+				$basis[] = array( $entry['key'] ?? null, $entry['value'] ?? null, $id );
+			}
+		}
+		if ( ! is_array( $forward['billing'] ?? null ) && ! is_array( $forward['shipping'] ?? null ) && array() === $basis ) {
 			return false;
 		}
 		$probe = clone $order;
@@ -836,9 +845,13 @@ class Order_Writer extends Null_Writer {
 				}
 			}
 		}
-		if ( null !== $basis ) {
+		if ( array() !== $basis ) {
 			$probe->read_meta_data( true ); // The clone shares WC_Meta_Data objects with $order; re-read so the update touches only the probe.
-			$probe->update_meta_data( '_woocommerce_pos_tax_based_on', $basis );
+			foreach ( $basis as list( $key, $value, $id ) ) {
+				if ( is_string( $key ) ) {
+					$probe->update_meta_data( $key, $value, $id ); // As wc/v3 applies it: by id when the id names a row, else by key.
+				}
+			}
 		}
 		return $order->get_taxable_location() !== $probe->get_taxable_location();
 	}
