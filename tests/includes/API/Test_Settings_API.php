@@ -1501,4 +1501,34 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 			$this->assertSame( 400, $this->post_settings( $route, $patch )->get_status(), wp_json_encode( $patch ) );
 		}
 	}
+
+	/**
+	 * An unknown Lock the till value, or a non-boolean Cashier PINs, is a 400 on
+	 * the v2 checkout route and leaves the stored value as it was.
+	 */
+	public function test_checkout_section_lock_after_rejects_unknown_value_on_the_route(): void {
+		$route = '/wcpos/v2/settings/checkout';
+		$this->assertSame(
+			200,
+			$this->post_settings(
+				$route,
+				array(
+					'till_cashier_pins' => true,
+					'till_lock_after'   => '5',
+				)
+			)->get_status()
+		);
+
+		foreach ( array( array( 'till_lock_after' => 'forever' ), array( 'till_lock_after' => '10' ), array( 'till_lock_after' => 5 ), array( 'till_cashier_pins' => 'yes' ) ) as $patch ) {
+			$request = $this->wp_rest_post_request( $route );
+			$request->set_header( 'Content-Type', 'application/json' );
+			$request->set_body( wp_json_encode( $patch ) );
+
+			$this->assertSame( 400, $this->server->dispatch( $request )->get_status(), wp_json_encode( $patch ) );
+		}
+
+		$stored = get_option( 'woocommerce_pos_settings_checkout' );
+		$this->assertTrue( $stored['till_cashier_pins'] );
+		$this->assertSame( '5', $stored['till_lock_after'] );
+	}
 }

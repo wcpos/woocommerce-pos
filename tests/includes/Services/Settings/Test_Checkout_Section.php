@@ -7,6 +7,7 @@
 
 namespace WCPOS\WooCommercePOS\Tests\Services\Settings;
 
+use WCPOS\WooCommercePOS\Services\Settings;
 use WCPOS\WooCommercePOS\Services\Settings\Checkout_Section;
 use WP_UnitTestCase;
 
@@ -243,5 +244,83 @@ class Test_Checkout_Section extends WP_UnitTestCase {
 		$stored = get_option( 'woocommerce_pos_settings_checkout' );
 		$this->assertArrayNotHasKey( 'colour', $stored['till_locks'] );
 		$this->assertSame( array_keys( Checkout_Section::till_lock_defaults() ), array_keys( $stored['till_locks'] ) );
+	}
+
+	/**
+	 * Cashier PINs start off and the till never locks, so a store that has not
+	 * opted in changes nothing (roadmap#634).
+	 */
+	public function test_checkout_section_cashier_pins_defaults_off_and_lock_after_never(): void {
+		$settings = ( new Checkout_Section() )->read();
+		$till     = Settings::instance()->till_settings();
+
+		$this->assertFalse( $settings['till_cashier_pins'] );
+		$this->assertSame( 'never', $settings['till_lock_after'] );
+		$this->assertFalse( $till['till_cashier_pins'] );
+		$this->assertSame( 'never', $till['till_lock_after'] );
+		$this->assertArrayNotHasKey( 'cashier_pins', Checkout_Section::till_lock_defaults() );
+		$this->assertArrayNotHasKey( 'lock_after', Checkout_Section::till_lock_defaults() );
+	}
+
+	/**
+	 * An unknown lock-after value is refused by the REST argument and falls back
+	 * to `never` on save; every listed value is kept.
+	 */
+	public function test_checkout_section_lock_after_rejects_unknown_value(): void {
+		$section  = new Checkout_Section();
+		$validate = $section->endpoint_args()['till_lock_after']['validate_callback'];
+
+		foreach ( array( 'never', 'after_sale', '1', '5', '15', '30' ) as $value ) {
+			$this->assertTrue( $validate( $value, null, 'till_lock_after' ), $value );
+			$section->write( array( 'till_lock_after' => $value ) );
+			$this->assertSame( $value, get_option( 'woocommerce_pos_settings_checkout' )['till_lock_after'], $value );
+		}
+		foreach ( array( 'forever', '10', '', 5, null, true ) as $value ) {
+			$this->assertFalse( $validate( $value, null, 'till_lock_after' ), wp_json_encode( $value ) );
+		}
+
+		foreach ( array( 'forever', '10', 5 ) as $value ) {
+			$section->write( array( 'till_lock_after' => $value ) );
+			$this->assertSame( 'never', get_option( 'woocommerce_pos_settings_checkout' )['till_lock_after'], wp_json_encode( $value ) );
+		}
+	}
+
+	/**
+	 * Cashier PINs is saved as a boolean and only a boolean passes the REST argument.
+	 */
+	public function test_checkout_section_cashier_pins_is_saved_as_boolean(): void {
+		$section  = new Checkout_Section();
+		$validate = $section->endpoint_args()['till_cashier_pins']['validate_callback'];
+
+		$this->assertTrue( $validate( true, null, 'till_cashier_pins' ) );
+		$this->assertTrue( $validate( false, null, 'till_cashier_pins' ) );
+		$this->assertFalse( $validate( '1', null, 'till_cashier_pins' ) );
+
+		$section->write( array( 'till_cashier_pins' => 'false' ) );
+		$this->assertFalse( get_option( 'woocommerce_pos_settings_checkout' )['till_cashier_pins'] );
+		$section->write( array( 'till_cashier_pins' => 1 ) );
+		$this->assertTrue( get_option( 'woocommerce_pos_settings_checkout' )['till_cashier_pins'] );
+	}
+
+	/** A null for either store value leaves the stored value unchanged. */
+	public function test_checkout_section_cashier_pins_and_lock_after_null_patch_keeps_stored_values(): void {
+		$section = new Checkout_Section();
+		$section->write(
+			array(
+				'till_cashier_pins' => true,
+				'till_lock_after'   => 'after_sale',
+			)
+		);
+
+		$merged = $section->merge(
+			$section->read(),
+			array(
+				'till_cashier_pins' => null,
+				'till_lock_after'   => null,
+			)
+		);
+
+		$this->assertTrue( $merged['till_cashier_pins'] );
+		$this->assertSame( 'after_sale', $merged['till_lock_after'] );
 	}
 }

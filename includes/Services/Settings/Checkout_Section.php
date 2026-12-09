@@ -67,7 +67,22 @@ class Checkout_Section extends Abstract_Section {
 			'till_auto_print_receipt' => false,
 			'till_quick_discounts'    => array( 5, 10, 15 ),
 			'till_locks'              => self::till_lock_defaults(),
+			// Cashier PINs and Lock the till (roadmap#634). Store-only: a cashier
+			// never overrides them, so they are not in till_locks. Off and `never`
+			// by default, so a store that has not opted in changes nothing.
+			'till_cashier_pins'       => false,
+			'till_lock_after'         => 'never',
 		);
+	}
+
+	/**
+	 * The Lock the till values, as the app reads them: never, after each sale,
+	 * or after this many idle minutes.
+	 *
+	 * @return string[]
+	 */
+	public static function till_lock_after_values(): array {
+		return array( 'never', 'after_sale', '1', '5', '15', '30' );
 	}
 
 	/**
@@ -97,7 +112,7 @@ class Checkout_Section extends Abstract_Section {
 	 */
 	public function merge( array $existing, array $patch ): array {
 		// WordPress skips validate_callback for null, so null leaves the stored value unchanged.
-		foreach ( array( 'till_auto_show_receipt', 'till_auto_print_receipt', 'till_quick_discounts', 'till_locks' ) as $key ) {
+		foreach ( array( 'till_auto_show_receipt', 'till_auto_print_receipt', 'till_quick_discounts', 'till_locks', 'till_cashier_pins', 'till_lock_after' ) as $key ) {
 			if ( ! isset( $patch[ $key ] ) ) {
 				unset( $patch[ $key ] );
 			}
@@ -163,6 +178,12 @@ class Checkout_Section extends Abstract_Section {
 				}
 			}
 			$settings['till_locks'] = $locks;
+		}
+		if ( \array_key_exists( 'till_cashier_pins', $settings ) ) {
+			$settings['till_cashier_pins'] = rest_sanitize_boolean( $settings['till_cashier_pins'] );
+		}
+		if ( \array_key_exists( 'till_lock_after', $settings ) && ! \in_array( $settings['till_lock_after'], self::till_lock_after_values(), true ) ) {
+			$settings['till_lock_after'] = 'never';
 		}
 
 		if ( \array_key_exists( 'order_status', $settings ) ) {
@@ -252,6 +273,16 @@ class Checkout_Section extends Abstract_Section {
 					}
 
 					return true;
+				},
+			),
+			'till_cashier_pins' => array(
+				'validate_callback' => function ( $param, $request, $key ) {
+					return \is_bool( $param );
+				},
+			),
+			'till_lock_after' => array(
+				'validate_callback' => function ( $param, $request, $key ) {
+					return \is_string( $param ) && \in_array( $param, self::till_lock_after_values(), true );
 				},
 			),
 		);

@@ -211,12 +211,20 @@ the star to the remaining 32-CPL space at render time.
     <col width="*">{{i18n.subtotal_excl_tax}}</col>
     <col width="12" align="right">{{totals.subtotal_excl_display}}</col>
   </row>
+  {{^totals.stored_value}}
   {{#totals.discount_total_excl}}
   <row>
     <col width="*">{{i18n.discount}}</col>
     <col width="12" align="right">-{{totals.discount_total_excl_display}}</col>
   </row>
   {{/totals.discount_total_excl}}
+  {{/totals.stored_value}}
+  {{#totals.stored_value.discount_total_excl}}
+  <row>
+    <col width="*">{{i18n.discount}}</col>
+    <col width="12" align="right">-{{totals.stored_value.discount_total_excl_display}}</col>
+  </row>
+  {{/totals.stored_value.discount_total_excl}}
   {{#totals.tax_total}}
   <row>
     <col width="*">{{i18n.total_excl}}</col>
