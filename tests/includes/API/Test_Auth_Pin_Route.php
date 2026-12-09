@@ -7,6 +7,7 @@
 
 namespace WCPOS\WooCommercePOS\Tests\API;
 
+use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Services\Auth as AuthService;
 use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WP_REST_Response;
@@ -64,6 +65,7 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 	public function tearDown(): void {
 		$this->clear_lockout_rows();
 		$_SERVER = $this->globals;
+		unset( $_COOKIE['wcpos_web_session_jti'] );
 		parent::tearDown();
 	}
 
@@ -229,6 +231,98 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertNull( $this->bucket_count( $this->account_bucket( $this->target->ID, self::PEER ) ) );
+	}
+
+	/** A success gives back its peer reservation, so the peer still has its full budget left. */
+	public function test_pin_route_success_releases_peer_reservation(): void {
+		$other = $this->pos_user();
+		$third = $this->pos_user();
+		Cashier_Pin::set( $other->ID, self::PIN, $this->user );
+		Cashier_Pin::set( $third->ID, self::PIN, $this->user );
+		$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
+
+		$response = $this->pin_as( $this->caller, $this->target->ID, self::PIN );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 1, $this->bucket_count( $this->peer_bucket( self::PEER ) ) );
+		$this->assertSame( 1, $this->bucket_count( $this->cashier_bucket( $this->target->ID ) ) );
+		// Nine more failures make ten from this peer; only the next attempt is locked.
+		$targets = array( $this->target->ID, $other->ID, $third->ID );
+		for ( $i = 0; $i < 9; $i++ ) {
+			$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $targets[ $i % 3 ], self::WRONG_PIN ) );
+		}
+		$this->assert_error( 429, 'wcpos_pin_locked', $this->pin_as( $this->caller, $third->ID, self::PIN ) );
+	}
+
+	/** An account lock gives back the peer and cashier reservations it made. */
+	public function test_pin_route_account_lock_releases_cashier_reservation(): void {
+		for ( $i = 0; $i < 5; $i++ ) {
+			$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, self::WRONG_PIN ) );
+		}
+
+		$response = $this->pin_as( $this->caller, $this->target->ID, self::PIN );
+
+		$this->assert_error( 429, 'wcpos_pin_locked', $response );
+		$this->assertSame( 5, $this->bucket_count( $this->peer_bucket( self::PEER ) ) );
+		$this->assertSame( 5, $this->bucket_count( $this->cashier_bucket( $this->target->ID ) ) );
+	}
+
+	/** A web-session cookie naming a live session of the target is neither read nor reused. */
+	public function test_pin_route_ignores_web_session_cookie_mints_new_session(): void {
+		$auth  = AuthService::instance();
+		$pair  = $auth->generate_token_pair( $this->target );
+		$jti   = $auth->validate_token( $pair['refresh_token'], 'refresh' )->jti;
+		$count = count( $auth->get_user_sessions( $this->target->ID ) );
+		$this->assertTrue( $auth->sessions()->is_live( $this->target->ID, $jti ) );
+		$_COOKIE['wcpos_web_session_jti'] = $jti;
+		$cookies                          = $_COOKIE;
+
+		$response = $this->pin_as( $this->caller, $this->target->ID, self::PIN );
+
+		$this->assertSame( 200, $response->get_status() );
+		$returned = $auth->validate_token( $response->get_data()['refresh_token'], 'refresh' );
+		$this->assertNotWPError( $returned );
+		$this->assertNotSame( $jti, $returned->jti );
+		$this->assertTrue( $auth->sessions()->is_live( $this->target->ID, $returned->jti ) );
+		$this->assertSame( $count + 1, count( $auth->get_user_sessions( $this->target->ID ) ) );
+		$this->assertSame( $cookies, $_COOKIE );
+	}
+
+	/** Refused, ok, forbidden and invalid outcomes are each logged with their code and never the PIN. */
+	public function test_pin_route_logs_outcome_codes_without_pin(): void {
+		$pin   = '7351';
+		$wrong = '8642';
+		$bad   = '7351a';
+		foreach ( array( $this->caller->ID, $this->target->ID ) as $id ) {
+			$this->assertStringNotContainsString( $pin, (string) $id );
+			$this->assertStringNotContainsString( $wrong, (string) $id );
+		}
+		$this->assertTrue( Cashier_Pin::set( $this->target->ID, $pin, $this->user ) );
+		$lines   = array();
+		$capture = function ( $should_log, $message ) use ( &$lines ) {
+			$lines[] = $message;
+
+			return false;
+		};
+		Logger::reset_dedup_state();
+		add_filter( 'wcpos_logging', $capture, 10, 2 );
+
+		$this->assert_error( 403, 'wcpos_pin_refused', $this->pin_as( $this->caller, $this->target->ID, $wrong ) );
+		$this->assertSame( 200, $this->pin_as( $this->caller, $this->target->ID, $pin )->get_status() );
+		$this->assert_error( 403, 'wcpos_pin_forbidden', $this->pin_as( $this->caller, 999999, $pin ) );
+		$this->assert_error( 400, 'wcpos_pin_invalid', $this->pin_as( $this->caller, $this->target->ID, $bad ) );
+		remove_filter( 'wcpos_logging', $capture, 10 );
+		Logger::reset_dedup_state();
+
+		$outcomes = array();
+		foreach ( $lines as $line ) {
+			$this->assertStringNotContainsString( $pin, $line );
+			$this->assertStringNotContainsString( $wrong, $line );
+			if ( preg_match( '/PIN sign-in by user \d+ for user \d+ at store \d+: (\S+)$/', $line, $match ) ) {
+				$outcomes[] = $match[1];
+			}
+		}
+		$this->assertSame( array( 'wcpos_pin_refused', 'ok', 'wcpos_pin_forbidden', 'wcpos_pin_invalid' ), $outcomes );
 	}
 
 	/**
