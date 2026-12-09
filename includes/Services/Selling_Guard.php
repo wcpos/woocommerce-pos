@@ -12,6 +12,8 @@ use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Payments\Contract\Descriptor_Builder;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Money;
+use WCPOS\WooCommercePOS\Services\Selling\Line_Port;
+use WCPOS\WooCommercePOS\Services\Selling\Tax_State;
 use WCPOS\WooCommercePOS\Services\Settings\Payment_Gateways_Section;
 use WCPOS\WooCommercePOS\Sync\Meta_Entry;
 use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
@@ -48,21 +50,30 @@ final class Selling_Guard {
 	private const POS_DATA = '_woocommerce_pos_data';
 
 	/**
-	 * Run every selling judge on the forward, in order (coupons, prices, custom lines, taxes),
-	 * each on the forward the previous one returned.
+	 * Refuse money that is not a plain decimal, then judge in two phases: Phase 1 judges tax and builds one Tax_State;
+	 * Phase 2 judges coupons, prices and custom lines at it, each on the forward the previous one returned.
 	 *
 	 * @param \WC_Order|null $stored  The order as stored before this push; null on create.
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
 	 * @param int            $create_store On a create, the till store the sale is stamped with (the forward's `_pos_store` is stripped).
-	 * @return array{forward: array, refused: list<array{permission: string, code: string, message: string, kept: bool}>}
+	 * @return array{forward: array, refused: list<array{permission: string, code: string, message: string, kept: bool}>}|\WP_Error
 	 */
-	public static function judge( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
+	public static function judge( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ) {
+		$invalid = self::invalid_money( $forward );
+		if ( null !== $invalid ) {
+			return $invalid;
+		}
+		$judged  = self::judge_taxes( $stored, $forward, $paid, $create_store );
+		$state   = $judged['state'];
 		$entries = array();
-		foreach ( array( 'judge_coupons', 'judge_prices', 'judge_custom_lines', 'judge_taxes' ) as $judge ) {
-			$judged  = self::$judge( $stored, $forward, $paid, $create_store );
+		foreach ( array( 'judge_coupons', 'judge_prices', 'judge_custom_lines', null ) as $judge ) {
 			$forward = $judged['forward'];
 			$entries = array_column( $judged['refused'], null, 'permission' ) + $entries;
+			$judged  = null === $judge ? null : self::$judge( $stored, $forward, $paid, $state, $create_store );
+			if ( is_wp_error( $judged ) ) {
+				return $judged;
+			}
 		}
 		return array(
 			'forward' => $forward,
@@ -76,22 +87,27 @@ final class Selling_Guard {
 	 * @param \WC_Order|null $stored  The stored order; null on create.
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 * @param Tax_State      $state   The sale's tax state (judge()).
 	 * @param int            $create_store The till store on a create (judge()).
+	 * @return array|\WP_Error A line whose net would move with its quantity (line_model()) is a 422 on an open sale.
 	 */
-	public static function judge_prices( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
+	public static function judge_prices( ?\WC_Order $stored, array $forward, bool $paid, Tax_State $state, int $create_store = 0 ) {
 		$refused = array();
 		$store   = self::store_id( $stored, $create_store );
 		$coupons = ! empty( $forward['coupon_lines'] ) || ( null !== $stored && array() !== $stored->get_coupons() );
 		$lines   = current_user_can( self::PRICES ) && current_user_can( self::DISCOUNTS ) ? array() : (array) ( $forward['line_items'] ?? array() );
-		$loc     = $lines && wc_prices_include_tax() ? self::tax_location( $stored, $forward, $create_store ) : array();
 		foreach ( $lines as $i => $line ) {
-			$view = self::line_view( $stored, $line, $store, $loc, self::exempt( $stored, $forward ) );
+			$view = self::line_view( $stored, $line, $store, $state );
 			$ref  = null !== $view && $view['pid'] > 0 ? self::reference( $view ) : null;
 			if ( null === $view || $view['pid'] <= 0 || ( null === $view['item'] && null === $ref ) ) {
 				continue;
 			}
-			$missing  = array_filter( array_keys( self::price_needs( $view, $line, $ref, false, $coupons ) ), static fn( $cap ) => ! current_user_can( $cap ) );
+			$needs    = self::price_needs( $view, $line, $ref, false, $coupons );
+			$missing  = array_filter( array_keys( $needs ), static fn( $cap ) => ! current_user_can( $cap ) );
 			$refused += array_fill_keys( $missing, true );
+			if ( $missing && ! $paid && in_array( 'w1', array_intersect_key( $needs, array_flip( $missing ) ), true ) ) {
+				return self::net_changed( $line );
+			}
 			if ( $missing && ! $paid ) {
 				$forward['line_items'][ $i ] = self::restore_line( $line, $view, $ref, array() );
 				$forward                     = self::remove_rebound( $forward, $view );
@@ -106,24 +122,29 @@ final class Selling_Guard {
 	 * @param \WC_Order|null $stored  The stored order; null on create.
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 * @param Tax_State      $state   The sale's tax state (judge()).
 	 * @param int            $create_store The till store on a create (judge()).
+	 * @return array|\WP_Error As judge_prices().
 	 */
-	public static function judge_custom_lines( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
+	public static function judge_custom_lines( ?\WC_Order $stored, array $forward, bool $paid, Tax_State $state, int $create_store = 0 ) {
 		$refused = false;
 		$store   = self::store_id( $stored, $create_store );
 		// The app writes one cash rounding fee per sale, on the leg that settles it: count the stored ones the push keeps.
 		$gone    = array_map( 'intval', array_column( array_filter( (array) ( $forward['fee_lines'] ?? array() ), static fn( $line ) => is_array( $line ) && self::is_removal( 'fee_lines', $line ) ), 'id' ) );
 		$rounds  = $stored ? count( array_filter( $stored->get_fees(), static fn( $fee ) => ! in_array( $fee->get_id(), $gone, true ) && is_array( ( (array) Meta_Normalizer::decode_to_array( $fee->get_meta( self::POS_DATA ) ) )['rounding'] ?? null ) ) ) : 0;
-		$loc     = wc_prices_include_tax() && ! empty( $forward['line_items'] ) && ! current_user_can( self::CUSTOM_LINES ) ? self::tax_location( $stored, $forward, $create_store ) : array();
 		foreach ( current_user_can( self::CUSTOM_LINES ) ? array() : array( 'line_items', 'fee_lines', 'shipping_lines' ) as $key ) {
 			foreach ( (array) ( $forward[ $key ] ?? array() ) as $i => $line ) {
 				if ( 'line_items' === $key ) {
-					$view = self::line_view( $stored, $line, $store, $loc, self::exempt( $stored, $forward ) );
-					$item = $view['item'] ?? null;
-					$ref  = null !== $item ? self::reference( $view ) : null;
+					$view  = self::line_view( $stored, $line, $store, $state );
+					$item  = $view['item'] ?? null;
+					$ref   = null !== $item ? self::reference( $view ) : null;
+					$needs = null !== $item && 0 === $view['pid'] ? self::price_needs( $view, $line, $ref, true ) : array();
 					// A new line naming a product that does not resolve is stored by wc/v3 as a custom item.
-					if ( null === $view || ( 0 !== $view['pid'] && ( null !== $item || null !== self::product( $view ) ) ) || ( null !== $item && ! self::price_needs( $view, $line, $ref, true ) ) ) {
+					if ( null === $view || ( 0 !== $view['pid'] && ( null !== $item || null !== self::product( $view ) ) ) || ( null !== $item && ! $needs ) ) {
 						continue;
+					}
+					if ( ! $paid && in_array( 'w1', $needs, true ) ) {
+						return self::net_changed( $line );
 					}
 				} elseif ( ! is_array( $line ) || self::is_removal( $key, $line ) ) {
 					continue;
@@ -131,7 +152,7 @@ final class Selling_Guard {
 					$item = self::stored_item( $stored, $line, 'fee_lines' === $key ? \WC_Order_Item_Fee::class : \WC_Order_Item_Shipping::class );
 					// The stored tip fee is the payment ledger's line, not a cashier's (decision Q5).
 					if ( null !== $item && ( '' !== (string) $item->get_meta( Ledger::TIP_FEE_META_KEY )
-						|| 0 === ( self::cmp( $line['total'] ?? $item->get_total(), $item->get_total() ) ?? 0 ) ) ) {
+						|| 0 === self::cmp( $line['total'] ?? $item->get_total(), $item->get_total() ) ) ) {
 						continue;
 					}
 					if ( null === $item && 'fee_lines' === $key && self::is_cash_rounding_fee( $line ) && 1 === ++$rounds ) {
@@ -164,30 +185,14 @@ final class Selling_Guard {
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
 	 * @param int            $create_store The till store on a create (judge()).
+	 * @return array Result as judge(), with `state`: the sale's Tax_State, built once from the stored order and the judged forward.
 	 */
 	public static function judge_taxes( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
 		if ( current_user_can( self::TAXES ) ) {
-			return self::result( $forward, array(), $paid );
+			return array( 'state' => self::tax_state( $stored, $forward, $create_store ) ) + self::result( $forward, array(), $paid );
 		}
 		$refused = false;
 		$store   = self::store_id( $stored, $create_store );
-		$loc     = wc_prices_include_tax() ? self::tax_location( $stored, $forward, $create_store ) : array();
-		foreach ( (array) ( $forward['line_items'] ?? array() ) as $i => $line ) {
-			$view = self::line_view( $stored, $line, $store, $loc, self::exempt( $stored, $forward ) );
-			// A new custom item's tax fields come with adding it.
-			if ( null === $view || ( null === $view['item'] && 0 === $view['pid'] ) || ! self::tax_moved( $view, $line ) ) {
-				continue;
-			}
-			$refused = true;
-			if ( ! $paid ) {
-				list( $class, $status ) = self::tax_refs( $view );
-				// A new line, a rebound or a variation takes the reference class too: wc/v3 would set the global product's.
-				$line['tax_class'] = $class;
-				// In a tax-inclusive store the app recomputed the ex-tax money for the new status: it goes back with it.
-				$forward['line_items'][ $i ] = self::restore_line( $line, $view, self::reference( $view ), array( 'tax_status' => $status ) );
-				$forward                     = self::remove_rebound( $forward, $view );
-			}
-		}
 		foreach ( array( 'fee_lines', 'shipping_lines' ) as $key ) {
 			foreach ( (array) ( $forward[ $key ] ?? array() ) as $i => $line ) {
 				$item = is_array( $line ) && ! self::is_removal( $key, $line ) ? self::stored_item( $stored, $line, 'fee_lines' === $key ? \WC_Order_Item_Fee::class : \WC_Order_Item_Shipping::class ) : null;
@@ -240,16 +245,24 @@ final class Selling_Guard {
 				$forward['meta_data'] = array_values( $meta );
 			}
 		}
-		// A refused basis goes back with the money: the app took the tax off at the pushed location, so each line keeps its gross at the stored one.
-		$back = $loc && ! $paid ? self::tax_location( $stored, $forward, $create_store ) : $loc;
-		foreach ( $back !== $loc ? (array) ( $forward['line_items'] ?? array() ) : array() as $i => $line ) {
-			$view = self::line_view( $stored, $line, $store, $loc );
-			foreach ( null === $view ? array() : array_intersect( array( 'subtotal', 'total' ), array_keys( array_filter( $line, 'is_numeric' ) ) ) as $field ) {
-				$gross                                 = (float) $line[ $field ] + array_sum( \WC_Tax::calc_tax( (float) $line[ $field ], self::line_rates( $view, $line ), false ) );
-				$forward['line_items'][ $i ][ $field ] = wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, self::line_rates( array( 'loc' => $back ) + $view, $line ), true ) ) );
+		$state = self::tax_state( $stored, $forward, $create_store );
+		foreach ( (array) ( $forward['line_items'] ?? array() ) as $i => $line ) {
+			$view = self::line_view( $stored, $line, $store, $state );
+			// A new custom item's tax fields come with adding it.
+			if ( null === $view || ( null === $view['item'] && 0 === $view['pid'] ) || ! self::tax_moved( $view, $line ) ) {
+				continue;
+			}
+			$refused = true;
+			if ( ! $paid ) {
+				list( $class, $status ) = self::tax_refs( $view );
+				// A new line, a rebound or a variation takes the reference class too: wc/v3 would set the global product's.
+				$line['tax_class'] = $class;
+				// The line goes back to its stored money, or a new line to the app's money at its reference (restore_line()).
+				$forward['line_items'][ $i ] = self::restore_line( $line, $view, self::reference( $view ), array( 'tax_status' => $status ) );
+				$forward                     = self::remove_rebound( $forward, $view );
 			}
 		}
-		return self::result( $forward, $refused ? array( self::TAXES => true ) : array(), $paid );
+		return array( 'state' => $state ) + self::result( $forward, $refused ? array( self::TAXES => true ) : array(), $paid );
 	}
 
 	/**
@@ -337,11 +350,10 @@ final class Selling_Guard {
 	 * @param \WC_Order|null $stored The stored order.
 	 * @param mixed          $line   Pushed line item.
 	 * @param int            $store  The store the sale is made at (store_id()).
-	 * @param array          $loc    The sale's tax location in a tax-inclusive store (tax_location()), else empty.
-	 * @param bool           $exempt Whether the sale is VAT exempt as stored or as pushed (exempt()).
-	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, pos_at: array<int|string>, push: ?array, kept: ?array, store: int, loc: array, exempt: bool}|null
+	 * @param Tax_State|null $state  The sale's tax state.
+	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, pos_at: array<int|string>, push: ?array, kept: ?array, store: int, state: ?Tax_State}|null
 	 */
-	private static function line_view( ?\WC_Order $stored, $line, int $store, array $loc = array(), bool $exempt = false ): ?array {
+	private static function line_view( ?\WC_Order $stored, $line, int $store, ?Tax_State $state = null ): ?array {
 		if ( ! is_array( $line ) || self::is_removal( 'line_items', $line ) ) {
 			return null;
 		}
@@ -373,8 +385,7 @@ final class Selling_Guard {
 			'push'    => null,
 			'kept'    => $kept ? Meta_Normalizer::decode_to_array( $kept->value ) : null,
 			'store'   => $store,
-			'loc'     => $loc,
-			'exempt'  => $exempt,
+			'state'   => $state,
 		);
 		$gone = false;
 		foreach ( (array) ( $line['meta_data'] ?? array() ) as $k => $entry ) {
@@ -449,89 +460,83 @@ final class Selling_Guard {
 	private static function price_needs( array $view, array $line, ?array $ref, bool $any, bool $coupons = true ): array {
 		$needs   = array();
 		$fall    = null !== $view['item'] ? $view['kept'] : null;
-		$price   = $view['push']['price'] ?? $fall['price'] ?? null;
-		$regular = $view['push']['regular_price'] ?? $fall['regular_price'] ?? null;
+		// A price or regular price the push does not carry, on a line with none stored, is the reference's: wc/v3 prices it so.
+		$price   = $view['push']['price'] ?? $fall['price'] ?? $ref[0] ?? null;
+		$regular = $view['push']['regular_price'] ?? $fall['regular_price'] ?? $ref[1] ?? null;
 		$dropped = null !== $fall && $view['pos_at'] && array_diff_key( array_intersect_key( (array) $fall, array_flip( array( 'price', 'regular_price' ) ) ), (array) $view['push'] ); // A supplied pos_data that drops the stored price unmarks the sale.
 		if ( null !== $ref ) {
 			$top = 1 === self::cmp( $ref[1], $ref[0] ) ? $ref[1] : $ref[0];
-			if ( $dropped || 0 !== ( self::cmp( $regular, $ref[1] ) ?? 0 ) || 1 === self::cmp( $price, $top ) || ( $any && 0 !== ( self::cmp( $price, $ref[0] ) ?? 0 ) ) ) {
+			if ( $dropped || 0 !== self::cmp( $regular, $ref[1] ) || 1 === self::cmp( $price, $top ) || ( $any && 0 !== self::cmp( $price, $ref[0] ) ) ) {
 				$needs[ self::PRICES ] = true;
 			}
 			if ( -1 === self::cmp( $price, $ref[0] ) ) {
 				$needs[ $any ? self::PRICES : self::DISCOUNTS ] = true;
 			}
 		}
-		// The subtotal check: a tax change moves the ex-tax subtotal in a tax-inclusive store, and that is judge_taxes' to judge.
-		if ( null !== $view['item'] && ( null === $ref || 0 === self::cmp( $price, $ref[0] ) ) && isset( $line['subtotal'] ) && ! ( wc_prices_include_tax() && self::tax_moved( $view, $line ) ) ) {
-			list( $stored_qty, $pushed_qty ) = self::quantities( $view, $line );
-			$model                           = self::stored_money( $view, $line, 'subtotal' );
-			$moved                           = $stored_qty > 0 && $pushed_qty > 0 ? self::cmp( $line['subtotal'], $model ) : null;
-			// At a moved tax location the app takes the tax off the stored gross with its own float maths: the pushed money may be
-			// the model rounded (self::rounds_to()). With no move it is compared as stored.
-			$off   = null !== $moved && $view['loc'] && self::stored_location( $view ) !== $view['loc'] ? (float) $line['subtotal'] - (float) $model : null;
-			$moved = null === $off ? $moved : ( self::rounds_to( $line['subtotal'], $model ) ? 0 : $off <=> 0 );
-			if ( null !== $moved && 0 !== $moved ) {
-				$needs[ 1 === $moved || $any ? self::PRICES : self::DISCOUNTS ] = true;
-			}
-		}
-		// A new line's money against what wc/v3 sets at its pos_data price (else the reference); a coupon's share sits in the total, so then only the subtotal.
-		$model = null === $view['item'] && null !== $ref && is_numeric( $price ?? $ref[0] ) && ! ( wc_prices_include_tax() && ! current_user_can( self::TAXES ) && self::tax_moved( $view, $line ) ) ? self::new_line_money( $view, $line, $price ?? $ref[0] ) : null;
+		// The money against line_model(); a coupon's share sits in the total, so then only the subtotal.
+		$model = self::line_model( $view, $line, $price );
 		foreach ( null === $model ? array() : ( $coupons ? array( 'subtotal' ) : array( 'subtotal', 'total' ) ) as $field ) {
-			$moved = self::cmp( $line[ $field ] ?? $model, $model );
-			// The app derives a tax-inclusive line's ex-tax money with its own float maths at six decimals: it may be the model rounded (self::rounds_to()).
-			if ( null !== $moved && 0 !== $moved && ! ( wc_prices_include_tax() && self::rounds_to( $line[ $field ], $model ) ) ) {
-				$needs[ 1 === $moved || $any ? self::PRICES : self::DISCOUNTS ] = true;
+			$off = isset( $line[ $field ] ) ? (float) $line[ $field ] - $model[ $field ] : 0.0;
+			if ( abs( $off ) * 10 ** $model['rp'] > $model['tol'] + ( $model['tol'] ? 1e-6 : 0 ) ) {
+				$needs[ $off > 0 || $any ? self::PRICES : self::DISCOUNTS ] = $model['w1'] ? 'w1' : true;
 			}
 		}
 		return $needs;
 	}
 
 	/**
-	 * A new line's ex-tax money at $price and the pushed quantity (default 1): in a tax-exclusive store what wc/v3 sets
-	 * (wc_get_price_excluding_tax()); in a tax-inclusive store the gross less its tax at the rates of the sale's tax location,
-	 * as the app takes it off (order-math computeLineItem) and calculate_taxes() puts it back, so the gross stays price × qty;
-	 * at the line's effective tax class and status (as pushed, else its reference), the ones calculate_taxes() will use.
+	 * What a line's money is judged against, with its tolerance in units of 10^-rp (rp = max(dp + 2, 6), the app's rounding
+	 * precision). A stored line at its stored price and tax: its stored money, exactly; at another quantity (W1) the stored
+	 * money scaled to it, within min((q + 1) / 2 units, 0.4 of a minor unit), the most the app's re-derivation from the price
+	 * drifts while the tax rate has not moved. Any other line: Line_Port at its price, within one unit. Null with no price.
 	 *
-	 * @param array       $view   Line view.
-	 * @param array       $line   Pushed line.
-	 * @param int|string  $price  Unit price.
-	 * @param string|null $status The tax status the line is restored with, if any.
+	 * @param array $view  Line view.
+	 * @param array $line  Pushed line.
+	 * @param mixed $price The line's pushed price, else its stored or reference price.
+	 * @return array{subtotal: float, total: float, tol: float, rp: int, w1: bool}|null
 	 */
-	private static function new_line_money( array $view, array $line, $price, ?string $status = null ): ?string {
-		$product = self::product( $view );
-		$args    = array_combine( array( 'qty', 'price' ), array( is_numeric( $line['quantity'] ?? null ) ? max( 0.0, (float) $line['quantity'] ) : 1.0, $price ) );
-		if ( null === $product || ! wc_prices_include_tax() || ! $view['loc'] ) {
-			return null === $product ? null : wc_format_decimal( wc_get_price_excluding_tax( $product, $args ) );
+	private static function line_model( array $view, array $line, $price ): ?array {
+		$state = $view['state'];
+		$rp    = max( $state->dp + 2, 6 );
+		$item  = $view['item'];
+		$qty   = self::num( $line['quantity'] ?? null ) ?? '1';
+		if ( null !== $item ) {
+			list( $stored_qty, $qty ) = self::quantities( $view, $line );
+			if ( $stored_qty > 0 && ! self::tax_moved( $view, $line ) && self::num( $view['kept']['price'] ?? null ) === self::num( $view['push']['price'] ?? $view['kept']['price'] ?? null ) ) {
+				$scale = $qty / $stored_qty;
+				return array_combine( array( 'subtotal', 'total', 'tol', 'rp', 'w1' ), array( (float) $item->get_subtotal() * $scale, (float) $item->get_total() * $scale, 1.0 === $scale ? 0.0 : min( ( $qty + 1 ) / 2, 0.4 * 10 ** ( $rp - $state->dp ) ), $rp, 1.0 !== $scale ) );
+			}
 		}
-		$gross = max( 0.0, (float) $price ) * $args['qty'];
-		return wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, self::line_rates( $view, $line, $status ), true ) ) );
+		if ( null === self::num( $price ) || ( null === $item && null === self::product( $view ) ) ) {
+			return null;
+		}
+		$money = (float) Line_Port::money( $state, self::num( $price ), $qty, ...self::line_tax( $view, $line ) );
+		return array_combine( array( 'subtotal', 'total', 'tol', 'rp', 'w1' ), array( $money, $money, 1.0, $rp, false ) );
 	}
 
 	/**
-	 * The tax rates at the view's location for the line's effective tax class and status (as pushed, else its reference),
-	 * the ones calculate_taxes() will use.
+	 * The line's effective tax class and status, the ones calculate_taxes() will use: as pushed, else its reference.
 	 *
 	 * @param array       $view   Line view.
 	 * @param array       $line   Pushed line.
 	 * @param string|null $status The tax status the line is restored with, if any.
+	 * @return array{0: string, 1: string}
 	 */
-	private static function line_rates( array $view, array $line, ?string $status = null ): array {
+	private static function line_tax( array $view, array $line, ?string $status = null ): array {
 		list( $class, $ref ) = self::tax_refs( $view );
 		$class               = isset( $line['tax_class'] ) && is_scalar( $line['tax_class'] ) ? (string) $line['tax_class'] : $class;
-		$status              = $status ?? ( is_string( $view['push']['tax_status'] ?? null ) ? $view['push']['tax_status'] : $ref );
-		return wc_tax_enabled() && 'taxable' === $status ? \WC_Tax::find_rates( array( 'tax_class' => $class ) + $view['loc'] ) : array();
+		return array( $class, $status ?? ( is_string( $view['push']['tax_status'] ?? null ) ? $view['push']['tax_status'] : $ref ) );
 	}
 
 	/**
-	 * The location WooCommerce taxes the saved sale at (get_taxable_location(), so Orders::get_tax_location() and Pro's store
-	 * address apply): the stored order, or on a create a POS order at the till store, with the push's addresses and tax basis,
-	 * where the app priced the sale (judge_taxes() moves the money back with a basis it refuses).
+	 * The sale's Tax_State at the location WooCommerce taxes the saved sale at (get_taxable_location(), so Orders::get_tax_location() and Pro's store
+	 * address apply): the stored order, or on a create a POS order at the till store, with the push's addresses, tax basis and VAT exemption.
 	 *
 	 * @param \WC_Order|null $stored       The stored order; null on create.
 	 * @param array          $forward      The forward payload.
 	 * @param int            $create_store The till store on a create.
 	 */
-	private static function tax_location( ?\WC_Order $stored, array $forward, int $create_store ): array {
+	private static function tax_state( ?\WC_Order $stored, array $forward, int $create_store ): Tax_State {
 		$probe = null !== $stored ? clone $stored : new \WC_Order();
 		$probe->read_meta_data( true ); // A clone shares its meta objects with the stored order: re-read so the probe's writes stay its own.
 		if ( null === $stored ) {
@@ -543,12 +548,91 @@ final class Selling_Guard {
 				$probe->{"set_{$type}_{$key}"}( (string) $value );
 			}
 		}
-		$at = array_filter( (array) ( $forward['meta_data'] ?? array() ), static fn( $entry ) => '_woocommerce_pos_tax_based_on' === Meta_Entry::key( $entry ) );
-		if ( $at ) {
-			$basis = Meta_Entry::value( end( $at ) );
-			$probe->update_meta_data( '_woocommerce_pos_tax_based_on', is_scalar( $basis ) ? (string) $basis : '' );
+		$at = array_filter( (array) ( $forward['meta_data'] ?? array() ), static fn( $entry ) => in_array( Meta_Entry::key( $entry ), array( '_woocommerce_pos_tax_based_on', 'is_vat_exempt' ), true ) );
+		foreach ( $at as $entry ) {
+			$basis = Meta_Entry::value( $entry );
+			$probe->update_meta_data( Meta_Entry::key( $entry ), is_scalar( $basis ) ? (string) $basis : '' );
 		}
-		return $probe->get_taxable_location();
+		$basis = (string) $probe->get_meta( '_woocommerce_pos_tax_based_on' );
+		/** This filter is documented in WooCommerce's WC_Abstract_Order::calculate_taxes(). */
+		$exempt = (bool) apply_filters( 'woocommerce_order_is_vat_exempt', 'yes' === $probe->get_meta( 'is_vat_exempt' ), $probe ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's own hook.
+		return new Tax_State( $probe->get_taxable_location(), '' === $basis && null === $stored ? self::store_basis( $create_store ) : $basis, $exempt, wc_prices_include_tax(), wc_get_price_decimals() );
+	}
+
+	/**
+	 * A money value as a plain decimal string with no trailing zeros, or null when plain() refuses it.
+	 *
+	 * @param mixed $value A price or quantity.
+	 */
+	private static function num( $value ): ?string {
+		$plain = self::plain( $value, true );
+		return null === $plain ? null : wc_format_decimal( $plain, false, true );
+	}
+
+	/**
+	 * A money input as a plain decimal string, or null: an int (>= 0 unless $signed), a string of digits with an optional
+	 * fraction (a leading minus when $signed), and with $floats a finite float >= 0, written at ten decimals, trimmed.
+	 *
+	 * @param mixed $value  The pushed value.
+	 * @param bool  $floats Whether a float is read (a price or a quantity: the app may send a JSON number).
+	 * @param bool  $signed Whether a negative value is allowed (fee and shipping totals).
+	 */
+	private static function plain( $value, bool $floats, bool $signed = false ): ?string {
+		if ( is_float( $value ) && $floats && is_finite( $value ) && $value >= 0 ) {
+			$value = sprintf( '%.10F', abs( $value ) ); // abs(): -0.0 reads as 0.
+			$value = false === strpos( $value, '.' ) ? $value : rtrim( rtrim( $value, '0' ), '.' );
+		} elseif ( is_int( $value ) && ( $signed || $value >= 0 ) ) {
+			return (string) $value;
+		}
+		return is_string( $value ) && preg_match( $signed ? '/^-?\d+(\.\d+)?$/' : '/^\d+(\.\d+)?$/', $value ) ? $value : null;
+	}
+
+	/**
+	 * A 422 for the first pushed money value that is not a plain decimal (plain()), for every caller: a line's subtotal
+	 * and total, its quantity and pos_data price and regular price (floats read), a fee's or shipping line's total.
+	 *
+	 * @param array $forward The forward payload.
+	 */
+	private static function invalid_money( array $forward ): ?\WP_Error {
+		$checks = array();
+		foreach ( array( 'line_items', 'fee_lines', 'shipping_lines' ) as $key ) {
+			foreach ( (array) ( $forward[ $key ] ?? array() ) as $i => $line ) {
+				if ( ! is_array( $line ) || self::is_removal( $key, $line ) ) {
+					continue;
+				}
+				$fields = 'line_items' === $key ? array( 'subtotal', 'total' ) : array( 'total' );
+				foreach ( array_intersect_key( $line, array_flip( $fields ) ) as $field => $value ) {
+					$checks[ "{$key}[{$i}].{$field}" ] = array( $value, false, 'line_items' !== $key );
+				}
+				if ( 'line_items' !== $key ) {
+					continue;
+				}
+				$checks += array_key_exists( 'quantity', $line ) ? array( "{$key}[{$i}].quantity" => array( $line['quantity'], true, false ) ) : array();
+				foreach ( (array) ( $line['meta_data'] ?? array() ) as $entry ) {
+					$data = self::POS_DATA === Meta_Entry::key( $entry ) ? (array) Meta_Normalizer::decode_to_array( Meta_Entry::value( $entry ) ) : array();
+					foreach ( array_intersect_key( $data, array_flip( array( 'price', 'regular_price' ) ) ) as $field => $value ) {
+						$checks[ "{$key}[{$i}]." . self::POS_DATA . ".{$field}" ] = array( $value, true, false );
+					}
+				}
+			}
+		}
+		foreach ( $checks as $field => $check ) {
+			if ( null === self::plain( ...$check ) ) {
+				/* translators: %s: the pushed field, e.g. line_items[0].subtotal */
+				return new \WP_Error( 'wcpos_invalid_money', sprintf( __( 'The value of %s is not a plain decimal number.', 'woocommerce-pos' ), $field ), array( 'status' => 422 ) );
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The 422 for a line whose ex-tax money would change with its quantity (line_model()'s W1), on an open sale.
+	 *
+	 * @param array $line Pushed line.
+	 */
+	private static function net_changed( array $line ): \WP_Error {
+		$message = __( 'The tax rate for this sale changed after this item was added, so its price would change with the quantity. Remove the item and add it again, or ask someone with the Discounts or Prices permission to make this change.', 'woocommerce-pos' );
+		return new \WP_Error( 'wcpos_line_net_changed', $message, array_combine( array( 'status', 'line' ), array( 422, $line['id'] ?? null ) ) );
 	}
 
 	/**
@@ -590,48 +674,6 @@ final class Selling_Guard {
 	}
 
 	/**
-	 * A stored line's money at the pushed quantity; with the sale's tax location (a tax-inclusive store), the gross the app
-	 * priced it at (the money and its tax at the stored location) less the tax at the pushed location, so a moved location is
-	 * not a price change; the stored money when within a minor unit of it, or when the sale is VAT exempt as stored or as
-	 * pushed (no tax at either location, so a move does not take a rate off the money the sale was charged).
-	 *
-	 * @param array       $view   Line view.
-	 * @param array       $line   Pushed line.
-	 * @param string      $field  `subtotal` or `total`.
-	 * @param string|null $status The tax status the line is restored with, if any.
-	 */
-	private static function stored_money( array $view, array $line, string $field, ?string $status = null ): string {
-		list( $stored_qty, $pushed_qty ) = self::quantities( $view, $line );
-		$scale                           = $pushed_qty === $stored_qty || $stored_qty <= 0 ? 1.0 : $pushed_qty / $stored_qty;
-		$plain                           = 1.0 === $scale ? (string) $view['item']->{'get_' . $field}() : wc_format_decimal( (float) $view['item']->{'get_' . $field}() * $scale );
-		$from                            = self::stored_location( $view );
-		$gross                           = (float) $plain + array_sum( \WC_Tax::calc_tax( (float) $plain, self::line_rates( array( 'loc' => $from ) + $view, $line, $status ), false ) );
-		$at                              = $view['loc'] && ! $view['exempt'] ? wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, self::line_rates( $view, $line, $status ), true ) ) ) : $plain;
-		return abs( Money::minor( $at ) - Money::minor( $plain ) ) <= 1 ? $plain : $at;
-	}
-
-	/**
-	 * The location a stored line's money was taxed at (the stored order's, tax_location() with no push) in a tax-inclusive store, else empty.
-	 *
-	 * @param array $view Line view of a stored line.
-	 */
-	private static function stored_location( array $view ): array {
-		return $view['loc'] ? self::tax_location( $view['item']->get_order() ? $view['item']->get_order() : null, array(), 0 ) : array();
-	}
-
-	/**
-	 * Whether the sale is VAT exempt as stored or as pushed (the last `is_vat_exempt` entry), read as judge_taxes() reads it.
-	 *
-	 * @param \WC_Order|null $stored  The stored order; null on create.
-	 * @param array          $forward The forward payload.
-	 */
-	private static function exempt( ?\WC_Order $stored, array $forward ): bool {
-		$at = array_filter( (array) ( $forward['meta_data'] ?? array() ), static fn( $entry ) => 'is_vat_exempt' === Meta_Entry::key( $entry ) );
-		$at = $at ? Meta_Entry::value( end( $at ) ) : '';
-		return ( null !== $stored && wc_string_to_bool( (string) $stored->get_meta( 'is_vat_exempt' ) ) ) || ( is_scalar( $at ) && wc_string_to_bool( (string) $at ) );
-	}
-
-	/**
 	 * Put a line's price back: pos_data to the reference with $set merged in (dropped on a stored line with no
 	 * reference), the money to the stored line's at the pushed quantity, or on a new line to the reference price
 	 * (ex tax, as wc/v3 prices the catalogue, so a per-store price is not lost to it; none without a reference);
@@ -647,12 +689,14 @@ final class Selling_Guard {
 		if ( $view['rebound'] ) {
 			unset( $line['id'] );
 		}
-		if ( null !== $view['item'] ) {
-			foreach ( array( 'subtotal', 'total' ) as $field ) {
-				$line[ $field ] = self::stored_money( $view, $line, $field, $set['tax_status'] ?? null );
-			}
-		} elseif ( null !== $ref && null !== self::product( $view ) ) {
-			$line['subtotal'] = self::new_line_money( $view, $line, $ref[0], $set['tax_status'] ?? null );
+		list( $stored_qty, $qty ) = null !== $view['item'] ? self::quantities( $view, $line ) : array( null, self::num( $line['quantity'] ?? null ) ?? '1' );
+		if ( null !== $view['item'] && ( $qty === $stored_qty || null === $ref ) ) {
+			// At another quantity with no reference to price it at, the stored money scaled (the one value neither source gives).
+			$scale            = $qty === $stored_qty || $stored_qty <= 0 ? null : $qty / $stored_qty;
+			$line['subtotal'] = null === $scale ? (string) $view['item']->get_subtotal() : wc_format_decimal( (float) $view['item']->get_subtotal() * $scale, max( wc_get_price_decimals() + 2, 6 ) );
+			$line['total']    = null === $scale ? (string) $view['item']->get_total() : wc_format_decimal( (float) $view['item']->get_total() * $scale, max( wc_get_price_decimals() + 2, 6 ) );
+		} elseif ( null !== $ref && ( null !== $view['item'] || null !== self::product( $view ) ) ) {
+			$line['subtotal'] = Line_Port::money( $view['state'], $ref[0], $qty, ...self::line_tax( $view, $line, $set['tax_status'] ?? null ) );
 			$line['total']    = $line['subtotal'];
 		}
 		$set += null === $ref ? array() : array_combine( array( 'price', 'regular_price' ), $ref );
@@ -682,23 +726,13 @@ final class Selling_Guard {
 	}
 
 	/**
-	 * Compare two money values in minor units at the store's price decimals; null (no signal) when either is not numeric.
+	 * Compare two money values in minor units at the store's price decimals; a value that is not numeric is a change (1).
 	 *
 	 * @param mixed $a A money value.
 	 * @param mixed $b A money value.
 	 */
-	private static function cmp( $a, $b ): ?int {
-		return is_numeric( $a ) && is_numeric( $b ) ? Money::minor( $a ) <=> Money::minor( $b ) : null;
-	}
-
-	/**
-	 * Whether pushed money is its model rounded to whole minor units, compared unrounded (half a unit either way), and no further.
-	 *
-	 * @param int|string|float $pushed Pushed money.
-	 * @param int|string|float $model  The money the line is judged against.
-	 */
-	private static function rounds_to( $pushed, $model ): bool {
-		return abs( ( (float) $pushed - (float) $model ) * 10 ** wc_get_price_decimals() ) <= 0.5 + 1e-6;
+	private static function cmp( $a, $b ): int {
+		return is_numeric( $a ) && is_numeric( $b ) ? Money::minor( $a ) <=> Money::minor( $b ) : 1;
 	}
 
 	/**
@@ -773,10 +807,11 @@ final class Selling_Guard {
 	 * @param \WC_Order|null $stored  The order as stored before this push; null on create.
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
+	 * @param Tax_State      $state   Unused: coupons are judged without the tax state; the judges' signature is uniform for judge().
 	 * @param int            $create_store Unused: coupons are judged without the store; keeps the judges' signature uniform for judge().
 	 * @return array{forward: array, refused: list<array{permission: string, code: string, message: string, kept: bool}>}
 	 */
-	public static function judge_coupons( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
+	public static function judge_coupons( ?\WC_Order $stored, array $forward, bool $paid, Tax_State $state, int $create_store = 0 ): array {
 		if ( ! isset( $forward['coupon_lines'] ) || ! is_array( $forward['coupon_lines'] ) ) {
 			return array(
 				'forward' => $forward,

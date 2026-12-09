@@ -91,6 +91,9 @@ class Order_Writer extends Null_Writer {
 		// A v2 push cannot create a paid sale, so a create is always the open case. The shaped forward has lost
 		// `_pos_store`, so the guard is told the till store the order is stamped with.
 		$judged  = Selling_Guard::judge( null, $forward, false, (int) ( $till_meta['_pos_store'] ?? 0 ) );
+		if ( is_wp_error( $judged ) ) {
+			return $judged;
+		}
 		$forward = $judged['forward'];
 		if ( isset( $till_meta['_wcpos_sale_time'] ) ) {
 			$till_meta['_wcpos_sale_received_gmt'] = gmdate( 'Y-m-d\TH:i:s\Z' );
@@ -689,6 +692,9 @@ class Order_Writer extends Null_Writer {
 		}
 		// Judged before lines_changed(), money_gate() and the coupon recalculation, so they see the stripped forward.
 		$judged  = Selling_Guard::judge( $order instanceof \WC_Order ? $order : null, $forward, $state ? $state->has_money() : false );
+		if ( is_wp_error( $judged ) ) {
+			return $judged;
+		}
 		$forward = $judged['forward'];
 		$reassignment = array();
 		$sale_day = null;
