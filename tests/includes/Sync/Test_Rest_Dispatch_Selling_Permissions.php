@@ -1400,6 +1400,52 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( array(), wc_get_order( $order_id )->get_fees() );
 	}
 
+	public function test_selling_rounding_shaped_fee_under_an_increment_the_settings_do_not_offer_is_dropped(): void {
+		// Arrange: the settings read blanks an unoffered stored increment, so a read filter is what can hand one over.
+		$order_id  = $this->make_pos_order( 'pos-open', 1, '10.02', '10.02' );
+		$unoffered = static function ( $settings ) {
+			$settings['gateways']['pos_cash']['rounding_increment'] = '100';
+			return $settings;
+		};
+		add_filter( 'wcpos_payment_gateways_settings', $unoffered );
+		$this->deny( self::CUSTOM_LINES );
+
+		// Act.
+		try {
+			$response = $this->push_update( $order_id, array( 'fee_lines' => array( $this->rounding_fee( '-50.00' ) ) ) );
+		} finally {
+			remove_filter( 'wcpos_payment_gateways_settings', $unoffered );
+		}
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::CUSTOM_LINES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( array(), wc_get_order( $order_id )->get_fees() );
+	}
+
+	public function test_selling_stored_fee_edited_to_a_rounding_shape_without_custom_line_permission_is_restored(): void {
+		// Arrange: a stored 3.00 fee; the push makes it look like the cash rounding fee.
+		$order_id = $this->make_pos_order( 'pos-open', 1, '10.02', '10.02' );
+		$fee_id   = $this->add_fee( $order_id, 'Service', '3' );
+		$this->cash_rounding_increment( '0.05' );
+		$this->deny( self::CUSTOM_LINES );
+		$fee = array_merge(
+			$this->rounding_fee( '-0.02' ),
+			array(
+				'id'   => $fee_id,
+				'name' => 'Service',
+			)
+		);
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'fee_lines' => array( $fee ) ) );
+
+		// Assert: the rounding exemption is for a new fee only.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( self::CUSTOM_LINES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( '3.00', wc_format_decimal( wc_get_order( $order_id )->get_item( $fee_id )->get_total(), 2 ) );
+	}
+
 	/** A reference stub: the product sells at 8 at the store, against a global price of 10. */
 	private function store_price_reference( array $patch ): callable {
 		$stub = static function ( $ref ) use ( $patch ) {
@@ -1432,6 +1478,33 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$order_id = (int) $response->get_data()['document']['id'];
 		$this->assertSame( '8.00', $this->subtotal( $order_id ) );
 		$this->assertSame( '8', $this->stored_pos( $order_id )['price'] );
+	}
+
+	public function test_selling_create_at_the_filtered_store_tax_class_without_tax_permission_is_not_refused(): void {
+		// Arrange: the store sells the product at the reduced rate; the catalogue product is standard rate.
+		if ( ! in_array( 'reduced-rate', \WC_Tax::get_tax_class_slugs(), true ) ) {
+			\WC_Tax::create_tax_class( 'Reduced rate' );
+		}
+		$product = $this->product();
+		$this->store_price_reference( array( 'tax_class' => 'reduced-rate' ) );
+		$this->deny( self::TAXES );
+		$line              = $this->catalogue_line( $product, '8' );
+		$line['tax_class'] = 'reduced-rate';
+
+		// Act.
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $line ),
+				'meta_data'  => $this->uuid_meta(),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( '', $product->get_tax_class() );
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( 'reduced-rate', $this->first_item( (int) $response->get_data()['document']['id'] )->get_tax_class() );
 	}
 
 	public function broken_reference_cases(): array {

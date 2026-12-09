@@ -358,4 +358,46 @@ class Test_Selling_Guard extends WP_UnitTestCase {
 		$this->assertSame( array(), $judged['refused'] );
 		$this->assertSame( array( 42 ), array_values( array_unique( $stores ) ) );
 	}
+
+	/** On an update the reference filter is told the stored order's store, not one the push names. */
+	public function test_judge_prices_passes_the_stored_store_on_an_update_to_the_reference_filter(): void {
+		// Arrange.
+		list( $order ) = $this->stored_order();
+		$order->update_meta_data( '_pos_store', '7' );
+		$order->save();
+		$order   = wc_get_order( $order->get_id() );
+		$product = ProductHelper::create_simple_product();
+		$stores  = array();
+		$capture = static function ( $ref, $product, $store_id ) use ( &$stores ) {
+			$stores[] = $store_id;
+			return $ref;
+		};
+		add_filter( 'wcpos_selling_reference', $capture, 10, 3 );
+		$this->deny( 'edit_woocommerce_pos_prices' );
+		$forward = array(
+			'line_items' => array(
+				array(
+					'product_id' => $product->get_id(),
+					'quantity'   => 1,
+					'meta_data'  => array( $this->pos_entry( (string) $product->get_price(), (string) $product->get_regular_price() ) ),
+				),
+			),
+			'meta_data'  => array(
+				array(
+					'key'   => '_pos_store',
+					'value' => '9',
+				),
+			),
+		);
+
+		// Act.
+		try {
+			Selling_Guard::judge_prices( $order, $forward, false );
+		} finally {
+			remove_filter( 'wcpos_selling_reference', $capture, 10 );
+		}
+
+		// Assert.
+		$this->assertSame( array( 7 ), array_values( array_unique( $stores ) ) );
+	}
 }
