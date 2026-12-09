@@ -29,12 +29,12 @@ final class Line_Port {
 	 * @param string           $status The line's effective tax status.
 	 */
 	public static function money( Tax_State $state, $price, $qty, string $class, string $status ): string {
-		$rates  = ! $state->exempt && wc_tax_enabled() && 'taxable' === $status ? \WC_Tax::find_rates( array( 'tax_class' => $class ) + $state->location ) : array();
-		$dp     = $state->dp;
+		$rates  = ! $state->exempt() && wc_tax_enabled() && 'taxable' === $status ? \WC_Tax::find_rates( array( 'tax_class' => $class ) + $state->location() ) : array();
+		$dp     = $state->dp();
 		$rp     = max( $dp + 2, 6 ); // getRoundingPrecision.
 		$amount = (float) $price * (float) $qty; // cart-line.ts L311-312.
 		// calculateTaxes (inclusive): the amount through addNumberPrecision / removeNumberPrecision, each rate rounded at dp + rp, the sum too.
-		$taxes = $state->prices_include_tax ? self::inclusive( self::round_half_up( $amount * 10 ** $dp, $rp - $dp ) / 10 ** $dp, $rates ) : array();
+		$taxes = $state->prices_include_tax() ? self::inclusive( self::round_half_up( $amount * 10 ** $dp, $rp - $dp ) / 10 ** $dp, $rates ) : array();
 		$tax   = self::round_half_up( array_sum( array_map( static fn( $one ) => self::round_half_up( $one, $dp + $rp ), $taxes ) ), $dp + $rp );
 		return self::shortest( self::round_half_up( $amount - $tax, $rp ) ); // cart-line.ts L348-349, L395-396: String(roundHalfUp(…, rp)).
 	}
@@ -65,7 +65,7 @@ final class Line_Port {
 	 * @param float $value     The value.
 	 * @param int   $precision Decimals.
 	 */
-	private static function round_half_up( float $value, int $precision ): float {
+	public static function round_half_up( float $value, int $precision ): float {
 		if ( 0.0 === $value || ! is_finite( $value ) ) {
 			return $value;
 		}

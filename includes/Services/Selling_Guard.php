@@ -46,6 +46,13 @@ final class Selling_Guard {
 	/** The selling permissions in the order Permission_Registry::entries() lists them; the ack's entries follow it. */
 	private const REGISTRY_ORDER = array( self::DISCOUNTS, self::PRICES, self::COUPONS, self::CUSTOM_LINES, self::TAXES );
 
+	/**
+	 * The smallest fractional quantity a line may be moved to or from without both DISCOUNTS and PRICES. Below it, rounding at six
+	 * places no longer tells a moved line from an unmoved one; at 0.001 the largest per-unit gain is 0.000505 (hand check of
+	 * 2026-12-10, #2986 R2).
+	 */
+	private const QTY_FLOOR = 0.001;
+
 	/** The line meta holding the app's price, regular price and tax status. */
 	private const POS_DATA = '_woocommerce_pos_data';
 
@@ -105,8 +112,9 @@ final class Selling_Guard {
 			$needs    = self::price_needs( $view, $line, $ref, false, $coupons );
 			$missing  = array_filter( array_keys( $needs ), static fn( $cap ) => ! current_user_can( $cap ) );
 			$refused += array_fill_keys( $missing, true );
-			if ( $missing && ! $paid && in_array( 'w1', array_intersect_key( $needs, array_flip( $missing ) ), true ) ) {
-				return self::net_changed( $line );
+			$error    = $missing && ! $paid ? self::net_changed( $line, array_intersect_key( $needs, array_flip( $missing ) ) ) : null;
+			if ( null !== $error ) {
+				return $error;
 			}
 			if ( $missing && ! $paid ) {
 				$forward['line_items'][ $i ] = self::restore_line( $line, $view, $ref, array() );
@@ -143,8 +151,9 @@ final class Selling_Guard {
 					if ( null === $view || ( 0 !== $view['pid'] && ( null !== $item || null !== self::product( $view ) ) ) || ( null !== $item && ! $needs ) ) {
 						continue;
 					}
-					if ( ! $paid && in_array( 'w1', $needs, true ) ) {
-						return self::net_changed( $line );
+					$error = $paid ? null : self::net_changed( $line, $needs );
+					if ( null !== $error ) {
+						return $error;
 					}
 				} elseif ( ! is_array( $line ) || self::is_removal( $key, $line ) ) {
 					continue;
@@ -474,44 +483,79 @@ final class Selling_Guard {
 			}
 		}
 		// The money against line_model(); a coupon's share sits in the total, so then only the subtotal.
-		$model = self::line_model( $view, $line, $price );
+		$model = self::line_model( $view, $line, $price, $ref );
+		if ( null !== $model && $model['floor'] ) {
+			return array_fill_keys( array( self::PRICES, self::DISCOUNTS ), 'floor' );
+		}
 		foreach ( null === $model ? array() : ( $coupons ? array( 'subtotal' ) : array( 'subtotal', 'total' ) ) as $field ) {
-			$off = isset( $line[ $field ] ) ? (float) $line[ $field ] - $model[ $field ] : 0.0;
-			if ( abs( $off ) * 10 ** $model['rp'] > $model['tol'] + ( $model['tol'] ? 1e-6 : 0 ) ) {
-				$needs[ $off > 0 || $any ? self::PRICES : self::DISCOUNTS ] = $model['w1'] ? 'w1' : true;
+			list( $want, $unit, $anchored ) = $model[ $field ];
+			$mark                           = $anchored && null !== $ref && ! $any ? 'w1' : true;
+			$off                            = isset( $line[ $field ] ) ? (float) $line[ $field ] - $want : 0.0;
+			if ( $model['pick'] && isset( $line[ $field ] ) && self::same( $line[ $field ], $want, $model['rp'] ) ) {
+				// A fractional quantity at the anchored candidate must still keep the stored per-unit net.
+				$needs += null === $unit || self::same( (float) $line[ $field ] / $model['qty'], $unit, $model['rp'] ) ? array() : array_fill_keys( array( self::PRICES, self::DISCOUNTS ), $mark );
+			} elseif ( abs( $off ) * 10 ** $model['rp'] > $model['tol'] + ( $model['tol'] ? 1e-6 : 0 ) ) {
+				$needs[ $off > 0 || $any ? self::PRICES : self::DISCOUNTS ] = $mark;
 			}
 		}
 		return $needs;
 	}
 
 	/**
-	 * What a line's money is judged against, with its tolerance in units of 10^-rp (rp = max(dp + 2, 6), the app's rounding
-	 * precision). A stored line at its stored price and tax: its stored money, exactly; at another quantity (W1) the stored
-	 * money scaled to it, within min((q + 1) / 2 units, 0.4 of a minor unit), the most the app's re-derivation from the price
-	 * drifts while the tax rate has not moved. Any other line: Line_Port at its price, within one unit. Null with no price.
+	 * What a line's money is judged against, per field [value, per-unit net to keep or null, anchored], rp = max(dp + 2, 6) the
+	 * app's rounding precision. A stored line with no reference, or at its stored price and tax: its stored money exactly; at
+	 * another quantity one exact candidate: P at the new quantity when the stored money is P's at the stored one (unmoved),
+	 * else the stored per-unit net scaled (anchored; a fractional quantity must also keep that per-unit net), and below
+	 * QTY_FLOOR a `floor`. Any other line: Line_Port at its price, within one unit. Null with no price.
 	 *
-	 * @param array $view  Line view.
-	 * @param array $line  Pushed line.
-	 * @param mixed $price The line's pushed price, else its stored or reference price.
-	 * @return array{subtotal: float, total: float, tol: float, rp: int, w1: bool}|null
+	 * @param array      $view  Line view.
+	 * @param array      $line  Pushed line.
+	 * @param mixed      $price The line's pushed price, else its stored or reference price.
+	 * @param array|null $ref   Reference price and regular price.
 	 */
-	private static function line_model( array $view, array $line, $price ): ?array {
+	private static function line_model( array $view, array $line, $price, ?array $ref ): ?array {
 		$state = $view['state'];
-		$rp    = max( $state->dp + 2, 6 );
+		$rp    = max( $state->dp() + 2, 6 );
 		$item  = $view['item'];
 		$qty   = self::num( $line['quantity'] ?? null ) ?? '1';
+		$model = array_combine( array( 'rp', 'tol', 'pick', 'floor', 'qty' ), array( $rp, 1.0, false, false, (float) $qty ) );
 		if ( null !== $item ) {
-			list( $stored_qty, $qty ) = self::quantities( $view, $line );
-			if ( $stored_qty > 0 && ! self::tax_moved( $view, $line ) && self::num( $view['kept']['price'] ?? null ) === self::num( $view['push']['price'] ?? $view['kept']['price'] ?? null ) ) {
-				$scale = $qty / $stored_qty;
-				return array_combine( array( 'subtotal', 'total', 'tol', 'rp', 'w1' ), array( (float) $item->get_subtotal() * $scale, (float) $item->get_total() * $scale, 1.0 === $scale ? 0.0 : min( ( $qty + 1 ) / 2, 0.4 * 10 ** ( $rp - $state->dp ) ), $rp, 1.0 !== $scale ) );
+			list( $q_s, $q_p ) = self::quantities( $view, $line );
+			$kept_p            = self::num( $view['kept']['price'] ?? null );
+			if ( $q_s > 0 && ( null === $ref || ( ! self::tax_moved( $view, $line ) && self::num( $view['push']['price'] ?? $view['kept']['price'] ?? null ) === $kept_p ) ) ) {
+				$whole = floor( $q_s ) === $q_s && floor( $q_p ) === $q_p && $q_s >= 1 && $q_p >= 1;
+				$model = array_merge( $model, array_combine( array( 'tol', 'pick', 'floor', 'qty' ), array( 0.0, $q_s !== $q_p, ! $whole && $q_s !== $q_p && min( $q_s, $q_p ) < self::QTY_FLOOR, $q_p ) ) );
+				$port = null !== $ref && null !== $kept_p && $q_s !== $q_p ? static fn( $q ) => Line_Port::money( $state, $kept_p, $q, ...self::line_tax( $view, $line ) ) : null;
+				foreach ( array( 'subtotal', 'total' ) as $field ) {
+					$stored = (float) $item->{'get_' . $field}();
+					$unit   = Line_Port::round_half_up( $stored / $q_s, $rp );
+					if ( $q_s === $q_p ) {
+						$model[ $field ] = array( $stored, null, false );
+					} elseif ( null !== $port && self::same( $stored, $port( $q_s ), $rp ) ) {
+						$model[ $field ] = array( (float) $port( $q_p ), null, false );
+					} else {
+						$model[ $field ] = array( Line_Port::round_half_up( $unit * $q_p, $rp ), $whole ? null : $unit, true );
+					}
+				}
+				return $model;
 			}
 		}
 		if ( null === self::num( $price ) || ( null === $item && null === self::product( $view ) ) ) {
 			return null;
 		}
 		$money = (float) Line_Port::money( $state, self::num( $price ), $qty, ...self::line_tax( $view, $line ) );
-		return array_combine( array( 'subtotal', 'total', 'tol', 'rp', 'w1' ), array( $money, $money, 1.0, $rp, false ) );
+		return array_merge( $model, array_fill_keys( array( 'subtotal', 'total' ), array( $money, null, false ) ) );
+	}
+
+	/**
+	 * Whether two money values are equal once rounded half up at $rp places, compared as fixed strings.
+	 *
+	 * @param mixed $a  A money value.
+	 * @param mixed $b  A money value.
+	 * @param int   $rp The rounding precision.
+	 */
+	private static function same( $a, $b, int $rp ): bool {
+		return number_format( Line_Port::round_half_up( (float) $a, $rp ), $rp, '.', '' ) === number_format( Line_Port::round_half_up( (float) $b, $rp ), $rp, '.', '' );
 	}
 
 	/**
@@ -626,13 +670,19 @@ final class Selling_Guard {
 	}
 
 	/**
-	 * The 422 for a line whose ex-tax money would change with its quantity (line_model()'s W1), on an open sale.
+	 * The 422 on an open sale for a refused need marked by line_model(): `floor` (a quantity below QTY_FLOOR) or `w1` (a stored
+	 * line's anchored per-unit net would change with its quantity); null when no refused need is marked.
 	 *
-	 * @param array $line Pushed line.
+	 * @param array $line  Pushed line.
+	 * @param array $needs The refused needs, permission => mark.
 	 */
-	private static function net_changed( array $line ): \WP_Error {
+	private static function net_changed( array $line, array $needs ): ?\WP_Error {
+		$data = array_combine( array( 'status', 'line' ), array( 422, $line['id'] ?? null ) );
+		if ( in_array( 'floor', $needs, true ) ) {
+			return new \WP_Error( 'wcpos_line_quantity_floor', __( 'Quantities below 0.001 can only be changed by someone with the Discounts and Prices permissions.', 'woocommerce-pos' ), $data );
+		}
 		$message = __( 'The tax rate for this sale changed after this item was added, so its price would change with the quantity. Remove the item and add it again, or ask someone with the Discounts or Prices permission to make this change.', 'woocommerce-pos' );
-		return new \WP_Error( 'wcpos_line_net_changed', $message, array_combine( array( 'status', 'line' ), array( 422, $line['id'] ?? null ) ) );
+		return in_array( 'w1', $needs, true ) ? new \WP_Error( 'wcpos_line_net_changed', $message, $data ) : null;
 	}
 
 	/**
@@ -691,10 +741,12 @@ final class Selling_Guard {
 		}
 		list( $stored_qty, $qty ) = null !== $view['item'] ? self::quantities( $view, $line ) : array( null, self::num( $line['quantity'] ?? null ) ?? '1' );
 		if ( null !== $view['item'] && ( $qty === $stored_qty || null === $ref ) ) {
-			// At another quantity with no reference to price it at, the stored money scaled (the one value neither source gives).
-			$scale            = $qty === $stored_qty || $stored_qty <= 0 ? null : $qty / $stored_qty;
-			$line['subtotal'] = null === $scale ? (string) $view['item']->get_subtotal() : wc_format_decimal( (float) $view['item']->get_subtotal() * $scale, max( wc_get_price_decimals() + 2, 6 ) );
-			$line['total']    = null === $scale ? (string) $view['item']->get_total() : wc_format_decimal( (float) $view['item']->get_total() * $scale, max( wc_get_price_decimals() + 2, 6 ) );
+			// At another quantity with no reference to price it at, line_model()'s anchored candidate: the stored per-unit net × the quantity.
+			$rp = max( $view['state']->dp() + 2, 6 );
+			foreach ( array( 'subtotal', 'total' ) as $field ) {
+				$stored         = $view['item']->{'get_' . $field}();
+				$line[ $field ] = $qty === $stored_qty || $stored_qty <= 0 ? (string) $stored : number_format( Line_Port::round_half_up( Line_Port::round_half_up( (float) $stored / $stored_qty, $rp ) * $qty, $rp ), $rp, '.', '' );
+			}
 		} elseif ( null !== $ref && ( null !== $view['item'] || null !== self::product( $view ) ) ) {
 			$line['subtotal'] = Line_Port::money( $view['state'], $ref[0], $qty, ...self::line_tax( $view, $line, $set['tax_status'] ?? null ) );
 			$line['total']    = $line['subtotal'];

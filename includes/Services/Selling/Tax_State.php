@@ -21,35 +21,35 @@ final class Tax_State {
 	 *
 	 * @var array
 	 */
-	public array $location;
+	private array $location;
 
 	/**
 	 * The tax basis.
 	 *
 	 * @var string
 	 */
-	public string $basis;
+	private string $basis;
 
 	/**
 	 * Whether the sale is VAT exempt as WooCommerce reads it.
 	 *
 	 * @var bool
 	 */
-	public bool $exempt;
+	private bool $exempt;
 
 	/**
 	 * Whether prices include tax.
 	 *
 	 * @var bool
 	 */
-	public bool $prices_include_tax;
+	private bool $prices_include_tax;
 
 	/**
 	 * The store's price decimals.
 	 *
 	 * @var int
 	 */
-	public int $dp;
+	private int $dp;
 
 	/**
 	 * Set the state once.
@@ -62,5 +62,30 @@ final class Tax_State {
 	 */
 	public function __construct( array $location, string $basis, bool $exempt, bool $prices_include_tax, int $dp ) {
 		list( $this->location, $this->basis, $this->exempt, $this->prices_include_tax, $this->dp ) = array( $location, $basis, $exempt, $prices_include_tax, $dp );
+	}
+
+	/** The taxable location (get_taxable_location()). */
+	public function location(): array {
+		return $this->location;
+	}
+
+	/** The tax basis. */
+	public function basis(): string {
+		return $this->basis;
+	}
+
+	/** Whether the sale is VAT exempt as WooCommerce reads it. */
+	public function exempt(): bool {
+		return $this->exempt;
+	}
+
+	/** Whether prices include tax. */
+	public function prices_include_tax(): bool {
+		return $this->prices_include_tax;
+	}
+
+	/** The store's price decimals. */
+	public function dp(): int {
+		return $this->dp;
 	}
 }
