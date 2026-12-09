@@ -4,6 +4,7 @@
  *
  * WooCommerce checks manage_product_terms for a category read and
  * edit_product_terms for create and edit, so the row grants both (#2989).
+ * The rows dispatch on wc/v3, the lane the app writes categories to.
  *
  * @package WCPOS\WooCommercePOS\Tests\API
  */
@@ -60,7 +61,7 @@ class Test_Category_Edit_Permission extends WCPOS_REST_Unit_Test_Case {
 	 * @return \WP_REST_Response
 	 */
 	private function rename_category() {
-		$request = $this->wp_rest_post_request( '/wcpos/v1/products/categories/' . $this->category );
+		$request = $this->wp_rest_post_request( '/wc/v3/products/categories/' . $this->category );
 		$request->set_method( 'PUT' );
 		$request->set_body_params( array( 'name' => 'Crisps' ) );
 		return $this->server->dispatch( $request );
@@ -83,7 +84,7 @@ class Test_Category_Edit_Permission extends WCPOS_REST_Unit_Test_Case {
 	public function test_cashier_with_manage_categories_can_create_a_category(): void {
 		// Arrange.
 		wp_set_current_user( $this->cashier );
-		$request = $this->wp_rest_post_request( '/wcpos/v1/products/categories' );
+		$request = $this->wp_rest_post_request( '/wc/v3/products/categories' );
 		$request->set_body_params( array( 'name' => 'Drinks' ) );
 
 		// Act.
@@ -97,7 +98,7 @@ class Test_Category_Edit_Permission extends WCPOS_REST_Unit_Test_Case {
 	public function test_cashier_with_manage_categories_cannot_delete_a_category(): void {
 		// Arrange.
 		wp_set_current_user( $this->cashier );
-		$request = $this->wp_rest_post_request( '/wcpos/v1/products/categories/' . $this->category );
+		$request = $this->wp_rest_post_request( '/wc/v3/products/categories/' . $this->category );
 		$request->set_method( 'DELETE' );
 		$request->set_query_params( array( 'force' => true ) );
 
