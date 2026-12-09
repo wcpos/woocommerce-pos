@@ -39,6 +39,16 @@ class Test_Gallery_Templates_Stored_Value extends WC_REST_Unit_Test_Case {
 	private const GIFT_CARD = 'Gift card ••••H3TB';
 
 	/**
+	 * Template => the variant its Discount row prints, as a position in array( basis, incl, excl ).
+	 */
+	private const VARIANTS = array(
+		'detailed-receipt.html'     => 1,
+		'quote.html'                => 0,
+		'thermal-detailed-58mm.xml' => 2,
+		'thermal-detailed-80mm.xml' => 2,
+	);
+
+	/**
 	 * Without `totals.stored_value` (Pro absent) each template renders exactly as it did at 95a9592b.
 	 */
 	public function test_receipt_without_stored_value_renders_byte_identical_to_previous_template(): void {
@@ -61,16 +71,19 @@ class Test_Gallery_Templates_Stored_Value extends WC_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * A 5 discount plus a 30 gift card prints Discount 5 and the gift card row under its own label.
+	 * Net 5/6/7 (basis/incl/excl) plus a gift card prints the template's own net variant and the gift card row.
 	 */
 	public function test_stored_value_receipt_prints_net_discount_and_gift_card_row(): void {
 		$order = $this->create_order( 5 );
-		$data  = $this->with_stored_value( ( new Receipt_Data_Builder() )->build( $order, 'live' ), 35, 5 );
+		$net   = array( 5, 6, 7 );
+		$data  = $this->with_stored_value( ( new Receipt_Data_Builder() )->build( $order, 'live' ), array( 30, 31, 32 ), $net );
 
-		foreach ( array_keys( self::TEMPLATES ) as $filename ) {
+		foreach ( self::VARIANTS as $filename => $variant ) {
 			$output = $this->render( $filename, $this->template( $filename ), $order, $data );
-			$this->assertSame( array( '$5.00' ), $this->discount_figures( $filename, $output ), $filename );
-			$this->assertStringNotContainsString( '$35.00', $output, $filename );
+			$this->assertSame( array( '$' . $net[ $variant ] . '.00' ), $this->discount_figures( $filename, $output ), $filename );
+			foreach ( array( '$35.00', '$37.00', '$39.00' ) as $aggregate ) {
+				$this->assertStringNotContainsString( $aggregate, $output, $filename );
+			}
 			$this->assertStringContainsString( self::GIFT_CARD, $output, $filename );
 		}
 	}
@@ -80,7 +93,7 @@ class Test_Gallery_Templates_Stored_Value extends WC_REST_Unit_Test_Case {
 	 */
 	public function test_stored_value_receipt_with_net_zero_discount_prints_no_discount_line(): void {
 		$order = $this->create_order( 0 );
-		$data  = $this->with_stored_value( ( new Receipt_Data_Builder() )->build( $order, 'live' ), 30, 0 );
+		$data  = $this->with_stored_value( ( new Receipt_Data_Builder() )->build( $order, 'live' ), array( 30, 31, 32 ), array( 0, 0, 0 ) );
 
 		foreach ( array_keys( self::TEMPLATES ) as $filename ) {
 			$output = $this->render( $filename, $this->template( $filename ), $order, $data );
@@ -92,36 +105,40 @@ class Test_Gallery_Templates_Stored_Value extends WC_REST_Unit_Test_Case {
 	/**
 	 * Add a gift card row and the Pro R3 `totals.stored_value` block.
 	 *
-	 * @param array $data      Receipt data from the builder.
-	 * @param int   $aggregate Discount figure including stored value.
-	 * @param int   $net       Discount figure without stored value.
+	 * On each side the aggregate Discount figure is stored + net; the net figure excludes stored value.
+	 *
+	 * @param array $data   Receipt data from the builder.
+	 * @param int[] $stored Stored value as array( basis, incl, excl ).
+	 * @param int[] $net    Discount figure without stored value as array( basis, incl, excl ).
 	 *
 	 * @return array
 	 */
-	private function with_stored_value( array $data, int $aggregate, int $net ): array {
-		$stored              = $aggregate - $net;
+	private function with_stored_value( array $data, array $stored, array $net ): array {
+		list( $stored_basis, $stored_incl, $stored_excl ) = $stored;
+		list( $net_basis, $net_incl, $net_excl )          = $net;
+
 		$data['discounts'][] = array(
 			'label'         => self::GIFT_CARD,
 			'cashier_label' => self::GIFT_CARD,
 			'code'          => 'H3TB',
 			'stored_value'  => true,
-			'total'         => $stored,
-			'total_incl'    => $stored,
-			'total_excl'    => $stored,
+			'total'         => $stored_basis,
+			'total_incl'    => $stored_incl,
+			'total_excl'    => $stored_excl,
 		);
 		$data['totals']      = array_merge(
 			$data['totals'],
 			array(
-				'discount_total'      => $aggregate,
-				'discount_total_incl' => $aggregate,
-				'discount_total_excl' => $aggregate,
+				'discount_total'      => $stored_basis + $net_basis,
+				'discount_total_incl' => $stored_incl + $net_incl,
+				'discount_total_excl' => $stored_excl + $net_excl,
 				'stored_value'        => array(
-					'total'               => $stored,
-					'total_incl'          => $stored,
-					'total_excl'          => $stored,
-					'discount_total'      => $net,
-					'discount_total_incl' => $net,
-					'discount_total_excl' => $net,
+					'total'               => $stored_basis,
+					'total_incl'          => $stored_incl,
+					'total_excl'          => $stored_excl,
+					'discount_total'      => $net_basis,
+					'discount_total_incl' => $net_incl,
+					'discount_total_excl' => $net_excl,
 				),
 			)
 		);
@@ -130,7 +147,7 @@ class Test_Gallery_Templates_Stored_Value extends WC_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * Figures printed on the aggregate Discount row, not on per-discount rows.
+	 * Figures printed on the aggregate Discount row, not on per-discount rows. A row with no figure is captured as ''.
 	 *
 	 * @param string $filename Gallery template filename.
 	 * @param string $output   Rendered output.
@@ -139,8 +156,8 @@ class Test_Gallery_Templates_Stored_Value extends WC_REST_Unit_Test_Case {
 	 */
 	private function discount_figures( string $filename, string $output ): array {
 		$pattern = 'xml' === pathinfo( $filename, PATHINFO_EXTENSION )
-			? '/^Discount +-(\S+)$/mu'
-			: '/>Discount<\/span><span[^>]*>-([^<]+)</u';
+			? '/^Discount +-(\S*)$/mu'
+			: '/>Discount<\/span><span[^>]*>-([^<]*)</u';
 		preg_match_all( $pattern, $output, $matches );
 
 		return $matches[1];
