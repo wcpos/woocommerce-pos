@@ -90,6 +90,7 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 	private function refusal( string $permission ): array {
 		$messages = array(
 			Selling_Guard::DISCOUNTS => array( 'wcpos_discount_not_permitted', 'You are not allowed to give discounts.' ),
+			Selling_Guard::PRICES    => array( 'wcpos_price_not_permitted', 'You are not allowed to change prices.' ),
 			Selling_Guard::TAXES     => array( 'wcpos_tax_not_permitted', 'You are not allowed to change tax.' ),
 		);
 
@@ -608,5 +609,312 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
 		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
 		$this->assertSame( '0.00', $this->line_tax( $order_id, $item_id ) );
+	}
+
+	// ---- G1: a new line's pushed money is judged against the store reference (#2986 re-derive). ----
+
+	/** A new line at pos_data $price × $qty with the pushed subtotal and total as given, unrounded as the till sends them. */
+	private function g1_line( \WC_Product $product, string $price, int $qty, string $subtotal, ?string $total = null, array $extra = array() ): array {
+		return array_merge(
+			$this->new_line( $product, $price, $price, null, $extra ),
+			array(
+				'quantity' => $qty,
+				'subtotal' => $subtotal,
+				'total'    => $total ?? $subtotal,
+			)
+		);
+	}
+
+	private function money( \WC_Order_Item_Product $item ): array {
+		return array( wc_format_decimal( $item->get_subtotal(), 2 ), wc_format_decimal( $item->get_total(), 2 ) );
+	}
+
+	private function gross( \WC_Order_Item_Product $item ): array {
+		return array(
+			wc_format_decimal( (float) $item->get_subtotal() + (float) $item->get_subtotal_tax(), 2 ),
+			wc_format_decimal( (float) $item->get_total() + (float) $item->get_total_tax(), 2 ),
+		);
+	}
+
+	/** A stored open POS sale with one line of $product at its price × $qty; returns the order and item ids. */
+	private function open_sale( \WC_Product $product, int $qty ): array {
+		$order = wc_create_order();
+		$item  = new \WC_Order_Item_Product();
+		$item->set_product( $product );
+		$item->set_quantity( $qty );
+		$item->set_subtotal( (string) ( (float) $product->get_price() * $qty ) );
+		$item->set_total( (string) ( (float) $product->get_price() * $qty ) );
+		$item->add_meta_data(
+			'_woocommerce_pos_data',
+			wp_json_encode(
+				array(
+					'price'         => $product->get_price(),
+					'regular_price' => $product->get_price(),
+					'tax_status'    => 'taxable',
+				)
+			)
+		);
+		$order->add_item( $item );
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->calculate_totals();
+		$order->set_status( 'pos-open' );
+		$order->update_meta_data( '_woocommerce_pos_uuid', self::REC );
+		$order->save();
+
+		return array( $order->get_id(), $item->get_id() );
+	}
+
+	/** A tax class `higher-rate` taxed at 20%. */
+	private function higher_rate_class(): void {
+		if ( ! in_array( 'higher-rate', \WC_Tax::get_tax_class_slugs(), true ) ) {
+			\WC_Tax::create_tax_class( 'Higher rate' );
+		}
+		\WC_Tax::_insert_tax_rate(
+			array(
+				'tax_rate_country'  => '',
+				'tax_rate'          => '20.0000',
+				'tax_rate_name'     => 'VAT high',
+				'tax_rate_priority' => 1,
+				'tax_rate_compound' => 0,
+				'tax_rate_shipping' => 1,
+				'tax_rate_order'    => 1,
+				'tax_rate_class'    => 'higher-rate',
+			)
+		);
+	}
+
+	public function test_g1_new_excl_subtotal_cut_without_discount_permission_is_refused_and_stored_at_the_reference(): void {
+		// Arrange: the product is 10; the cashier may not discount.
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: pos_data shows the reference price, the money is cut from 20 to 14.
+		$response = $this->create( $this->g1_line( $product, '10', 2, '14.00' ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( '20.00', '20.00' ), $this->money( $this->only_item( $response ) ) );
+	}
+
+	public function test_g1_new_excl_subtotal_cut_with_discount_permission_is_kept(): void {
+		// Arrange: the cashier may discount but not change prices, so the judge runs.
+		$product = $this->product();
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act.
+		$response = $this->create( $this->g1_line( $product, '10', 2, '14.00' ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( '14.00', '14.00' ), $this->money( $this->only_item( $response ) ) );
+	}
+
+	public function test_g1_new_excl_subtotal_raised_without_price_permission_is_refused_and_stored_at_the_reference(): void {
+		// Arrange.
+		$product = $this->product();
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act: the money is raised from 20 to 26.
+		$response = $this->create( $this->g1_line( $product, '10', 2, '26.00' ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::PRICES ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( '20.00', '20.00' ), $this->money( $this->only_item( $response ) ) );
+	}
+
+	public function test_g1_new_excl_honest_push_is_not_refused(): void {
+		// Arrange.
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act.
+		$response = $this->create( $this->g1_line( $product, '10', 2, '20.00' ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( '20.00', '20.00' ), $this->money( $this->only_item( $response ) ) );
+	}
+
+	public function test_g1_new_incl_subtotal_cut_without_discount_permission_is_refused_and_stored_at_the_reference(): void {
+		// Arrange: prices include 10% tax; the product is 10.
+		$this->ten_percent_tax( true );
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: the ex-tax money for a gross 19.50 instead of 20 (45 minor units below, more than the one-unit tolerance).
+		$response = $this->create( $this->g1_line( $product, '10', 2, '17.727273' ) );
+
+		// Assert: the line's gross is the reference 10 × 2.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$item = $this->only_item( $response );
+		$this->assertSame( array( '18.18', '18.18' ), $this->money( $item ) );
+		$this->assertSame( array( '20.00', '20.00' ), $this->gross( $item ) );
+	}
+
+	public function test_g1_new_incl_honest_push_at_qty_3_is_not_refused(): void {
+		// Arrange: 10 × 3 at 10% inclusive: the app sends 30 - 30/11 at six decimals.
+		$this->ten_percent_tax( true );
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act.
+		$response = $this->create( $this->g1_line( $product, '10', 3, '27.272727' ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( '30.00', '30.00' ), $this->gross( $this->only_item( $response ) ) );
+	}
+
+	public function test_g1_rebound_excl_subtotal_cut_without_discount_permission_is_refused(): void {
+		// Arrange: a stored line of product A at 10 × 2; product B's catalogue price is 25.
+		list( $order_id, $item_id ) = $this->open_sale( $this->product(), 2 );
+		$product_b                  = $this->product( '25' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: the stored line rebound to B at its reference 25, the money cut from 50 to 30.
+		$response = $this->push_line( $order_id, 'line_items', array( 'id' => $item_id ) + $this->g1_line( $product_b, '25', 2, '30.00' ) );
+
+		// Assert: one line, B at 25 × 2.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$items = wc_get_order( $order_id )->get_items();
+		$this->assertCount( 1, $items );
+		$item = reset( $items );
+		$this->assertSame( $product_b->get_id(), $item->get_product_id() );
+		$this->assertSame( array( '50.00', '50.00' ), $this->money( $item ) );
+	}
+
+	public function test_g1_variation_excl_subtotal_cut_without_discount_permission_is_refused(): void {
+		// Arrange: the variation is 10.
+		$variation = $this->variation();
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$extra = array(
+			'product_id'   => $variation->get_parent_id(),
+			'variation_id' => $variation->get_id(),
+		);
+
+		// Act: 10 × 3, the money cut from 30 to 21.
+		$response = $this->create( $this->g1_line( $variation, '10', 3, '21.00', null, $extra ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$item = $this->only_item( $response );
+		$this->assertSame( $variation->get_id(), $item->get_variation_id() );
+		$this->assertSame( array( '30.00', '30.00' ), $this->money( $item ) );
+	}
+
+	public function test_g1_new_excl_total_cut_with_honest_subtotal_without_discount_permission_is_refused(): void {
+		// Arrange: no coupon on the sale.
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: subtotal 20, total cut to 15.
+		$response = $this->create( $this->g1_line( $product, '10', 2, '20.00', '15.00' ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( '20.00', '20.00' ), $this->money( $this->only_item( $response ) ) );
+	}
+
+	public function test_g1_new_excl_subtotal_cut_on_a_paid_sale_is_kept_and_reported(): void {
+		// Arrange: a stored sale; a new line of another product is added to it.
+		list( $order_id ) = $this->open_sale( $this->product( '12' ), 1 );
+		$product          = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$forward = array( 'line_items' => array( $this->g1_line( $product, '10', 2, '14.00' ) ) );
+
+		// Act: the judge on a sale that carries a payment.
+		$judged = Selling_Guard::judge_prices( wc_get_order( $order_id ), $forward, true );
+
+		// Assert.
+		$this->assertSame( $forward, $judged['forward'] );
+		$this->assertSame( array( array_merge( $this->refusal( Selling_Guard::DISCOUNTS ), array( 'kept' => true ) ) ), $judged['refused'] );
+	}
+
+	public function test_g1_new_incl_tax_class_moved_with_tax_permission_is_not_a_discount(): void {
+		// Arrange: prices include tax; standard 10%, higher-rate 20%; the cashier may change tax but not discount.
+		$this->ten_percent_tax( true );
+		$this->higher_rate_class();
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: 10 × 2 moved to the 20% class, so the ex-tax money is 20/1.2, below the standard-class 18.18.
+		$response = $this->create( $this->g1_line( $product, '10', 2, '16.666667', null, array( 'tax_class' => 'higher-rate' ) ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$item = $this->only_item( $response );
+		$this->assertSame( 'higher-rate', $item->get_tax_class() );
+		$this->assertSame( array( '20.00', '20.00' ), $this->gross( $item ) );
+	}
+
+	public function test_g1_new_excl_subtotal_cut_without_pos_data_is_refused(): void {
+		// Arrange.
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$line = $this->g1_line( $product, '10', 2, '14.00' );
+		unset( $line['meta_data'] );
+
+		// Act: no pos_data at all, the money cut from 20 to 14.
+		$response = $this->create( $line );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( '20.00', '20.00' ), $this->money( $this->only_item( $response ) ) );
+	}
+
+	public function test_g1_new_excl_permitted_price_raise_with_money_cut_is_a_discount(): void {
+		// Arrange: the cashier may change prices but not discount.
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: pos_data raised to 12 (permitted), the money 18 for 12 × 2 = 24.
+		$response = $this->create( $this->g1_line( $product, '12', 2, '18.00' ) );
+
+		// Assert: refused and put back at the reference.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( '20.00', '20.00' ), $this->money( $this->only_item( $response ) ) );
+	}
+
+	public function test_g1_new_excl_total_below_subtotal_with_a_store_coupon_is_not_refused(): void {
+		// Arrange: a 10% store coupon; the cashier may apply coupons but not discount.
+		\Automattic\WooCommerce\RestApi\UnitTests\Helpers\CouponHelper::create_coupon(
+			'g1tenpct',
+			'publish',
+			array(
+				'discount_type' => 'percent',
+				'coupon_amount' => '10',
+			)
+		);
+		$product = $this->product();
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: the app sends the line's share of the coupon in its total.
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'line_items'   => array( $this->g1_line( $product, '10', 2, '20.00', '18.00' ) ),
+				'coupon_lines' => array( array( 'code' => 'g1tenpct' ) ),
+				'meta_data'    => $this->uuid_meta(),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( '20.00', '18.00' ), $this->money( $this->only_item( $response ) ) );
 	}
 }
