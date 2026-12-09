@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-06T02:36:50+00:00\n"
+"POT-Creation-Date: 2026-12-09T09:56:40+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -388,6 +388,36 @@ msgstr ""
 #: includes/Admin/User_Identity_Tool.php:51
 #, php-format
 msgid "WCPOS account identities reset. Users affected: %d."
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:50
+msgid "WCPOS cashier PIN"
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:53
+msgid "PIN"
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:59
+msgid "No PIN set."
+msgstr ""
+
+#. translators: %s: date the PIN was set.
+#: includes/Admin/User_Profile_Pin.php:62
+#, php-format
+msgid "A PIN is set (since %s)."
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:67
+msgid "Remove PIN"
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:69
+msgid "4 to 6 digits. Used to take over or unlock a shared till. It is never shown again."
+msgstr ""
+
+#: includes/Admin/User_Profile_Pin.php:89
+msgid "The PIN must be 4 to 6 digits."
 msgstr ""
 
 #. translators: REST API schema field label or error message.
@@ -1086,7 +1116,7 @@ msgstr ""
 msgid "Sorry, you cannot update templates."
 msgstr ""
 
-#: includes/API/V1/Traits/WCPOS_REST_API.php:68
+#: includes/API/V1/Traits/WCPOS_REST_API.php:69
 msgid "Invalid _woocommerce_pos_uuid meta_data value."
 msgstr ""
 
