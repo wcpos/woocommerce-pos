@@ -157,4 +157,110 @@ class Test_Logger extends WC_Unit_Test_Case {
 
 		$this->assertCount( 2, $this->logged_messages );
 	}
+
+	/**
+	 * Test that warning() puts the level back when a write throws.
+	 *
+	 * @covers ::warning
+	 */
+	public function test_warning_when_filter_throws_restores_level_for_next_log(): void {
+		$levels = $this->capture_levels();
+		Logger::set_log_level( 'info' );
+		$this->throw_on_next_write();
+
+		$thrown = false;
+		try {
+			Logger::warning( 'a' );
+		} catch ( \RuntimeException $e ) {
+			$thrown = true;
+		}
+		Logger::log( 'b' );
+
+		$this->assertTrue( $thrown );
+		$this->assertSame( 'info', Logger::$log_level );
+		$this->assertSame( 'info', $levels->by_message['b'] );
+	}
+
+	/**
+	 * Test that error() puts the level back when a write throws.
+	 *
+	 * @covers ::error
+	 */
+	public function test_error_when_filter_throws_restores_level_for_next_log(): void {
+		$levels = $this->capture_levels();
+		Logger::set_log_level( 'info' );
+		$this->throw_on_next_write();
+
+		$thrown = false;
+		try {
+			Logger::error( 'a' );
+		} catch ( \RuntimeException $e ) {
+			$thrown = true;
+		}
+		Logger::log( 'b' );
+
+		$this->assertTrue( $thrown );
+		$this->assertSame( 'info', Logger::$log_level );
+		$this->assertSame( 'info', $levels->by_message['b'] );
+	}
+
+	/**
+	 * Test that flush_repeat_count() puts the level back when a write throws.
+	 *
+	 * @covers ::flush_repeat_count
+	 */
+	public function test_flush_repeat_count_when_filter_throws_restores_level(): void {
+		Logger::warning( 'w' );
+		Logger::warning( 'w' );
+		Logger::set_log_level( 'info' );
+		$this->throw_on_next_write();
+
+		$thrown = false;
+		try {
+			Logger::flush_repeat_count();
+		} catch ( \RuntimeException $e ) {
+			$thrown = true;
+		}
+
+		$this->assertTrue( $thrown );
+		$this->assertSame( 'info', Logger::$log_level );
+	}
+
+	/**
+	 * Make the next `wcpos_logging` call throw, then pass later calls through.
+	 */
+	private function throw_on_next_write(): void {
+		$armed = true;
+		add_filter(
+			'wcpos_logging',
+			function ( $should_log ) use ( &$armed ) {
+				if ( $armed ) {
+					$armed = false;
+					throw new \RuntimeException( 'filter failed' );
+				}
+				return $should_log;
+			},
+			5
+		);
+	}
+
+	/**
+	 * Record Logger::$log_level for each message at write time.
+	 *
+	 * @return \stdClass Holder whose `by_message` maps message to level.
+	 */
+	private function capture_levels(): \stdClass {
+		$levels             = new \stdClass();
+		$levels->by_message = array();
+		add_filter(
+			'wcpos_logging',
+			function ( $should_log, $message ) use ( $levels ) {
+				$levels->by_message[ $message ] = Logger::$log_level;
+				return $should_log;
+			},
+			20,
+			2
+		);
+		return $levels;
+	}
 }
