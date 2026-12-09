@@ -327,6 +327,59 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Cashier PINs gates /auth/pin, so a stored value that is not a real `true`
+	 * (WP-CLI writes the string "false", a DB edit an int) serves PINs off.
+	 */
+	public function test_store_cashier_pins_fails_closed_on_non_boolean_stored_values(): void {
+		$original = get_option( 'woocommerce_pos_settings_checkout', null );
+		$settings = \is_array( $original ) ? $original : array();
+
+		try {
+			foreach ( array( 'false', 'no', 'off', 1, '1', array( 1 ) ) as $stored ) {
+				update_option( 'woocommerce_pos_settings_checkout', array_merge( $settings, array( 'till_cashier_pins' => $stored ) ) );
+				$store = new Store();
+				$this->assertFalse( $store->get_cashier_pins(), 'stored ' . wp_json_encode( $stored ) );
+			}
+
+			update_option( 'woocommerce_pos_settings_checkout', array_merge( $settings, array( 'till_cashier_pins' => true ) ) );
+			$store = new Store();
+			$this->assertTrue( $store->get_cashier_pins() );
+		} finally {
+			if ( null === $original ) {
+				delete_option( 'woocommerce_pos_settings_checkout' );
+			} else {
+				update_option( 'woocommerce_pos_settings_checkout', $original );
+			}
+		}
+	}
+
+	/**
+	 * A stored Lock the till value outside the whitelist serves `never`.
+	 */
+	public function test_store_lock_after_serves_never_for_off_whitelist_stored_values(): void {
+		$original = get_option( 'woocommerce_pos_settings_checkout', null );
+		$settings = \is_array( $original ) ? $original : array();
+
+		try {
+			foreach ( array( 'forever', 5, '10', 'NEVER' ) as $stored ) {
+				update_option( 'woocommerce_pos_settings_checkout', array_merge( $settings, array( 'till_lock_after' => $stored ) ) );
+				$store = new Store();
+				$this->assertSame( 'never', $store->get_lock_after(), 'stored ' . wp_json_encode( $stored ) );
+			}
+
+			update_option( 'woocommerce_pos_settings_checkout', array_merge( $settings, array( 'till_lock_after' => '15' ) ) );
+			$store = new Store();
+			$this->assertSame( '15', $store->get_lock_after() );
+		} finally {
+			if ( null === $original ) {
+				delete_option( 'woocommerce_pos_settings_checkout' );
+			} else {
+				update_option( 'woocommerce_pos_settings_checkout', $original );
+			}
+		}
+	}
+
+	/**
 	 * Store payloads expose whether General settings allow decimal quantities.
 	 */
 	public function test_store_payload_includes_decimal_qty_setting(): void {
