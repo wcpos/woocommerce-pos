@@ -220,18 +220,20 @@ final class Selling_Guard {
 		) as $key => $was ) {
 			$at    = array_keys( array_filter( $meta, static fn( $entry ) => Meta_Entry::key( $entry ) === $key ) );
 			$value = $at ? Meta_Entry::value( $meta[ end( $at ) ] ) : null;
-			if ( ! $at || ( is_scalar( $value ) && ( 'is_vat_exempt' === $key ? wc_string_to_bool( $value ) === wc_string_to_bool( (string) $was ) : trim( (string) $value ) === trim( (string) $was ) ) ) ) {
+			$same  = is_scalar( $value ) && ( 'is_vat_exempt' === $key ? wc_string_to_bool( $value ) === wc_string_to_bool( (string) $was ) : trim( (string) $value ) === trim( (string) $was ) );
+			if ( ! $at || ( $same && (string) $value === (string) $was ) ) {
 				continue;
 			}
-			$refused = true;
-			foreach ( $paid ? array() : $at as $k ) {
+			// A value the same only once trimmed or read as a boolean goes on as stored: WooCommerce and Orders::get_tax_location() read it exactly.
+			$refused = $refused || ! $same;
+			foreach ( $paid && ! $same ? array() : $at as $k ) {
 				if ( '' === (string) $was || ( null === $stored && 'is_vat_exempt' === $key ) ) {
 					unset( $meta[ $k ] );
 				} else {
 					$meta[ $k ] = array_merge( (array) $meta[ $k ], array( 'value' => $was ) );
 				}
 			}
-			if ( ! $paid ) {
+			if ( ! $paid || $same ) {
 				$forward['meta_data'] = array_values( $meta );
 			}
 		}

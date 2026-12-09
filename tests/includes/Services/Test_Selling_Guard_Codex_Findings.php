@@ -1423,4 +1423,116 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( array( array_merge( $this->refusal( Selling_Guard::CUSTOM_LINES ), array( 'kept' => true ) ) ), $judged['refused'] );
 	}
 
+	// ---- C4: a tax meta value equal to the stored one only once trimmed is forwarded as stored (#2986 Codex C4). ----
+
+	/** An open sale whose order meta carries $meta; returns the order id and the stored rows' ids by key. */
+	private function sale_with_order_meta( array $meta ): array {
+		list( $order_id ) = $this->open_sale( $this->product(), 1 );
+		$order            = wc_get_order( $order_id );
+		foreach ( $meta as $key => $value ) {
+			$order->update_meta_data( $key, $value );
+		}
+		$order->save();
+		$ids = array();
+		foreach ( wc_get_order( $order_id )->get_meta_data() as $row ) {
+			$ids[ $row->key ] = (int) $row->id;
+		}
+
+		return array( $order_id, $ids );
+	}
+
+	private function push_order_meta( int $order_id, array $entries ) {
+		return $this->push_envelope(
+			'update',
+			array( 'meta_data' => array_merge( $this->uuid_meta(), $entries ) ),
+			$this->order_revision( $order_id )
+		);
+	}
+
+	public function test_c4_padded_tax_basis_without_tax_permission_is_stored_as_the_stored_basis(): void {
+		// Arrange: the sale is taxed at the billing address.
+		list( $order_id ) = $this->sale_with_order_meta( array( '_woocommerce_pos_tax_based_on' => 'billing' ) );
+		$this->deny( Selling_Guard::TAXES );
+
+		// Act: the same basis padded (Orders::get_tax_location() compares it exactly, so it would fall back to the shop base).
+		$response = $this->push_order_meta(
+			$order_id,
+			array(
+				array(
+					'key'   => '_woocommerce_pos_tax_based_on',
+					'value' => 'billing ',
+				),
+			)
+		);
+
+		// Assert: not a change, and the stored basis stays as it was.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( 'billing', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
+	}
+
+	public function test_c4_sibling_vat_exemption_spelt_differently_without_tax_permission_is_stored_as_the_stored_value(): void {
+		// Arrange: the sale is VAT exempt (WooCommerce reads `yes` only).
+		list( $order_id ) = $this->sale_with_order_meta( array( 'is_vat_exempt' => 'yes' ) );
+		$this->deny( Selling_Guard::TAXES );
+
+		// Act: `true` is the same to wc_string_to_bool(), not to WooCommerce.
+		$response = $this->push_order_meta(
+			$order_id,
+			array(
+				array(
+					'key'   => 'is_vat_exempt',
+					'value' => 'true',
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( 'yes', wc_get_order( $order_id )->get_meta( 'is_vat_exempt' ) );
+	}
+
+	public function test_c4_control_padded_tax_basis_with_tax_permission_is_forwarded(): void {
+		// Arrange.
+		list( $order_id ) = $this->sale_with_order_meta( array( '_woocommerce_pos_tax_based_on' => 'billing' ) );
+
+		// Act.
+		$response = $this->push_order_meta(
+			$order_id,
+			array(
+				array(
+					'key'   => '_woocommerce_pos_tax_based_on',
+					'value' => 'billing ',
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( 'billing ', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
+	}
+
+	public function test_c4_padded_tax_basis_on_a_paid_sale_is_forwarded_as_stored_and_not_reported(): void {
+		// Arrange.
+		list( $order_id ) = $this->sale_with_order_meta( array( '_woocommerce_pos_tax_based_on' => 'billing' ) );
+		$this->deny( Selling_Guard::TAXES );
+		$forward          = array(
+			'meta_data' => array(
+				array(
+					'key'   => '_woocommerce_pos_tax_based_on',
+					'value' => 'billing ',
+				),
+			),
+		);
+
+		// Act.
+		$judged = Selling_Guard::judge_taxes( wc_get_order( $order_id ), $forward, true );
+
+		// Assert.
+		$this->assertSame( 'billing', $judged['forward']['meta_data'][0]['value'] );
+		$this->assertSame( array(), $judged['refused'] );
+	}
+
 }
