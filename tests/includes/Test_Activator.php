@@ -731,6 +731,7 @@ class Test_Activator extends WP_UnitTestCase {
 			}
 		}
 		$this->assertContains( array( 'cashier', 'view_woocommerce_pos_customer_details' ), $expected );
+		$this->assertContains( array( 'cashier', 'edit_product_terms' ), $expected );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
 		$version_check->setAccessible( true );
