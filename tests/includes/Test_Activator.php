@@ -662,6 +662,232 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['view_woocommerce_pos_costs'] );
 	}
 
+	/** A user granted POS access directly, not through a role, gets the 2.2.0 action rows on their own capabilities. */
+	public function test_direct_grant_upgrade_from_two_point_one_grants_new_action_rows_to_the_user(): void {
+		// Arrange.
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		$user = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$user->add_cap( 'access_woocommerce_pos' );
+		$capabilities = array(
+			'apply_woocommerce_pos_discounts',
+			'edit_woocommerce_pos_prices',
+			'apply_woocommerce_pos_coupons',
+			'add_woocommerce_pos_custom_lines',
+			'edit_woocommerce_pos_taxes',
+			'void_woocommerce_pos_sales',
+			'refund_woocommerce_pos_sales',
+			'reopen_woocommerce_pos_sales',
+			'edit_woocommerce_pos_order_status',
+			'view_others_woocommerce_pos_sales',
+			'view_woocommerce_pos_customer_details',
+		);
+
+		// Act.
+		$activator->single_activate( false, false );
+
+		// Assert.
+		$own    = self::own_caps( $user->ID );
+		$marker = get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'];
+		foreach ( $capabilities as $capability ) {
+			$this->assertSame( true, $own[ $capability ] ?? null, $capability );
+			$this->assertSame( '2.2.0', $marker[ $capability ] );
+		}
+	}
+
+	/** The init-hook upgrade grants a new capability to a directly granted user, and to no user without POS access. */
+	public function test_direct_grant_version_check_grants_only_users_holding_pos_access_directly(): void {
+		// Arrange.
+		remove_all_actions( 'init' );
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$direct = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$direct->add_cap( 'access_woocommerce_pos' );
+		$none   = self::factory()->user->create( array( 'role' => 'subscriber' ) );
+		$denied = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$denied->add_cap( 'access_woocommerce_pos', false );
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_direct_cap' ) );
+		update_option( self::DB_VERSION_OPTION, '1.10.0' );
+
+		// Act.
+		$this->invoke_version_check( $activator );
+		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
+
+		// Assert.
+		$this->assertSame( true, self::own_caps( $direct->ID )['wcpos_test_direct_cap'] ?? null );
+		$this->assertTrue( user_can( $direct->ID, 'wcpos_test_direct_cap' ) );
+		$this->assertArrayNotHasKey( 'wcpos_test_direct_cap', self::own_caps( $none ) );
+		$this->assertFalse( user_can( $none, 'wcpos_test_direct_cap' ) );
+		$this->assertArrayNotHasKey( 'wcpos_test_direct_cap', self::own_caps( $denied->ID ) );
+		$this->assertFalse( user_can( $denied->ID, 'wcpos_test_direct_cap' ) );
+		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['wcpos_test_direct_cap'] );
+	}
+
+	/** A capability an admin removes from a directly granted user stays removed on the next upgrade. */
+	public function test_direct_grant_later_upgrade_does_not_regrant_a_capability_removed_from_the_user(): void {
+		// Arrange.
+		remove_all_actions( 'init' );
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$user = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$user->add_cap( 'access_woocommerce_pos' );
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_removed_cap' ) );
+		update_option( self::DB_VERSION_OPTION, '1.10.0' );
+		$this->invoke_version_check( $activator );
+		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
+		$this->assertTrue( user_can( $user->ID, 'wcpos_test_removed_cap' ) );
+		( new \WP_User( $user->ID ) )->remove_cap( 'wcpos_test_removed_cap' );
+		remove_all_actions( 'init' );
+		delete_option( self::DB_UPGRADE_LOCK_OPTION );
+		update_option( self::DB_VERSION_OPTION, '1.10.0' );
+		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
+
+		// Act.
+		$this->invoke_version_check( $activator );
+		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
+
+		// Assert.
+		$this->assertArrayNotHasKey( 'wcpos_test_removed_cap', self::own_caps( $user->ID ) );
+		$this->assertFalse( user_can( $user->ID, 'wcpos_test_removed_cap' ) );
+	}
+
+	/**
+	 * POS access held through a role is a role grant, never a direct one: a cashier gets no key of
+	 * their own, and a user whose role holds access but fails the entry's requires is not granted.
+	 */
+	public function test_direct_grant_pos_access_held_through_a_role_writes_no_user_capability(): void {
+		// Arrange.
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$roled   = $this->arrange_role_held_access_user();
+		$cashier = self::factory()->user->create( array( 'role' => 'cashier' ) );
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_roled_cap' ) );
+
+		// Act.
+		$activator->single_activate( false, false );
+
+		// Assert.
+		$this->assertArrayNotHasKey( 'wcpos_test_roled_cap', self::own_caps( $cashier ) );
+		$this->assertTrue( user_can( $cashier, 'wcpos_test_roled_cap' ) );
+		$this->assertArrayNotHasKey( 'wcpos_test_requires_cap', self::own_caps( $roled ) );
+		$this->assertFalse( user_can( $roled, 'wcpos_test_requires_cap' ) );
+		$this->assertFalse( get_role( 'wcpos_test_pos_role' )->has_cap( 'wcpos_test_requires_cap' ) );
+	}
+
+	/**
+	 * A user whose POS access comes from a role that fails an entry's requires: the user holds the
+	 * required capability directly, the role does not.
+	 *
+	 * @return int User ID.
+	 */
+	private function arrange_role_held_access_user(): int {
+		add_role(
+			'wcpos_test_pos_role',
+			'Test POS role',
+			array(
+				'read'                   => true,
+				'access_woocommerce_pos' => true,
+			)
+		);
+		$user = self::factory()->user->create_and_get( array( 'role' => 'wcpos_test_pos_role' ) );
+		$user->add_cap( 'wcpos_test_required_cap' );
+		Permission_Registry::add_test_entry(
+			array(
+				'capability' => 'wcpos_test_requires_cap',
+				'requires'   => array( 'wcpos_test_required_cap' ),
+			)
+		);
+		return $user->ID;
+	}
+
+	/** A split reaches a directly granted user only when the user holds its parent directly. */
+	public function test_direct_grant_split_capability_follows_the_parent_held_directly(): void {
+		// Arrange.
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$parent = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$parent->add_cap( 'access_woocommerce_pos' );
+		$parent->add_cap( 'wcpos_test_parent_cap' );
+		$access_only = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$access_only->add_cap( 'access_woocommerce_pos' );
+		Permission_Registry::add_test_entry(
+			array(
+				'capability' => 'wcpos_test_split_cap',
+				'split_from' => 'wcpos_test_parent_cap',
+			)
+		);
+
+		// Act.
+		$activator->single_activate( false, false );
+
+		// Assert.
+		$this->assertSame( true, self::own_caps( $parent->ID )['wcpos_test_split_cap'] ?? null );
+		$this->assertArrayNotHasKey( 'wcpos_test_split_cap', self::own_caps( $access_only->ID ) );
+		$this->assertFalse( user_can( $access_only->ID, 'wcpos_test_split_cap' ) );
+	}
+
+	/** An explicit user-level denial of an introduced capability survives the upgrade. */
+	public function test_direct_grant_explicit_user_denial_of_the_new_capability_stays_denied(): void {
+		// Arrange.
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		$user = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$user->add_cap( 'access_woocommerce_pos' );
+		$user->add_cap( 'void_woocommerce_pos_sales', false );
+
+		// Act.
+		$activator->single_activate( false, false );
+
+		// Assert.
+		$own = self::own_caps( $user->ID );
+		$this->assertSame( false, $own['void_woocommerce_pos_sales'] );
+		$this->assertFalse( user_can( $user->ID, 'void_woocommerce_pos_sales' ) );
+		$this->assertSame( true, $own['refund_woocommerce_pos_sales'] ?? null );
+	}
+
+	/** A grant whose marker write failed skips directly granted users as well as roles. */
+	public function test_direct_grant_failed_marker_write_grants_the_user_nothing(): void {
+		// Arrange.
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		$user = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$user->add_cap( 'access_woocommerce_pos' );
+		$reject = static function ( $value, $old_value ) {
+			return $old_value;
+		};
+
+		// Act.
+		add_filter( 'pre_update_option_' . self::ROLE_CAPS_SYNCED_OPTION, $reject, 10, 2 );
+		$activator->single_activate( false, false );
+		remove_filter( 'pre_update_option_' . self::ROLE_CAPS_SYNCED_OPTION, $reject, 10 );
+
+		// Assert.
+		$this->assertArrayNotHasKey( 'void_woocommerce_pos_sales', self::own_caps( $user->ID ) );
+		$this->assertFalse( user_can( $user->ID, 'void_woocommerce_pos_sales' ) );
+	}
+
+	/**
+	 * Run the private version check.
+	 *
+	 * @param Activator $activator Activator.
+	 */
+	private function invoke_version_check( Activator $activator ): void {
+		$reflection    = new ReflectionClass( $activator );
+		$version_check = $reflection->getMethod( 'version_check' );
+		$version_check->setAccessible( true );
+		$version_check->invoke( $activator );
+	}
+
+	/**
+	 * A user's own capabilities on the current site, read fresh.
+	 *
+	 * @param int $user_id User ID.
+	 * @return array<string,bool>
+	 */
+	private static function own_caps( int $user_id ): array {
+		return ( new \WP_User( $user_id ) )->caps;
+	}
+
 	/**
 	 * A 2.1 site: roles synced, with no grants or markers yet for the 2.2.0 capabilities.
 	 *

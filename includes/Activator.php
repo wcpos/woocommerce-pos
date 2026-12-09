@@ -1356,15 +1356,16 @@ class Activator {
 	/**
 	 * Grant each newly introduced capability once, preserving later owner removals.
 	 *
-	 * Grants go to roles only. A user given access_woocommerce_pos directly (by a role-editor
-	 * plugin) is not granted a new capability and must be given it the same way: permissions
-	 * are per role, and a missing grant fails closed.
+	 * Each goes to every role holding its source (split_from, else access_woocommerce_pos) and requires,
+	 * and to every user of this site holding the source directly, not through a role. Marker first, so it
+	 * is granted once: a later removal from a role or a user, or a user-level denial, stays.
 	 *
 	 * @param array $marker        Capability names mapped to their introduced version.
 	 * @param bool  $marker_failed Set true when a marker write failed and its grant was skipped.
 	 * @return array Updated marker, including legacy capabilities recorded without grants.
 	 */
 	private function grant_introduced_capabilities( array $marker, bool &$marker_failed ): array {
+		$users = array();
 		foreach ( Permission_Registry::entries() as $entry ) {
 			$capability = $entry['capability'];
 			if ( isset( $marker[ $capability ] ) ) {
@@ -1377,18 +1378,79 @@ class Activator {
 					$marker_failed = true;
 					continue;
 				}
-				$source   = $entry['split_from'] ?? 'access_woocommerce_pos';
-				$requires = $entry['requires'] ?? array();
 				foreach ( wp_roles()->role_objects as $role ) {
-					$eligible = array_filter( $requires, array( $role, 'has_cap' ) ) === $requires;
-					if ( $eligible && $role->has_cap( $source ) && ! $role->has_cap( $capability ) ) {
+					if ( self::role_takes_grant( $role, $entry ) ) {
 						$role->add_cap( $capability );
+					}
+				}
+				// One query per source, run only once something is being granted.
+				$source = $entry['split_from'] ?? 'access_woocommerce_pos';
+				if ( ! isset( $users[ $source ] ) ) {
+					$users[ $source ] = self::users_naming( $source );
+				}
+				foreach ( $users[ $source ] as $user ) {
+					if ( self::user_takes_grant( $user->caps, $user->get_role_caps(), $entry ) ) {
+						$user->add_cap( $capability );
 					}
 				}
 			}
 			$marker[ $capability ] = $entry['introduced'];
 		}
 		return $marker;
+	}
+
+	/**
+	 * Role rule: the role holds the source and every required capability, and not the capability.
+	 *
+	 * @param \WP_Role $role  Role.
+	 * @param array    $entry Permission registry entry.
+	 */
+	private static function role_takes_grant( \WP_Role $role, array $entry ): bool {
+		$requires = $entry['requires'] ?? array();
+		return array_filter( $requires, array( $role, 'has_cap' ) ) === $requires
+			&& $role->has_cap( $entry['split_from'] ?? 'access_woocommerce_pos' )
+			&& ! $role->has_cap( $entry['capability'] );
+	}
+
+	/**
+	 * Direct rule: own caps hold the source and no key for the capability (a denial stays), every
+	 * required cap is held, and no role gives it. Arrays only, so user_has_cap can call it.
+	 *
+	 * @param array $own     The user's own capabilities on this site (WP_User::$caps).
+	 * @param array $allcaps The user's capabilities from roles and their own.
+	 * @param array $entry   Permission registry entry.
+	 */
+	private static function user_takes_grant( array $own, array $allcaps, array $entry ): bool {
+		foreach ( $entry['requires'] ?? array() as $required ) {
+			if ( empty( $allcaps[ $required ] ) ) {
+				return false;
+			}
+		}
+		return ! empty( $own[ $entry['split_from'] ?? 'access_woocommerce_pos' ] )
+			&& ! array_key_exists( $entry['capability'], $own )
+			&& empty( $allcaps[ $entry['capability'] ] );
+	}
+
+	/**
+	 * Users of this site whose own capabilities name a capability; the caller checks its value.
+	 *
+	 * @param string $capability Capability name.
+	 * @return \WP_User[]
+	 */
+	private static function users_naming( string $capability ): array {
+		global $wpdb;
+		return get_users(
+			array(
+				'blog_id'    => get_current_blog_id(),
+				'meta_query' => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Once per source capability, on an upgrade that grants.
+					array(
+						'key'     => $wpdb->get_blog_prefix() . 'capabilities',
+						'value'   => '"' . $capability . '"',
+						'compare' => 'LIKE',
+					),
+				),
+			)
+		);
 	}
 
 	/**
