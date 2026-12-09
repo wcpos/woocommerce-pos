@@ -34,7 +34,7 @@ use WP_REST_Response;
 use WP_UnitTestCase;
 use const WCPOS\WooCommercePOS\VERSION;
 
-final class Test_Write_Controller extends WP_UnitTestCase {
+class Test_Write_Controller extends WP_UnitTestCase {
 	use Sync_Observer_Unhook_Trait;
 	use HPOSToggleTrait;
 

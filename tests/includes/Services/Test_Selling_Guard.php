@@ -169,8 +169,8 @@ class Test_Selling_Guard extends WP_UnitTestCase {
 		};
 
 		// Act.
-		$within = Selling_Guard::judge_prices( $order, $line( $this->pos_entry( '10.004', '10' ) ), false );
-		$above  = Selling_Guard::judge_prices( $order, $line( $this->pos_entry( '10.006', '10' ) ), false );
+		$within = Selling_Guard::judge_prices( $order, $line( $this->pos_entry( '10.004', '10' ) ), false, Selling_Guard::judge_taxes( $order, $line( $this->pos_entry( '10.004', '10' ) ), false )['state'] );
+		$above  = Selling_Guard::judge_prices( $order, $line( $this->pos_entry( '10.006', '10' ) ), false, Selling_Guard::judge_taxes( $order, $line( $this->pos_entry( '10.006', '10' ) ), false )['state'] );
 
 		// Assert.
 		$this->assertSame( array(), $within['refused'] );
@@ -208,30 +208,32 @@ class Test_Selling_Guard extends WP_UnitTestCase {
 		$this->assertSame( $forward, $judged['forward'] );
 	}
 
-	/** A tax-status change moves the ex-tax subtotal in a tax-inclusive store: that is the tax judge's. */
-	public function test_judge_prices_skips_the_subtotal_check_when_the_line_tax_changes(): void {
+	/** A tax-status change is judged at the app's money for the new status (Line_Port), not skipped. */
+	public function test_judge_prices_judges_a_tax_status_change_at_the_apps_money(): void {
 		// Arrange.
 		update_option( 'woocommerce_calc_taxes', 'yes' );
 		update_option( 'woocommerce_prices_include_tax', 'yes' );
 		list( $order, $item_id ) = $this->stored_order();
 		$this->deny( 'edit_woocommerce_pos_prices' );
-		$forward = array(
+		$push = fn( string $money ) => array(
 			'line_items' => array(
 				array(
 					'id'        => $item_id,
 					'quantity'  => 1,
-					'subtotal'  => '11',
-					'total'     => '11',
+					'subtotal'  => $money,
+					'total'     => $money,
 					'meta_data' => array( $this->pos_entry( '10', '10', 'none' ) ),
 				),
 			),
 		);
 
 		// Act.
-		$judged = Selling_Guard::judge_prices( $order, $forward, false );
+		$honest = Selling_Guard::judge_prices( $order, $push( '10' ), false, Selling_Guard::judge_taxes( $order, $push( '10' ), false )['state'] );
+		$raised = Selling_Guard::judge_prices( $order, $push( '11' ), false, Selling_Guard::judge_taxes( $order, $push( '11' ), false )['state'] );
 
 		// Assert.
-		$this->assertNotContains( 'edit_woocommerce_pos_prices', array_column( $judged['refused'], 'permission' ) );
+		$this->assertSame( array(), $honest['refused'] );
+		$this->assertContains( 'edit_woocommerce_pos_prices', array_column( $raised['refused'], 'permission' ) );
 	}
 
 	/** A user with every permission gets the forward back as pushed. */
@@ -349,7 +351,7 @@ class Test_Selling_Guard extends WP_UnitTestCase {
 
 		// Act.
 		try {
-			$judged = Selling_Guard::judge_prices( null, $forward, false, 42 );
+			$judged = Selling_Guard::judge_prices( null, $forward, false, Selling_Guard::judge_taxes( null, $forward, false, 42 )['state'], 42 );
 		} finally {
 			remove_filter( 'wcpos_selling_reference', $capture, 10 );
 		}
@@ -392,7 +394,7 @@ class Test_Selling_Guard extends WP_UnitTestCase {
 
 		// Act.
 		try {
-			Selling_Guard::judge_prices( $order, $forward, false );
+			Selling_Guard::judge_prices( $order, $forward, false, Selling_Guard::judge_taxes( $order, $forward, false )['state'] );
 		} finally {
 			remove_filter( 'wcpos_selling_reference', $capture, 10 );
 		}

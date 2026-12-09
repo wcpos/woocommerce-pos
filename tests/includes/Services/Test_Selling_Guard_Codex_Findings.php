@@ -835,7 +835,7 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$forward = array( 'line_items' => array( $this->g1_line( $product, '10', 2, '14.00' ) ) );
 
 		// Act: the judge on a sale that carries a payment.
-		$judged = Selling_Guard::judge_prices( wc_get_order( $order_id ), $forward, true );
+		$judged = Selling_Guard::judge_prices( wc_get_order( $order_id ), $forward, true, Selling_Guard::judge_taxes( wc_get_order( $order_id ), $forward, true )['state'] );
 
 		// Assert.
 		$this->assertSame( $forward, $judged['forward'] );
@@ -1278,9 +1278,9 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		// Act.
 		$response = $this->create( $this->c2_line( $product, 'zero-rate', 'taxable', '8', '8.00' ) );
 
-		// Assert: both refused; the reference class and gross.
+		// Assert: the tax change refused (judged first, its put-back takes the line to its reference price, so no discount is left to refuse); the reference class and gross.
 		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ), $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
 		$item = $this->only_item( $response );
 		$this->assertSame( '', $item->get_tax_class() );
 		$this->assertSame( array( '10.00', '10.00' ), $this->gross( $item ) );
@@ -1488,7 +1488,7 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$forward          = array( 'fee_lines' => array_fill( 0, 2, $this->c3_rounding_fee( '-0.04' ) ) );
 
 		// Act.
-		$judged = Selling_Guard::judge_custom_lines( wc_get_order( $order_id ), $forward, true );
+		$judged = Selling_Guard::judge_custom_lines( wc_get_order( $order_id ), $forward, true, Selling_Guard::judge_taxes( wc_get_order( $order_id ), $forward, true )['state'] );
 
 		// Assert.
 		$this->assertSame( $forward, $judged['forward'] );
@@ -2021,125 +2021,6 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		);
 	}
 
-	public function test_d2_incl_basis_moved_with_tax_permission_at_the_same_price_is_not_refused(): void {
-		// Arrange: 11 gross, taxed at the billing address (10%); the cashier may not discount.
-		list( $billing ) = $this->d2_rates();
-		$product         = $this->product( '11' );
-		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
-		$this->deny( Selling_Guard::DISCOUNTS );
-
-		// Act: the basis moves to the shop base (20%); the app takes the tax off the same 11 there.
-		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '9.166667' ), array( 'basis' => 'base' ) );
-
-		// Assert.
-		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
-		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
-	}
-
-	public function test_d2_incl_billing_moved_to_a_zero_rate_at_the_same_price_is_not_refused(): void {
-		// Arrange: the cashier may change neither tax, prices nor discounts.
-		list( $billing, $zero )     = $this->d2_rates();
-		$product                    = $this->product( '11' );
-		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
-		$this->deny( Selling_Guard::TAXES );
-		$this->deny( Selling_Guard::PRICES );
-		$this->deny( Selling_Guard::DISCOUNTS );
-
-		// Act: the customer's address moves to a country taxed at 0%; the ex-tax money is the whole 11.
-		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '11.000000' ), array( 'billing' => array( 'country' => $zero ) ) );
-
-		// Assert.
-		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
-		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
-	}
-
-	public function test_d2_incl_basis_moved_with_tax_permission_and_a_price_cut_is_refused_at_the_stored_gross(): void {
-		// Arrange.
-		list( $billing )            = $this->d2_rates();
-		$product                    = $this->product( '11' );
-		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
-		$this->deny( Selling_Guard::DISCOUNTS );
-
-		// Act: the basis moves to the shop base and the price is cut to 9.
-		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '9', '7.500000' ), array( 'basis' => 'base' ) );
-
-		// Assert: refused, and the line keeps its stored gross at the new location.
-		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
-		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
-	}
-
-	public function test_d2_incl_basis_moved_with_tax_permission_rounded_to_the_model_is_not_refused(): void {
-		// Arrange.
-		list( $billing )            = $this->d2_rates();
-		$product                    = $this->product( '11' );
-		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
-		$this->deny( Selling_Guard::DISCOUNTS );
-		$this->deny( Selling_Guard::PRICES );
-
-		// Act: the basis moves to the shop base; the subtotal is the model's 9.1667 rounded to whole minor units.
-		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '9.17' ), array( 'basis' => 'base' ) );
-
-		// Assert: a rounding of the model, so nothing is refused.
-		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
-		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
-	}
-
-	public function test_d2_incl_basis_moved_with_tax_permission_one_minor_unit_under_the_model_is_refused(): void {
-		// Arrange.
-		list( $billing )            = $this->d2_rates();
-		$product                    = $this->product( '11' );
-		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
-		$this->deny( Selling_Guard::DISCOUNTS );
-		$this->deny( Selling_Guard::PRICES );
-
-		// Act: the basis moves to the shop base; 9.16 is under the model's 9.1667 by more than its rounding (a gross of 10.99).
-		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '9.16' ), array( 'basis' => 'base' ) );
-
-		// Assert: a cut, so refused, and the line keeps its stored gross.
-		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
-		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
-	}
-
-	public function test_d2_incl_basis_moved_with_tax_permission_two_minor_units_under_the_model_is_refused(): void {
-		// Arrange.
-		list( $billing )            = $this->d2_rates();
-		$product                    = $this->product( '11' );
-		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
-		$this->deny( Selling_Guard::DISCOUNTS );
-		$this->deny( Selling_Guard::PRICES );
-
-		// Act: the basis moves to the shop base; the subtotal is two minor units under the model's 9.17.
-		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '9.15' ), array( 'basis' => 'base' ) );
-
-		// Assert: past the tolerance, so refused, and the line keeps its stored gross.
-		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
-		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
-	}
-
-	public function test_d2_incl_basis_moved_without_tax_permission_is_refused_as_tax_only(): void {
-		// Arrange.
-		list( $billing )            = $this->d2_rates();
-		$product                    = $this->product( '11' );
-		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
-		$this->deny( Selling_Guard::TAXES );
-		$this->deny( Selling_Guard::DISCOUNTS );
-
-		// Act.
-		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '9.166667' ), array( 'basis' => 'base' ) );
-
-		// Assert: the basis goes back, and the money with it, so the gross is the stored one.
-		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertSame( array( $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
-		$this->assertSame( 'billing', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
-		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
-	}
-
 	public function test_d2_incl_basis_moved_without_tax_permission_and_a_price_cut_is_refused_for_both(): void {
 		// Arrange.
 		list( $billing )            = $this->d2_rates();
@@ -2191,21 +2072,6 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$item = $this->only_line( $order_id );
 		$this->assertSame( array( '11.00', '11.00' ), $this->money( $item ) );
 		$this->assertSame( '2.20', wc_format_decimal( $item->get_total_tax(), 2 ) );
-	}
-
-	public function test_d2_sibling_incl_custom_item_with_billing_moved_to_a_zero_rate_is_not_refused(): void {
-		// Arrange: a stored custom item at 11 gross; the cashier may not add or change custom lines.
-		list( $billing, $zero )     = $this->d2_rates();
-		list( $order_id, $item_id ) = $this->d2_sale( null, $billing, '10', '11.00' );
-		$this->deny( Selling_Guard::CUSTOM_LINES );
-
-		// Act.
-		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, null, '11', '11.000000' ), array( 'billing' => array( 'country' => $zero ) ) );
-
-		// Assert.
-		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
-		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
 	}
 
 	public function test_d2_control_incl_vat_exempt_sale_unchanged_line_is_not_refused(): void {
@@ -2485,44 +2351,6 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assert_pos_row_kept( wc_get_order( $order_id )->get_item( $fee_id ), array( 'tax_status' => 'none' ) );
 	}
 
-	public function test_d4_incl_basis_moved_by_key_with_tax_permission_at_the_stored_money_without_discount_permission_is_refused(): void {
-		// Arrange: base 10%, billing at the 20% country, stored 10 ex (12 gross).
-		$other                      = $this->d4_rates_base_low();
-		$product                    = $this->product( '12' );
-		list( $order_id, $item_id ) = $this->d4_sale( $product, $other, '12', '10' );
-		$this->assertSame( array( '12.00', '12.00' ), $this->gross( $this->only_line( $order_id ) ), 'precondition' );
-		$this->deny( Selling_Guard::DISCOUNTS );
-		$this->deny( Selling_Guard::PRICES );
-		$line = $this->d2_line( $item_id, $product, '12', '10.000000' );
-
-		$line['meta_data'][0]['value'] = $this->d4_pos( '12' );
-
-		// Act: the basis moves to the shop base (10%) and the ex-tax money stays 10, a gross of 11.
-		$response = $this->d2_push( $order_id, $line, array( 'basis' => 'base' ) );
-
-		// Assert: a cut at the new location, so refused, and the line keeps its 12 gross.
-		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
-		$this->assertSame( array( '12.00', '12.00' ), $this->gross( $this->only_line( $order_id ) ) );
-	}
-
-	public function test_d4_incl_basis_moved_with_tax_permission_at_quantity_three_and_the_same_price_is_not_refused(): void {
-		// Arrange.
-		list( $billing )            = $this->d2_rates();
-		$product                    = $this->product( '11' );
-		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
-		$this->deny( Selling_Guard::DISCOUNTS );
-		$this->deny( Selling_Guard::PRICES );
-		$line             = $this->d2_line( $item_id, $product, '11', '27.500000' );
-		$line['quantity'] = 3;
-
-		// Act.
-		$response = $this->d2_push( $order_id, $line, array( 'basis' => 'base' ) );
-
-		// Assert.
-		$this->assertSame( array(), $this->refused( $response ) );
-		$this->assertSame( array( '33.00', '33.00' ), $this->gross( $this->only_line( $order_id ) ) );
-	}
-
 	public function test_d4_incl_create_with_a_refused_basis_keeps_the_gross(): void {
 		// Arrange: the cashier may change neither tax, prices nor discounts; the push names a basis other than the store's.
 		list( $billing ) = $this->d2_rates();
@@ -2556,33 +2384,6 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		// Assert.
 		$this->assertContains( Selling_Guard::TAXES, $this->refused( $response ) );
 		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_item( $response ) ) );
-	}
-
-	public function test_d4_incl_paid_basis_move_without_tax_permission_leaves_the_money_as_pushed(): void {
-		// Arrange.
-		list( $billing )            = $this->d2_rates();
-		$product                    = $this->product( '11' );
-		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
-		$this->deny( Selling_Guard::DISCOUNTS );
-		$this->deny( Selling_Guard::PRICES );
-		$this->deny( Selling_Guard::TAXES );
-		$forward = array(
-			'line_items' => array( $this->d2_line( $item_id, $product, '11', '9.166667' ) ),
-			'meta_data'  => array(
-				array(
-					'key'   => '_woocommerce_pos_tax_based_on',
-					'value' => 'base',
-				),
-			),
-		);
-
-		// Act.
-		$judged = Selling_Guard::judge( wc_get_order( $order_id ), $forward, true );
-
-		// Assert: the basis is kept as pushed, so the money is too.
-		$this->assertSame( '9.166667', $judged['forward']['line_items'][0]['subtotal'] );
-		$this->assertSame( array( Selling_Guard::TAXES ), array_column( $judged['refused'], 'permission' ) );
-		$this->assertSame( array( true ), array_column( $judged['refused'], 'kept' ) );
 	}
 
 	// ---- D5: a new line's money may be its model rounded, not a minor unit off (#2986 re-derive at d4a51aab). ----
@@ -2632,16 +2433,6 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
 		$this->assertSame( array( Selling_Guard::PRICES ), $this->refused( $response ) );
 		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_item( $response ) ) );
-	}
-
-	public function test_d5_incl_new_line_at_its_model_rounded_to_two_decimals_is_not_refused(): void {
-		// Act.
-		$response = $this->d5_create( '9.17' );
-
-		// Assert.
-		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertSame( array(), $this->refused( $response ) );
-		$this->assertSame( '9.17', wc_format_decimal( $this->only_item( $response )->get_subtotal(), 2 ) );
 	}
 
 	public function test_d5_incl_new_line_at_the_six_decimal_value_the_app_sends_is_not_refused(): void {

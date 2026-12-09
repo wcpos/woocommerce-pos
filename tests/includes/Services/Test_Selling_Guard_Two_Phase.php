@@ -1,4 +1,9 @@
 <?php
+/**
+ * Selling_Guard two-phase money pins (#2986).
+ *
+ * @package WCPOS\WooCommercePOS\Tests\Services
+ */
 
 namespace WCPOS\WooCommercePOS\Tests\Services;
 
@@ -6,14 +11,274 @@ namespace WCPOS\WooCommercePOS\Tests\Services;
 
 use WCPOS\WooCommercePOS\Services\Selling\Line_Port;
 use WCPOS\WooCommercePOS\Services\Selling\Tax_State;
+use WCPOS\WooCommercePOS\Services\Selling_Guard;
+use WCPOS\WooCommercePOS\Sync\Api;
+use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
+use WCPOS\WooCommercePOS\Sync\Order_Serializer;
 use WCPOS\WooCommercePOS\Tests\Sync\Sync_REST_Store_Test_Case;
+use WP_REST_Request;
 
 /**
  * Selling_Guard's two-phase money judgement (#2986): Phase 1 judges tax and builds one Tax_State; Phase 2 judges the
  * money against the stored line or the app's own line maths (Line_Port).
+ *
+ * Store: the base country taxed at 20%, DE at 19%, FR at 7%, IT at 0%; sales are taxed at the billing address.
  */
 class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 	private const VECTORS = __DIR__ . '/../../fixtures/selling-guard/compute-line-item-vectors.json';
+	private const MONEY = array( Selling_Guard::DISCOUNTS, Selling_Guard::PRICES, Selling_Guard::TAXES );
+
+	private $seq = 0;
+	private $rec = '';
+	private $base;
+
+	public function setUp(): void {
+		parent::setUp();
+		$_SERVER['HTTP_X_WCPOS'] = '1';
+		$this->base              = WC()->countries->get_base_country();
+		$this->assertNotContains( $this->base, array( 'DE', 'FR', 'IT' ), 'precondition: the base country has its own rate' );
+	}
+
+	public function tearDown(): void {
+		unset( $_SERVER['HTTP_X_WCPOS'] );
+		parent::tearDown();
+	}
+
+	// ---- Fixture. ----
+
+	private function rates(): void {
+		update_option( 'woocommerce_calc_taxes', 'yes' );
+		update_option( 'woocommerce_tax_based_on', 'billing' );
+		foreach ( array(
+			$this->base => '20.0000',
+			'DE'        => '19.0000',
+			'FR'        => '7.0000',
+			'IT'        => '0.0000',
+		) as $country => $rate ) {
+			\WC_Tax::_insert_tax_rate(
+				array(
+					'tax_rate_country'  => $country,
+					'tax_rate'          => $rate,
+					'tax_rate_name'     => 'VAT ' . $country,
+					'tax_rate_priority' => 1,
+					'tax_rate_compound' => 0,
+					'tax_rate_shipping' => 1,
+					'tax_rate_order'    => 1,
+					'tax_rate_class'    => '',
+				)
+			);
+		}
+	}
+
+	private function config( bool $incl, int $dp = 2 ): void {
+		update_option( 'woocommerce_prices_include_tax', $incl ? 'yes' : 'no' );
+		update_option( 'woocommerce_price_num_decimals', $dp );
+	}
+
+	/** The current user holds every selling permission except $denied. */
+	private function deny( array $denied ): void {
+		foreach ( array( Selling_Guard::DISCOUNTS, Selling_Guard::PRICES, Selling_Guard::TAXES, Selling_Guard::CUSTOM_LINES ) as $cap ) {
+			wp_get_current_user()->add_cap( $cap, ! in_array( $cap, $denied, true ) );
+		}
+	}
+
+	private function product( string $price ): \WC_Product {
+		return \Automattic\WooCommerce\RestApi\UnitTests\Helpers\ProductHelper::create_simple_product(
+			array(
+				'regular_price' => $price,
+				'price'         => $price,
+			)
+		);
+	}
+
+	/** The app's computeLineItem net for $price × $qty at $country (Line_Port, pinned by the vectors test). */
+	private function net( string $country, $price, $qty, bool $exempt = false ): string {
+		$location = array(
+			'country'  => $country,
+			'state'    => '',
+			'postcode' => '',
+			'city'     => '',
+		);
+
+		return Line_Port::money( new Tax_State( $location, 'billing', $exempt, wc_prices_include_tax(), wc_get_price_decimals() ), $price, $qty, '', 'taxable' );
+	}
+
+	/** $net per unit × $qty as the app's precision writes it. */
+	private function scaled( string $net, $from, $to ): string {
+		return wc_format_decimal( (float) $net / $from * $to, max( wc_get_price_decimals() + 2, 6 ) );
+	}
+
+	/**
+	 * An open POS sale born through WooCommerce with the app's birth net: one line of a new product at $price × $qty,
+	 * billed and shipped to $country, taxed at $basis. Returns the order id, item id, product and net.
+	 */
+	private function born( string $country, string $price, $qty, array $meta = array(), string $basis = 'billing' ): array {
+		$product = $this->product( $price );
+		$order   = wc_create_order();
+		$order->set_billing_country( $country );
+		$order->set_shipping_country( $country );
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->update_meta_data( '_woocommerce_pos_tax_based_on', $basis );
+		foreach ( $meta as $key => $value ) {
+			$order->update_meta_data( $key, $value );
+		}
+		$exempt = isset( $meta['is_vat_exempt'] ) && 'yes' === $meta['is_vat_exempt'];
+		$net    = $this->net( 'base' === $basis ? $this->base : $country, $price, $qty, $exempt );
+		$item = new \WC_Order_Item_Product();
+		$item->set_product( $product );
+		$item->set_quantity( $qty );
+		$item->set_subtotal( $net );
+		$item->set_total( $net );
+		$item->add_meta_data( '_woocommerce_pos_data', $this->pos( $price, $price ) );
+		$order->add_item( $item );
+		$order->calculate_totals();
+		$order->set_status( 'pos-open' );
+		$this->rec = wp_generate_uuid4();
+		$order->update_meta_data( '_woocommerce_pos_uuid', $this->rec );
+		$order->save();
+
+		return array( $order->get_id(), $item->get_id(), $product, $net );
+	}
+
+	private function pos( $price, $regular ): string {
+		return (string) wp_json_encode(
+			array(
+				'price'         => $price,
+				'regular_price' => $regular,
+				'tax_status'    => 'taxable',
+			)
+		);
+	}
+
+	/** A line as the app pushes it; a new line when $item_id is 0. pos_data price defaults to the product's. */
+	private function line( int $item_id, \WC_Product $product, $qty, $money, $price = null ): array {
+		$line = array(
+			'product_id' => $product->get_id(),
+			'quantity'   => $qty,
+			'subtotal'   => $money,
+			'total'      => $money,
+			'meta_data'  => array(
+				array(
+					'key'   => '_woocommerce_pos_data',
+					'value' => $this->pos( $price ?? $product->get_price(), $product->get_regular_price() ),
+				),
+			),
+		);
+
+		return $item_id ? array( 'id' => $item_id ) + $line : $line;
+	}
+
+	private function envelope( string $operation, array $payload, $base_revision = null ) {
+		$request = $this->wp_rest_post_request( '/' . Api::ROUTE_NAMESPACE . '/push/orders' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_header( 'X-WCPOS-Protocol', '3' );
+		$request->set_body(
+			(string) wp_json_encode(
+				array(
+					'mutationId'   => sprintf( 'c9d0e1f2-8888-4999-aaaa-%012d', ++$this->seq ),
+					'operation'    => $operation,
+					'collection'   => 'orders',
+					'recordId'     => $this->rec,
+					'baseRevision' => $base_revision,
+					'payload'      => $payload,
+				)
+			)
+		);
+
+		return $this->server->dispatch( $request );
+	}
+
+	private function revision( int $order_id ): string {
+		$request = new WP_REST_Request( 'GET', '/wc/v3/orders/' . $order_id );
+		$request->set_param( 'dp', '6' );
+		$data = Meta_Normalizer::normalize( rest_do_request( $request )->get_data() );
+
+		return Order_Serializer::canonical_revision( Order_Serializer::add_pos_links( $data, wc_get_order( $order_id ) ) );
+	}
+
+	private function entries( array $meta ): array {
+		$entries = array(
+			array(
+				'key'   => '_woocommerce_pos_uuid',
+				'value' => $this->rec,
+			),
+		);
+		foreach ( $meta as $key => $value ) {
+			$entries[] = array(
+				'key'   => $key,
+				'value' => $value,
+			);
+		}
+
+		return $entries;
+	}
+
+	/** Push $lines onto the stored sale with the order fields in $order and the order meta in $meta. */
+	private function push( int $order_id, array $lines, array $order = array(), array $meta = array() ) {
+		$payload = array(
+			'line_items' => $lines,
+			'meta_data'  => $this->entries( $meta ),
+		);
+
+		return $this->envelope( 'update', $payload + $order, $this->revision( $order_id ) );
+	}
+
+	/** Create a sale billed to $country with $lines. */
+	private function create( string $country, array $lines, array $meta = array() ) {
+		$this->rec = wp_generate_uuid4();
+		$payload = array(
+			'billing'    => array( 'country' => $country ),
+			'line_items' => $lines,
+			'meta_data'  => $this->entries( array( '_woocommerce_pos_tax_based_on' => 'billing' ) + $meta ),
+		);
+
+		return $this->envelope( 'create', $payload );
+	}
+
+	private function items( int $order_id ): array {
+		return array_values( wc_get_order( $order_id )->get_items() );
+	}
+
+	private function item( int $order_id ): \WC_Order_Item_Product {
+		$items = $this->items( $order_id );
+		$this->assertCount( 1, $items );
+
+		return $items[0];
+	}
+
+	private function decimal( $value ): string {
+		return wc_format_decimal( $value, false, true );
+	}
+
+	private function refused( $response ): array {
+		return array_column( (array) ( $response->get_data()['refused'] ?? array() ), 'permission' );
+	}
+
+	private function order_id( $response ): int {
+		return (int) $response->get_data()['document']['id'];
+	}
+
+	/** The push was saved with no refusal and the line holds $money. */
+	private function assert_saved( $response, int $order_id, string $money, string $label ): void {
+		$this->assertContains( $response->get_status(), array( 200, 201 ), $label . ' ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ), $label );
+		$item = $this->item( $order_id );
+		$this->assertSame( $this->decimal( $money ), $this->decimal( $item->get_subtotal() ), 'subtotal ' . $label );
+		$this->assertSame( $this->decimal( $money ), $this->decimal( $item->get_total() ), 'total ' . $label );
+	}
+
+	/** The push is a 422 with $code. */
+	private function assert_422( $response, string $code, string $label ): void {
+		$data = $response->get_data();
+		$this->assertSame( 422, $response->get_status(), $label . ' ' . wp_json_encode( $data ) );
+		$this->assertSame( $code, $data['code'] ?? null, $label . ' ' . wp_json_encode( $data ) );
+	}
+
+	private function gross( \WC_Order_Item_Product $item ): string {
+		return wc_format_decimal( (float) $item->get_total() + (float) $item->get_total_tax(), wc_get_price_decimals() );
+	}
+
+	// ---- Acceptance 6: the port matches the app. ----
 
 	public function test_port_matches_app_vectors(): void {
 		// Arrange: the app's own computeLineItem outputs, grouped by rate set.
@@ -67,5 +332,753 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 			array_map( array( \WC_Tax::class, '_delete_tax_rate' ), $ids );
 		}
 		$this->assertSame( count( $fixture['vectors'] ), $checked );
+	}
+
+	// ---- Acceptance 1: the honest corpus is never refused. ----
+
+	/** A retax: the app keeps the stored net and pushes the new address or tax state. */
+	private function retax( string $from, string $price, int $q, array $order, array $meta = array(), array $born_meta = array(), string $basis = 'billing' ): array {
+		list( $order_id, $item_id, $product, $net ) = $this->born( $from, $price, $q, $born_meta, $basis );
+
+		return array( $this->push( $order_id, array( $this->line( $item_id, $product, $q, $net ) ), $order, $meta ), $order_id, $net );
+	}
+
+	/** Each honest row for quantity $q: name => [row returning [response, order id, money stored], needs TAXES]. */
+	private function honest_rows( int $q ): array {
+		$rows  = array(
+			'bill 19 to 7'        => fn() => $this->retax( 'DE', '9.99', $q, array( 'billing' => array( 'country' => 'FR' ) ) ),
+			'bill 7 to 19'        => fn() => $this->retax( 'FR', '9.99', $q, array( 'billing' => array( 'country' => 'DE' ) ) ),
+			'bill 19 to 0'        => fn() => $this->retax( 'DE', '9.99', $q, array( 'billing' => array( 'country' => 'IT' ) ) ),
+			'ship 19 to 7'        => fn() => $this->retax( 'DE', '9.99', $q, array( 'shipping' => array( 'country' => 'FR' ) ), array(), array(), 'shipping' ),
+			'city/zip'            => fn() => $this->retax(
+				'DE',
+				'9.99',
+				$q,
+				array(
+					'billing' => array(
+						'country'  => 'DE',
+						'city'     => 'Rx City',
+						'postcode' => '10115',
+					),
+				)
+			),
+			'FR1 1.00 19 to base' => fn() => $this->retax( 'DE', '1.00', $q, array( 'billing' => array( 'country' => $this->base ) ) ),
+			'FR2 1.00 base to 19' => fn() => $this->retax( $this->base, '1.00', $q, array( 'billing' => array( 'country' => 'DE' ) ) ),
+			'FR3 2.00 19 to base' => fn() => $this->retax( 'DE', '2.00', $q, array( 'billing' => array( 'country' => $this->base ) ) ),
+			'qty no move'         => function () use ( $q ) {
+				list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', $q );
+				$money                                = $this->net( 'DE', '9.99', $q + 2 );
+				return array( $this->push( $order_id, array( $this->line( $item_id, $product, $q + 2, $money ) ) ), $order_id, $money );
+			},
+			'float price'         => function () use ( $q ) {
+				list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', $q );
+				$money                                = $this->net( 'DE', '9.99', $q + 1 );
+				return array( $this->push( $order_id, array( $this->line( $item_id, $product, $q + 1, $money, 9.99 ) ) ), $order_id, $money );
+			},
+			'new line'            => function () use ( $q ) {
+				$product  = $this->product( '9.99' );
+				$money    = $this->net( 'DE', '9.99', $q );
+				$response = $this->create( 'DE', array( $this->line( 0, $product, $q, $money ) ) );
+				return array( $response, $this->order_id( $response ), $money );
+			},
+			'W1 after move'       => function () use ( $q ) {
+				list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', $q );
+				$moved                                      = $this->push( $order_id, array( $this->line( $item_id, $product, $q, $net ) ), array( 'billing' => array( 'country' => 'FR' ) ) );
+				$this->assertSame( array(), $this->refused( $moved ) );
+				$money = $this->scaled( $net, $q, $q + 1 );
+				return array( $this->push( $order_id, array( $this->line( $item_id, $product, $q + 1, $money ) ) ), $order_id, $money );
+			},
+		);
+		$taxes = array(
+			'basis by TAXES'      => fn() => $this->retax( 'DE', '9.99', $q, array(), array( '_woocommerce_pos_tax_based_on' => 'base' ) ),
+			'exempt on TAXES'     => fn() => $this->retax( 'DE', '9.99', $q, array(), array( 'is_vat_exempt' => 'yes' ) ),
+			'exempt off TAXES'    => fn() => $this->retax( 'DE', '9.99', $q, array(), array( 'is_vat_exempt' => 'no' ), array( 'is_vat_exempt' => 'yes' ) ),
+		);
+		$tag   = static function ( array $rows, bool $taxes ): array {
+			return array_map(
+				static function ( $row ) use ( $taxes ) {
+					return array( $row, $taxes );
+				},
+				$rows
+			);
+		};
+
+		return $tag( $rows, false ) + $tag( $taxes, true );
+	}
+
+	public function test_honest_corpus_without_money_or_tax_permission_is_never_refused(): void {
+		$this->rates();
+		$checked = 0;
+		foreach ( array( true, false ) as $incl ) {
+			foreach ( array( 2, 0 ) as $dp ) {
+				$this->config( $incl, $dp );
+				foreach ( array( 1, 3, 7 ) as $q ) {
+					foreach ( $this->honest_rows( $q ) as $name => list( $row, $taxes ) ) {
+						// Arrange: a cashier with no money permission; TAXES only on the rows that change tax.
+						$this->deny( $taxes ? array( Selling_Guard::DISCOUNTS, Selling_Guard::PRICES ) : self::MONEY );
+
+						// Act.
+						list( $response, $order_id, $money ) = $row();
+
+						// Assert.
+						$this->assert_saved( $response, $order_id, $money, sprintf( '%s incl=%d dp=%d q=%d', $name, $incl, $dp, $q ) );
+						++$checked;
+					}
+				}
+			}
+		}
+		$this->assertSame( 12 * 15, $checked );
+	}
+
+	/** The stop rule's band: a no-move qty edit at the app's own value is inside the W1 tolerance. */
+	public function test_qty_edit_without_a_move_at_dp_2_and_3_is_inside_the_w1_tolerance(): void {
+		$this->rates();
+		$this->deny( self::MONEY );
+		foreach ( array( true, false ) as $incl ) {
+			foreach ( array( 2, 3 ) as $dp ) {
+				$this->config( $incl, $dp );
+				foreach ( array( array( 1, 7 ), array( 7, 3 ) ) as list( $from, $to ) ) {
+					foreach ( array( 'DE', 'FR' ) as $country ) {
+						foreach ( array( '9.99', '13.90', '0.99', '1234.56' ) as $price ) {
+							// Arrange.
+							list( $order_id, $item_id, $product ) = $this->born( $country, $price, $from );
+							$money                                = $this->net( $country, $price, $to );
+
+							// Act.
+							$response = $this->push( $order_id, array( $this->line( $item_id, $product, $to, $money ) ) );
+
+							// Assert.
+							$this->assert_saved( $response, $order_id, $money, sprintf( '%s %s q %d to %d incl=%d dp=%d', $country, $price, $from, $to, $incl, $dp ) );
+						}
+					}
+				}
+			}
+		}
+	}
+
+	public function test_decimal_quantity_at_the_apps_value_is_not_refused(): void {
+		// Arrange: decimal quantities on.
+		$enable = static function ( $settings ) {
+			$settings['decimal_qty'] = true;
+			return $settings;
+		};
+		add_filter( 'wcpos_general_settings', $enable );
+		remove_filter( 'woocommerce_stock_amount', 'intval' );
+		add_filter( 'woocommerce_stock_amount', 'floatval' );
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 1 );
+		$money                                = $this->net( 'DE', '9.99', 0.5 );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 0.5, $money ) ) );
+
+		// Assert.
+		$quantity = $this->decimal( $this->item( $order_id )->get_quantity() );
+		remove_filter( 'wcpos_general_settings', $enable );
+		remove_filter( 'woocommerce_stock_amount', 'floatval' );
+		add_filter( 'woocommerce_stock_amount', 'intval' );
+		$this->assert_saved( $response, $order_id, $money, 'qty 0.5' );
+		$this->assertSame( '0.5', $quantity );
+	}
+
+	// ---- Acceptance 2: every leak in VERDICT-b4e742b4 is refused and put back. ----
+
+	/** A tax-inclusive sale of an 11.00 item born at the base rate (20%): net 9.166667, gross 11.00. */
+	private function eleven(): array {
+		$this->rates();
+		$this->config( true );
+		$sale = $this->born( $this->base, '11', 1 );
+		$this->assertSame( '9.166667', $sale[3], 'precondition: the birth net' );
+		$this->assertSame( '11.00', $this->gross( $this->item( $sale[0] ) ), 'precondition: the birth gross' );
+
+		return $sale;
+	}
+
+	public function test_e1_refused_exemption_with_a_billing_move_keeps_the_net(): void {
+		// Arrange.
+		list( $order_id, $item_id, $product, $net ) = $this->eleven();
+		$this->deny( self::MONEY );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, $net ) ), array( 'billing' => array( 'country' => 'FR' ) ), array( 'is_vat_exempt' => 'yes' ) );
+
+		// Assert: the exemption is put back; the net is never cut (the move is an honest retax).
+		$this->assertSame( array( Selling_Guard::TAXES ), $this->refused( $response ) );
+		$this->assertNotSame( 'yes', wc_get_order( $order_id )->get_meta( 'is_vat_exempt' ) );
+		$this->assertSame( '9.166667', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	public function test_e1_refused_exemption_does_not_price_a_new_line(): void {
+		// Arrange.
+		list( $order_id, $item_id, $product, $net ) = $this->eleven();
+		$this->deny( self::MONEY );
+		$extra = $this->product( '11' );
+
+		// Act: a new line at the exempt money (no tax in it: 11).
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, $net ), $this->line( 0, $extra, 1, '11' ) ), array(), array( 'is_vat_exempt' => 'yes' ) );
+
+		// Assert: priced at the sale's effective (not exempt) state.
+		$this->assertSame( array( Selling_Guard::PRICES, Selling_Guard::TAXES ), $this->refused( $response ) );
+		$items = $this->items( $order_id );
+		$this->assertCount( 2, $items );
+		$this->assertSame( array( '9.166667', '9.166667' ), array_map( fn( $item ) => $this->decimal( $item->get_subtotal() ), $items ) );
+	}
+
+	/**
+	 * @dataProvider provide_e2_exemption_values
+	 */
+	public function test_e2_taxes_holder_exemption_woocommerce_does_not_apply_does_not_price_a_new_line( string $value ): void {
+		// Arrange: TAXES held; WooCommerce exempts only on 'yes'.
+		list( $order_id, $item_id, $product, $net ) = $this->eleven();
+		$this->deny( array( Selling_Guard::DISCOUNTS, Selling_Guard::PRICES ) );
+		$extra = $this->product( '11' );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, $net ), $this->line( 0, $extra, 1, '11' ) ), array(), array( 'is_vat_exempt' => $value ) );
+
+		// Assert.
+		$this->assertSame( array( Selling_Guard::PRICES ), $this->refused( $response ) );
+		$this->assertSame( array( '9.166667', '9.166667' ), array_map( fn( $item ) => $this->decimal( $item->get_subtotal() ), $this->items( $order_id ) ) );
+	}
+
+	public function provide_e2_exemption_values(): array {
+		return array(
+			'1'    => array( '1' ),
+			'true' => array( 'true' ),
+			'on'   => array( 'on' ),
+		);
+	}
+
+	public function test_e2_taxes_holder_exemption_with_a_cut_is_refused(): void {
+		// Arrange.
+		list( $order_id, $item_id, $product ) = $this->eleven();
+		$this->deny( array( Selling_Guard::DISCOUNTS, Selling_Guard::PRICES ) );
+
+		// Act: the net cut to the plain money at the new rate.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, '9.090909' ) ), array( 'billing' => array( 'country' => 'FR' ) ), array( 'is_vat_exempt' => '1' ) );
+
+		// Assert.
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( '9.166667', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	public function test_f1_city_toggle_with_a_cut_is_refused_every_time(): void {
+		// Arrange.
+		list( $order_id, $item_id, $product ) = $this->eleven();
+		$this->deny( self::MONEY );
+		foreach ( array( 'Rx City', '', 'Rx City', '' ) as $n => $city ) {
+			$money = wc_format_decimal( 9.166667 - 0.005 * ( $n + 1 ), 6 );
+
+			// Act.
+			$response = $this->push(
+				$order_id,
+				array( $this->line( $item_id, $product, 1, $money ) ),
+				array(
+					'billing' => array(
+						'country' => $this->base,
+						'city'    => $city,
+					),
+				)
+			);
+
+			// Assert.
+			$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ), 'push ' . $n );
+			$this->assertSame( '9.166667', $this->decimal( $this->item( $order_id )->get_subtotal() ), 'push ' . $n );
+			$this->assertSame( '11.00', $this->gross( $this->item( $order_id ) ), 'push ' . $n );
+		}
+	}
+
+	public function test_f2_refused_basis_move_with_a_cut_is_refused_for_both(): void {
+		// Arrange: born at DE (19%), net 9.243697.
+		$this->rates();
+		$this->config( true );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '11', 1 );
+		$this->deny( self::MONEY );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, '9.24' ) ), array(), array( '_woocommerce_pos_tax_based_on' => 'base' ) );
+
+		// Assert.
+		$this->assertSame( array( Selling_Guard::DISCOUNTS, Selling_Guard::TAXES ), $this->refused( $response ) );
+		$this->assertSame( 'billing', wc_get_order( $order_id )->get_meta( '_woocommerce_pos_tax_based_on' ) );
+		$this->assertSame( $this->decimal( $net ), $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+		$this->assertSame( '11.00', $this->gross( $this->item( $order_id ) ) );
+	}
+
+	public function test_n1_three_new_lines_just_under_the_model_are_refused_and_priced_at_the_model(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$product = $this->product( '11' );
+		$line    = $this->line( 0, $product, 1, '9.1617' );
+
+		// Act.
+		$response = $this->create( $this->base, array( $line, $line, $line ) );
+
+		// Assert.
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$order = wc_get_order( $this->order_id( $response ) );
+		$this->assertSame( array( '9.166667', '9.166667', '9.166667' ), array_map( fn( $item ) => $this->decimal( $item->get_subtotal() ), array_values( $order->get_items() ) ) );
+		$this->assertSame( '33.00', wc_format_decimal( $order->get_total(), 2 ) );
+	}
+
+	/** One micro-unit off an unchanged line is a cut: the unchanged branch has no tolerance. */
+	public function test_unchanged_line_one_micro_unit_under_is_refused(): void {
+		// Arrange.
+		list( $order_id, $item_id, $product ) = $this->eleven();
+		$this->deny( self::MONEY );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, '9.166666' ) ) );
+
+		// Assert.
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( '9.166667', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	/**
+	 * @dataProvider provide_fr_cuts
+	 */
+	public function test_fr_side_cut_on_a_move_is_refused_and_put_back( string $from, string $to, string $pushed, string $permission ): void {
+		// Arrange: a 1.00 item; the app keeps the stored net on a move.
+		$this->rates();
+		$this->config( true );
+		$from                                       = 'base' === $from ? $this->base : $from;
+		list( $order_id, $item_id, $product, $net ) = $this->born( $from, '1.00', 1 );
+		$this->deny( self::MONEY );
+
+		// Act: the net pushed as a reprice at the new rate would give it.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, $pushed ) ), array( 'billing' => array( 'country' => 'base' === $to ? $this->base : $to ) ) );
+
+		// Assert.
+		$this->assertSame( array( $permission ), $this->refused( $response ) );
+		$this->assertSame( $this->decimal( $net ), $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	public function provide_fr_cuts(): array {
+		return array(
+			'FR1 19 to 20 at 0.833333' => array( 'DE', 'base', '0.833333', Selling_Guard::DISCOUNTS ),
+			'FR2 20 to 19 at 0.840336' => array( 'base', 'DE', '0.840336', Selling_Guard::PRICES ),
+		);
+	}
+
+	/**
+	 * @dataProvider provide_text_money
+	 */
+	public function test_nn_sn_text_money_on_a_stored_line_is_a_422_and_the_sale_is_unchanged( string $money ): void {
+		// Arrange.
+		list( $order_id, $item_id, $product ) = $this->eleven();
+		$this->deny( self::MONEY );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, $money ) ) );
+
+		// Assert.
+		$this->assert_422( $response, 'wcpos_invalid_money', $money );
+		$this->assertSame( '9.166667', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	/**
+	 * @dataProvider provide_text_money
+	 */
+	public function test_nn_sn_text_money_on_a_new_line_is_a_422( string $money ): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+
+		// Act.
+		$response = $this->create( $this->base, array( $this->line( 0, $this->product( '11' ), 1, $money ) ) );
+
+		// Assert.
+		$this->assert_422( $response, 'wcpos_invalid_money', $money );
+	}
+
+	public function provide_text_money(): array {
+		return array(
+			'NN abc'   => array( 'abc' ),
+			'SN 1e1'   => array( '1e1' ),
+			'SN 1.0e1' => array( '1.0e1' ),
+			'SN 0.9e1' => array( '0.9166667e1' ),
+		);
+	}
+
+	// ---- Acceptance 3 and 3a: the walk keeps the born net. ----
+
+	/**
+	 * Walk an incl or excl sale of a 9.99 item, born at $born, through $steps; after each push the stored ex-tax is the
+	 * born per-unit net × q within the W1 tolerance. Returns the order id, item id and born net.
+	 */
+	private function walk( bool $incl, string $born, string $moved, array $steps ): array {
+		$this->rates();
+		$this->config( $incl );
+		list( $order_id, $item_id, $product, $net ) = $this->born( $born, '9.99', 1 );
+		$q                                          = 1;
+		$country                                    = $born;
+		foreach ( $steps as $n => $step ) {
+			$label = $n . ' ' . $step[0] . ' incl=' . (int) $incl;
+			$order = array( 'billing' => array( 'country' => $country ) );
+			$meta  = array();
+			if ( 'honest qty' === $step[0] ) {
+				// The app's own bytes: computeLineItem from P at the sale's current rate.
+				$response = $this->push( $order_id, array( $this->line( $item_id, $product, $step[1], $this->net( $country, '9.99', $step[1] ) ) ), $order );
+				if ( $incl && $country !== $born ) {
+					$this->assert_422( $response, 'wcpos_line_net_changed', $label );
+					$this->assertSame( $this->decimal( $this->scaled( $net, 1, $q ) ), $this->decimal( $this->item( $order_id )->get_subtotal() ), 'unchanged ' . $label );
+				} else {
+					$this->assertSame( array(), $this->refused( $response ), $label );
+					$q = $step[1];
+				}
+				continue;
+			}
+			if ( 'move' === $step[0] ) {
+				$country = $country === $born ? $moved : $born;
+				$order   = array( 'billing' => array( 'country' => $country ) );
+			} elseif ( 'city' === $step[0] ) {
+				$order['billing']['city'] = 'Rx City';
+			} elseif ( 'exempt' === $step[0] ) {
+				$meta = array( 'is_vat_exempt' => 'yes' );
+			} else {
+				$q = $step[1];
+			}
+			$response = $this->push( $order_id, array( $this->line( $item_id, $product, $q, $this->scaled( $net, 1, $q ) ) ), $order, $meta );
+			$this->assertContains( $response->get_status(), array( 200, 201 ), $label . ' ' . wp_json_encode( $response->get_data() ) );
+			$this->assertSame( 'exempt' === $step[0] ? array( Selling_Guard::TAXES ) : array(), $this->refused( $response ), $label );
+			$stored = (float) $this->item( $order_id )->get_subtotal();
+			$this->assertEqualsWithDelta( (float) $net * $q, $stored, min( ( $q + 1 ) / 2 * 1e-6, 0.004 ) + 1e-9, $label );
+		}
+
+		return array( $order_id, $item_id, $net );
+	}
+
+	/** @dataProvider provide_incl */
+	public function test_sequence_without_permission_keeps_the_born_net( bool $incl ): void {
+		// Arrange.
+		$this->deny( self::MONEY );
+
+		// Act: born at 7%; 19%; qty 1→2 (the app's bytes, then the scaled value); 2→1; 7%; city; exemption; 1→3→1.
+		list( $order_id, , $net ) = $this->walk(
+			$incl,
+			'FR',
+			'DE',
+			array( array( 'move' ), array( 'honest qty', 2 ), array( 'qty', 2 ), array( 'qty', 1 ), array( 'move' ), array( 'city' ), array( 'exempt' ), array( 'qty', 3 ), array( 'qty', 1 ) )
+		);
+
+		// Assert: net and gross as born.
+		$item = $this->item( $order_id );
+		$this->assertSame( $this->decimal( $net ), $this->decimal( $item->get_subtotal() ) );
+		$this->assertSame( $this->decimal( $net ), $this->decimal( $item->get_total() ) );
+		$this->assertSame( $incl ? '9.99' : '10.69', $this->gross( $item ) );
+	}
+
+	public function provide_incl(): array {
+		return array(
+			'incl' => array( true ),
+			'excl' => array( false ),
+		);
+	}
+
+	public function test_walk_7_to_19_qty_1_2_1_back_to_7_keeps_the_net(): void {
+		// Arrange.
+		$this->deny( self::MONEY );
+
+		// Act: the 1→2 push at the app's bytes is a 422; the scaled value goes through.
+		list( $order_id, , $net ) = $this->walk( true, 'FR', 'DE', array( array( 'move' ), array( 'honest qty', 2 ), array( 'qty', 2 ), array( 'qty', 1 ), array( 'move' ) ) );
+
+		// Assert.
+		$this->assertSame( '9.336449', $net );
+		$this->assertSame( '9.336449', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+		$this->assertSame( '9.99', $this->gross( $this->item( $order_id ) ) );
+	}
+
+	public function test_walk_19_to_7_qty_1_2_1_back_to_19_keeps_the_net(): void {
+		// Arrange.
+		$this->deny( self::MONEY );
+
+		// Act: the app's 1→2 bytes are higher than the scaled net, which needs PRICES: a 422.
+		list( $order_id, , $net ) = $this->walk( true, 'DE', 'FR', array( array( 'move' ), array( 'honest qty', 2 ), array( 'qty', 2 ), array( 'qty', 1 ), array( 'move' ) ) );
+
+		// Assert.
+		$this->assertSame( '8.394958', $net );
+		$this->assertSame( '8.394958', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+		$this->assertSame( '9.99', $this->gross( $this->item( $order_id ) ) );
+	}
+
+	/** The app's own qty 1→2→1 bytes after a move, as a holder of $cap pushes them. */
+	private function holder_walk( string $born, string $moved, string $cap ): void {
+		$this->rates();
+		$this->config( true );
+		$this->deny( array_values( array_diff( self::MONEY, array( $cap ) ) ) );
+		list( $order_id, $item_id, $product, $net ) = $this->born( $born, '9.99', 1 );
+		$moves                                      = $this->push( $order_id, array( $this->line( $item_id, $product, 1, $net ) ), array( 'billing' => array( 'country' => $moved ) ) );
+		$this->assertSame( array(), $this->refused( $moves ) );
+		foreach ( array( 2, 1 ) as $q ) {
+			$money    = $this->net( $moved, '9.99', $q );
+			$response = $this->push( $order_id, array( $this->line( $item_id, $product, $q, $money ) ), array( 'billing' => array( 'country' => $moved ) ) );
+			$this->assert_saved( $response, $order_id, $money, 'qty ' . $q );
+		}
+	}
+
+	public function test_walk_7_to_19_qty_1_2_1_back_to_7_with_discounts_is_not_refused(): void {
+		// DISCOUNTS holders are not affected by W1: the lower net is theirs to give.
+		$this->holder_walk( 'FR', 'DE', Selling_Guard::DISCOUNTS );
+	}
+
+	public function test_walk_19_to_7_qty_1_2_1_back_to_19_with_prices_is_not_refused(): void {
+		// PRICES holders are not affected by W1: the higher net is theirs to set.
+		$this->holder_walk( 'DE', 'FR', Selling_Guard::PRICES );
+	}
+
+	public function test_w1_on_a_paid_sale_is_kept_not_a_422(): void {
+		// Arrange: judged directly with $paid true.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born( 'FR', '9.99', 1 );
+		$order                                = wc_get_order( $order_id );
+		$order->set_billing_country( 'DE' );
+		$order->save();
+		$money   = $this->net( 'DE', '9.99', 2 );
+		$forward = array( 'line_items' => array( $this->line( $item_id, $product, 2, $money ) ) );
+
+		// Act.
+		$judged = Selling_Guard::judge( wc_get_order( $order_id ), $forward, true );
+
+		// Assert.
+		$this->assertIsArray( $judged );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), array_column( $judged['refused'], 'permission' ) );
+		$this->assertSame( array( true ), array_column( $judged['refused'], 'kept' ) );
+		$this->assertSame( $money, $judged['forward']['line_items'][0]['subtotal'] );
+	}
+
+	// ---- Acceptance 5: money inputs are plain decimals. ----
+
+	private static function call( string $method, ...$args ) {
+		$reflection = new \ReflectionMethod( Selling_Guard::class, $method );
+		$reflection->setAccessible( true );
+
+		return $reflection->invoke( null, ...$args );
+	}
+
+	/** A forward with one product line whose $field (pos_data price or regular_price, or quantity) is $value. */
+	private function forward_with( string $field, $value ): array {
+		$line = array(
+			'product_id' => 1,
+			'quantity'   => 1,
+			'subtotal'   => '10',
+			'total'      => '10',
+		);
+		if ( 'quantity' === $field ) {
+			$line['quantity'] = $value;
+		} else {
+			$line['meta_data'] = array(
+				array(
+					'key'   => '_woocommerce_pos_data',
+					'value' => array( $field => $value ),
+				),
+			);
+		}
+
+		return array( 'line_items' => array( $line ) );
+	}
+
+	/**
+	 * @dataProvider provide_canonical_vectors
+	 */
+	public function test_money_input_canonical_vectors( $value, ?string $expected ): void {
+		foreach ( array( 'price', 'regular_price', 'quantity' ) as $field ) {
+			// Act.
+			$plain   = self::call( 'plain', $value, true );
+			$invalid = self::call( 'invalid_money', $this->forward_with( $field, $value ) );
+
+			// Assert.
+			$this->assertSame( $expected, $plain, $field );
+			if ( null === $expected ) {
+				$this->assertInstanceOf( \WP_Error::class, $invalid, $field );
+				$this->assertSame( 'wcpos_invalid_money', $invalid->get_error_code() );
+				$this->assertSame( array( 'status' => 422 ), $invalid->get_error_data() );
+				$this->assertStringContainsString( $field, $invalid->get_error_message() );
+			} else {
+				$this->assertNull( $invalid, $field );
+			}
+		}
+	}
+
+	public function provide_canonical_vectors(): array {
+		return array(
+			'int 0'            => array( 0, '0' ),
+			'int 10'           => array( 10, '10' ),
+			'int 100'          => array( 100, '100' ),
+			'float 0.0'        => array( 0.0, '0' ),
+			'float 10.0'       => array( 10.0, '10' ),
+			'float 100.0'      => array( 100.0, '100' ),
+			'float 0.5'        => array( 0.5, '0.5' ),
+			'float 9.99'       => array( 9.99, '9.99' ),
+			'float 9.99 + ulp' => array( 9.990000000000002, '9.99' ),
+			'float 1e-7'       => array( 1e-7, '0.0000001' ),
+			'float 1e-11'      => array( 1e-11, '0' ),
+			'float 1e21'       => array( 1e21, '1000000000000000000000' ),
+			'float -0.0'       => array( -0.0, '0' ),
+			'float -1.0'       => array( -1.0, null ),
+			'NAN'              => array( NAN, null ),
+			'INF'              => array( INF, null ),
+			'-INF'             => array( -INF, null ),
+			'true'             => array( true, null ),
+			'false'            => array( false, null ),
+			'string 9.99'      => array( '9.99', '9.99' ),
+			'string 1e1'       => array( '1e1', null ),
+			'string space 5'   => array( ' 5', null ),
+			'string +5'        => array( '+5', null ),
+			'string 5.'        => array( '5.', null ),
+			'string .5'        => array( '.5', null ),
+			'string empty'     => array( '', null ),
+			'null'             => array( null, null ),
+			'array'            => array( array( 1 ), null ),
+		);
+	}
+
+	/**
+	 * @dataProvider provide_rejected_subtotals
+	 */
+	public function test_rejected_line_subtotal_is_a_422_naming_the_field_for_an_admin( $money ): void {
+		// Arrange: every permission held.
+		list( $order_id, $item_id, $product ) = $this->eleven();
+		$this->deny( array() );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, $money ) ) );
+
+		// Assert.
+		$this->assert_422( $response, 'wcpos_invalid_money', (string) wp_json_encode( $money ) );
+		$this->assertStringContainsString( 'line_items[0].subtotal', $response->get_data()['message'] );
+		$this->assertSame( '9.166667', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	public function provide_rejected_subtotals(): array {
+		return array(
+			'abc'        => array( 'abc' ),
+			'1e1'        => array( '1e1' ),
+			'space 5'    => array( ' 5' ),
+			'+5'         => array( '+5' ),
+			'5.'         => array( '5.' ),
+			'.5'         => array( '.5' ),
+			'empty'      => array( '' ),
+			'negative'   => array( '-1' ),
+			'float 9.99' => array( 9.99 ),
+			'true'       => array( true ),
+			'null'       => array( null ),
+		);
+	}
+
+	/**
+	 * @dataProvider provide_accepted_subtotals
+	 */
+	public function test_int_and_plain_string_subtotal_pass( $money, string $stored ): void {
+		// Arrange: an excl store, where the money is the price.
+		$this->rates();
+		$this->config( false );
+		list( $order_id, $item_id, $product ) = $this->born( $this->base, '11', 1 );
+		$this->deny( array() );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, $money ) ) );
+
+		// Assert.
+		$this->assert_saved( $response, $order_id, $stored, (string) wp_json_encode( $money ) );
+	}
+
+	public function provide_accepted_subtotals(): array {
+		return array(
+			'string 11.00' => array( '11.00', '11' ),
+		);
+	}
+
+	/** WooCommerce's REST schema types a line subtotal as a string, so an int never reaches the guard over REST. */
+	public function test_int_subtotal_and_total_pass_the_money_check(): void {
+		// Arrange.
+		$forward = array(
+			'line_items'    => array(
+				array(
+					'product_id' => 1,
+					'quantity'   => 1,
+					'subtotal'   => 11,
+					'total'      => 0,
+				),
+			),
+			'fee_lines'     => array( array( 'total' => -5 ) ),
+			'shipping_lines' => array( array( 'total' => 3 ) ),
+		);
+
+		// Act.
+		$invalid = self::call( 'invalid_money', $forward );
+
+		// Assert.
+		$this->assertNull( $invalid );
+	}
+
+	/**
+	 * @dataProvider provide_float_prices
+	 */
+	public function test_float_pos_data_price_reads_as_its_plain_decimal( float $price, string $catalogue ): void {
+		// Arrange: no PRICES; a price that reads as the catalogue price is no change.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', $catalogue, 1 );
+		$money                                = $this->net( 'DE', $catalogue, 2 );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 2, $money, $price ) ) );
+
+		// Assert.
+		$this->assert_saved( $response, $order_id, $money, (string) $price );
+	}
+
+	public function provide_float_prices(): array {
+		return array(
+			'9.990000000000002' => array( 9.990000000000002, '9.99' ),
+			'10.0'              => array( 10.0, '10' ),
+		);
+	}
+
+	/**
+	 * @dataProvider provide_bad_float_prices
+	 */
+	public function test_nan_inf_and_negative_price_are_a_422( float $price ): void {
+		// Arrange: JSON cannot carry NAN or INF, so the decoded forward is judged directly.
+		$forward = $this->forward_with( 'price', $price );
+
+		// Act.
+		$judged = Selling_Guard::judge( null, $forward, false );
+
+		// Assert.
+		$this->assertInstanceOf( \WP_Error::class, $judged );
+		$this->assertSame( 'wcpos_invalid_money', $judged->get_error_code() );
+		$this->assertStringContainsString( 'line_items[0]._woocommerce_pos_data.price', $judged->get_error_message() );
+	}
+
+	public function provide_bad_float_prices(): array {
+		return array(
+			'NAN'  => array( NAN ),
+			'INF'  => array( INF ),
+			'-1.0' => array( -1.0 ),
+		);
+	}
+
+	public function test_float_line_subtotal_on_a_new_line_is_a_422(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( false );
+		$this->deny( array() );
+
+		// Act.
+		$response = $this->create( $this->base, array( $this->line( 0, $this->product( '11' ), 1, 11.5 ) ) );
+
+		// Assert.
+		$this->assert_422( $response, 'wcpos_invalid_money', 'float subtotal' );
+		$this->assertStringContainsString( 'line_items[0].subtotal', $response->get_data()['message'] );
 	}
 }
