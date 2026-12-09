@@ -92,6 +92,7 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 			Selling_Guard::DISCOUNTS => array( 'wcpos_discount_not_permitted', 'You are not allowed to give discounts.' ),
 			Selling_Guard::PRICES    => array( 'wcpos_price_not_permitted', 'You are not allowed to change prices.' ),
 			Selling_Guard::TAXES     => array( 'wcpos_tax_not_permitted', 'You are not allowed to change tax.' ),
+			Selling_Guard::CUSTOM_LINES => array( 'wcpos_custom_line_not_permitted', 'You are not allowed to add custom items, fees or shipping.' ),
 		);
 
 		return array(
@@ -1281,6 +1282,145 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
 		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
 		$this->assertSame( array( '10.00', '10.00' ), $this->gross( $this->only_item( $response ) ) );
+	}
+
+	// ---- C3: the cash rounding fee is judged against the sale as a whole (#2986 Codex C3). ----
+
+	/** A new fee as the app's tender flow pushes it for cash rounding (monorepo use-tender-flow.ts), at $total. */
+	private function c3_rounding_fee( string $total ): array {
+		return array(
+			'name'       => 'Rounding',
+			'tax_class'  => '',
+			'tax_status' => 'none',
+			'total'      => $total,
+			'meta_data'  => array(
+				array(
+					'key'   => '_woocommerce_pos_data',
+					'value' => array(
+						'amount'             => $total,
+						'percent'            => false,
+						'prices_include_tax' => false,
+						'rounding'           => array(
+							'increment'   => '0.05',
+							'payment_ref' => null,
+						),
+					),
+				),
+			),
+		);
+	}
+
+	/** An open sale of 10 where cash rounds to 0.05, with $stored rounding fees of -0.02 already on it; returns order id and fee ids. */
+	private function c3_sale( int $stored ): array {
+		update_option( 'woocommerce_pos_settings_payment_gateways', array( 'gateways' => array( 'pos_cash' => array( 'rounding_increment' => '0.05' ) ) ) );
+		list( $order_id ) = $this->open_sale( $this->product(), 1 );
+		$order            = wc_get_order( $order_id );
+		$fees             = array();
+		for ( $n = 0; $n < $stored; $n++ ) {
+			$fee = new \WC_Order_Item_Fee();
+			$fee->set_name( 'Rounding' );
+			$fee->set_total( '-0.02' );
+			$fee->set_tax_status( 'none' );
+			$fee->add_meta_data( '_woocommerce_pos_data', $this->c3_rounding_fee( '-0.02' )['meta_data'][0]['value'] );
+			$order->add_item( $fee );
+			$fees[] = $fee;
+		}
+		$order->save();
+
+		return array( $order_id, array_map( static fn( $fee ) => $fee->get_id(), $fees ) );
+	}
+
+	private function push_fees( int $order_id, array $fees ) {
+		return $this->push_envelope(
+			'update',
+			array(
+				'fee_lines' => $fees,
+				'meta_data' => $this->uuid_meta(),
+			),
+			$this->order_revision( $order_id )
+		);
+	}
+
+	public function test_c3_several_new_rounding_fees_without_custom_line_permission_keep_only_one(): void {
+		// Arrange.
+		list( $order_id ) = $this->c3_sale( 0 );
+		$this->deny( Selling_Guard::CUSTOM_LINES );
+
+		// Act: five fees of -0.04, each under the increment, -0.20 together.
+		$response = $this->push_fees( $order_id, array_fill( 0, 5, $this->c3_rounding_fee( '-0.04' ) ) );
+
+		// Assert: refused, and only the first stands.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::CUSTOM_LINES ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertCount( 1, wc_get_order( $order_id )->get_fees() );
+		$this->assertSame( '9.96', wc_format_decimal( wc_get_order( $order_id )->get_total(), 2 ) );
+	}
+
+	public function test_c3_new_rounding_fee_beside_a_stored_one_without_custom_line_permission_is_refused(): void {
+		// Arrange: the sale already carries a rounding fee.
+		list( $order_id, $fee_ids ) = $this->c3_sale( 1 );
+		$this->deny( Selling_Guard::CUSTOM_LINES );
+		$stored                     = array_merge( $this->c3_rounding_fee( '-0.02' ), array( 'id' => $fee_ids[0] ) );
+
+		// Act.
+		$response = $this->push_fees( $order_id, array( $stored, $this->c3_rounding_fee( '-0.04' ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::CUSTOM_LINES ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( $fee_ids, array_keys( wc_get_order( $order_id )->get_fees() ) );
+	}
+
+	public function test_c3_control_new_rounding_fee_replacing_a_removed_one_without_custom_line_permission_stands(): void {
+		// Arrange.
+		list( $order_id, $fee_ids ) = $this->c3_sale( 1 );
+		$this->deny( Selling_Guard::CUSTOM_LINES );
+
+		// Act: the stored fee is removed and a new one written (a re-tender after a voided leg).
+		$response = $this->push_fees(
+			$order_id,
+			array(
+				array(
+					'id'   => $fee_ids[0],
+					'name' => null,
+				),
+				$this->c3_rounding_fee( '-0.04' ),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$fees = wc_get_order( $order_id )->get_fees();
+		$this->assertCount( 1, $fees );
+		$this->assertSame( '-0.04', wc_format_decimal( reset( $fees )->get_total(), 2 ) );
+	}
+
+	public function test_c3_control_several_new_rounding_fees_with_custom_line_permission_stand(): void {
+		// Arrange.
+		list( $order_id ) = $this->c3_sale( 0 );
+
+		// Act.
+		$response = $this->push_fees( $order_id, array_fill( 0, 5, $this->c3_rounding_fee( '-0.04' ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertCount( 5, wc_get_order( $order_id )->get_fees() );
+	}
+
+	public function test_c3_several_new_rounding_fees_on_a_paid_sale_are_kept_and_reported(): void {
+		// Arrange.
+		list( $order_id ) = $this->c3_sale( 0 );
+		$this->deny( Selling_Guard::CUSTOM_LINES );
+		$forward          = array( 'fee_lines' => array_fill( 0, 2, $this->c3_rounding_fee( '-0.04' ) ) );
+
+		// Act.
+		$judged = Selling_Guard::judge_custom_lines( wc_get_order( $order_id ), $forward, true );
+
+		// Assert.
+		$this->assertSame( $forward, $judged['forward'] );
+		$this->assertSame( array( array_merge( $this->refusal( Selling_Guard::CUSTOM_LINES ), array( 'kept' => true ) ) ), $judged['refused'] );
 	}
 
 }

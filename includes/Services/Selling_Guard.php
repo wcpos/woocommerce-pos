@@ -111,6 +111,9 @@ final class Selling_Guard {
 	public static function judge_custom_lines( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ): array {
 		$refused = false;
 		$store   = self::store_id( $stored, $create_store );
+		// The app writes one cash rounding fee per sale, on the leg that settles it: count the stored ones the push keeps.
+		$gone    = array_map( 'intval', array_column( array_filter( (array) ( $forward['fee_lines'] ?? array() ), static fn( $line ) => is_array( $line ) && self::is_removal( 'fee_lines', $line ) ), 'id' ) );
+		$rounds  = $stored ? count( array_filter( $stored->get_fees(), static fn( $fee ) => ! in_array( $fee->get_id(), $gone, true ) && is_array( ( (array) Meta_Normalizer::decode_to_array( $fee->get_meta( self::POS_DATA ) ) )['rounding'] ?? null ) ) ) : 0;
 		foreach ( current_user_can( self::CUSTOM_LINES ) ? array() : array( 'line_items', 'fee_lines', 'shipping_lines' ) as $key ) {
 			foreach ( (array) ( $forward[ $key ] ?? array() ) as $i => $line ) {
 				if ( 'line_items' === $key ) {
@@ -130,7 +133,7 @@ final class Selling_Guard {
 						|| 0 === ( self::cmp( $line['total'] ?? $item->get_total(), $item->get_total() ) ?? 0 ) ) ) {
 						continue;
 					}
-					if ( null === $item && 'fee_lines' === $key && self::is_cash_rounding_fee( $line ) ) {
+					if ( null === $item && 'fee_lines' === $key && self::is_cash_rounding_fee( $line ) && 1 === ++$rounds ) {
 						continue;
 					}
 				}
