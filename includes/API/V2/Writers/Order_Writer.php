@@ -22,6 +22,7 @@ use WCPOS\WooCommercePOS\Services\Order_Notes;
 use WCPOS\WooCommercePOS\Services\Order_Write_Intent;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
+use WCPOS\WooCommercePOS\Services\Sale_Action_Guard;
 use WCPOS\WooCommercePOS\Services\Selling_Guard;
 use WCPOS\WooCommercePOS\Services\Settings as SettingsService;
 use WCPOS\WooCommercePOS\Services\Stock_Validator;
@@ -80,6 +81,10 @@ class Order_Writer extends Null_Writer {
 		$forward = $this->document->shape( $payload );
 		if ( is_wp_error( $forward ) ) {
 			return $forward;
+		}
+		$refusal = Sale_Action_Guard::judge_push( null, null, $forward );
+		if ( $refusal ) {
+			return $refusal;
 		}
 		// A v2 push cannot create a paid sale, so a create is always the open case.
 		$judged    = Selling_Guard::judge_coupons( null, $forward, false );
@@ -351,10 +356,17 @@ class Order_Writer extends Null_Writer {
 	 * that money. Captured money does not block, as on cancel.
 	 */
 	public function delete( array $meta, int $id, array $mutation, callable $dispatch, callable $can_delete ) {
-		$order  = wc_get_order( $id );
-		$motion = $order ? Ledger::instance()->sale_state( $order )->in_motion() : null;
-		if ( null !== $motion ) {
-			return self::in_motion_refusal( $motion );
+		$order = wc_get_order( $id );
+		if ( $order ) {
+			$state   = Ledger::instance()->sale_state( $order );
+			$refusal = Sale_Action_Guard::judge_delete( $order, $state );
+			if ( $refusal ) {
+				return $refusal;
+			}
+			$motion = $state->in_motion();
+			if ( null !== $motion ) {
+				return self::in_motion_refusal( $motion );
+			}
 		}
 		$force = (bool) ( $mutation['force'] ?? false );
 		return $this->forward_with_stock_restore_rollback(
@@ -667,8 +679,15 @@ class Order_Writer extends Null_Writer {
 		if ( is_wp_error( $forward ) ) {
 			return $forward;
 		}
+		// One state from the locked pre-read; adopt_original_tender() moves neither the status nor the completion.
+		$state = $order ? Ledger::instance()->sale_state( $order ) : null;
+		// A 403 before every 422 from money_gate(): a cashier without the permission is never told to reopen first.
+		$refusal = Sale_Action_Guard::judge_push( $order instanceof \WC_Order ? $order : null, $state, $forward );
+		if ( $refusal ) {
+			return $refusal;
+		}
 		// Judged before lines_changed(), money_gate() and the coupon recalculation, so they see the stripped forward.
-		$judged  = Selling_Guard::judge_coupons( $order instanceof \WC_Order ? $order : null, $forward, $order ? Ledger::instance()->sale_state( $order )->has_money() : false );
+		$judged  = Selling_Guard::judge_coupons( $order instanceof \WC_Order ? $order : null, $forward, $state ? $state->has_money() : false );
 		$forward = $judged['forward'];
 		$reassignment = array();
 		$sale_day = null;
@@ -755,8 +774,6 @@ class Order_Writer extends Null_Writer {
 			$context['restart_gmt'] = $restart_gmt;
 		}
 		$lines_changed = $order && $this->order_payload->lines_changed( $order, $forward );
-		// One state from the locked pre-read; adopt_original_tender() moves neither the status nor the completion.
-		$state         = $order ? Ledger::instance()->sale_state( $order ) : null;
 		$reopens       = $state && $state->reopens( (string) ( $forward['status'] ?? '' ) );
 		$context['reopens'] = $reopens;
 		$refusal       = $state ? $this->money_gate( $order, $state, $forward, $lines_changed ) : null;

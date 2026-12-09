@@ -79,6 +79,13 @@ final class Sale_State {
 	private ?bool $has_money = null;
 
 	/**
+	 * Memoised holds_money().
+	 *
+	 * @var bool|null
+	 */
+	private ?bool $holds_money = null;
+
+	/**
 	 * Read the order once.
 	 *
 	 * @internal Built by {@see Ledger::sale_state()}.
@@ -174,5 +181,22 @@ final class Sale_State {
 				|| '' !== (string) $this->order->get_transaction_id( 'edit' ) || array() !== $this->order->get_refunds();
 		}
 		return $this->has_money;
+	}
+
+	/**
+	 * Whether money is held on the order, so giving it back is a refund: a ledger row that is not
+	 * `failed` or `voided` (the statuses in {@see Ledger::STATUSES} outside {@see Ledger::LIVE_STATUSES}),
+	 * a gateway attempt whose fate is not `cancelled` (the gateway answered failed or voided), or
+	 * WooCommerce's own paid facts as in has_money(). A `superseded` attempt counts: its invoice may
+	 * still be paid. The refunds query runs once.
+	 */
+	public function holds_money(): bool {
+		if ( null === $this->holds_money ) {
+			$no_money          = array_diff( Ledger::STATUSES, Ledger::LIVE_STATUSES );
+			$held_rows         = array_filter( $this->rows, static fn( $row ) => ! in_array( $row['status'] ?? '', $no_money, true ) );
+			$this->holds_money = $held_rows || array_diff( $this->attempts->fates(), array( 'cancelled' ) ) || $this->dated_paid || $this->order->is_paid()
+				|| '' !== (string) $this->order->get_transaction_id( 'edit' ) || array() !== $this->order->get_refunds();
+		}
+		return $this->holds_money;
 	}
 }
