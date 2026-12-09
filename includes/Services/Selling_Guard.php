@@ -261,16 +261,19 @@ final class Selling_Guard {
 			if ( self::POS_DATA !== Meta_Entry::key( $entry ) && ! ( $kept && is_numeric( $id ) && 0 < (int) $id && (int) $id === (int) $kept->id ) ) {
 				continue;
 			}
+			// The stored row's id under another key renames it (wc/v3), so the line loses its pos_data: it is put back under its key.
+			$named = self::POS_DATA === Meta_Entry::key( $entry );
 			$raw   = Meta_Entry::value( $entry );
-			$value = (array) Meta_Normalizer::decode_to_array( $raw );
+			$value = $named ? (array) Meta_Normalizer::decode_to_array( $raw ) : array();
 			$now   = $value['tax_status'] ?? $item->get_tax_status();
 			if ( is_scalar( $now ) && (string) ( $was ?? $item->get_tax_status() ) === (string) $now ) {
 				continue;
 			}
 			$moved = true;
+			$value = $named ? $value : (array) Meta_Normalizer::decode_to_array( $kept->value );
 			unset( $value['tax_status'] );
 			$value     += null === $was ? array() : array( 'tax_status' => $was );
-			$meta[ $k ] = array_merge( (array) $entry, array( 'value' => is_string( $raw ) ? wp_json_encode( $value ) : $value ) );
+			$meta[ $k ] = array_merge( (array) $entry, array( 'key' => self::POS_DATA ), array( 'value' => is_string( $raw ) ? wp_json_encode( $value ) : $value ) );
 		}
 		return $moved ? $meta : null;
 	}
@@ -363,9 +366,11 @@ final class Selling_Guard {
 		);
 		foreach ( (array) ( $line['meta_data'] ?? array() ) as $k => $entry ) {
 			$id = is_array( $entry ) ? ( $entry['id'] ?? null ) : ( is_object( $entry ) ? ( $entry->id ?? null ) : null );
-			if ( self::POS_DATA === Meta_Entry::key( $entry ) || ( $kept && is_numeric( $id ) && 0 < (int) $id && (int) $id === (int) $kept->id ) ) {
+			$named = self::POS_DATA === Meta_Entry::key( $entry );
+			if ( $named || ( $kept && is_numeric( $id ) && 0 < (int) $id && (int) $id === (int) $kept->id ) ) {
 				$view['pos_at'][] = $k;
-				$view['push']     = Meta_Normalizer::decode_to_array( Meta_Entry::value( $entry ) );
+				// The stored row's id under another key renames it (wc/v3): the line keeps no pos_data, as if it were dropped.
+				$view['push'] = $named ? Meta_Normalizer::decode_to_array( Meta_Entry::value( $entry ) ) : ( $view['push'] ?? array() );
 			}
 		}
 		return null === $view['pid'] ? null : $view;
@@ -582,8 +587,8 @@ final class Selling_Guard {
 		$set += null === $ref ? array() : array_combine( array( 'price', 'regular_price' ), $ref );
 		foreach ( $view['pos_at'] as $k ) {
 			$raw   = Meta_Entry::value( $line['meta_data'][ $k ] );
-			$value = array_merge( (array) Meta_Normalizer::decode_to_array( $raw ), $set );
-			$line['meta_data'][ $k ] = array_merge( (array) $line['meta_data'][ $k ], array( 'value' => is_string( $raw ) ? wp_json_encode( $value ) : $value ) );
+			$value = array_merge( (array) ( self::POS_DATA === Meta_Entry::key( $line['meta_data'][ $k ] ) ? Meta_Normalizer::decode_to_array( $raw ) : $view['kept'] ), $set );
+			$line['meta_data'][ $k ] = array_merge( (array) $line['meta_data'][ $k ], array( 'key' => self::POS_DATA ), array( 'value' => is_string( $raw ) ? wp_json_encode( $value ) : $value ) );
 			if ( null !== $view['item'] && null === $ref ) {
 				unset( $line['meta_data'][ $k ] );
 			}

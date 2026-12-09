@@ -1687,4 +1687,226 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( $forward, $judged['forward'] );
 		$this->assertSame( array( array_merge( $this->refusal( Selling_Guard::TAXES ), array( 'kept' => true ) ) ), $judged['refused'] );
 	}
+
+	// ---- D1: a stored pos_data row renamed by its id is the row's removal (#2986 Codex D1). ----
+
+	/** The item's stored pos_data row: its id and raw value. */
+	private function pos_row( \WC_Order_Item $item ): array {
+		foreach ( $item->get_meta_data() as $row ) {
+			if ( '_woocommerce_pos_data' === $row->key ) {
+				return array( (int) $row->id, $row->value );
+			}
+		}
+		$this->fail( 'precondition: the stored line carries pos_data' );
+	}
+
+	/** $line whose only meta entry is the stored pos_data row's id under another key, its value unchanged. */
+	private function renamed( \WC_Order_Item $item, array $line ): array {
+		list( $id, $value ) = $this->pos_row( $item );
+		$line['meta_data']  = array(
+			array(
+				'id'    => $id,
+				'key'   => '_d1_renamed',
+				'value' => $value,
+			),
+		);
+
+		return $line;
+	}
+
+	/** The stored row is back under its key with $expected among its overrides, and nothing carries the other key. */
+	private function assert_pos_row_kept( \WC_Order_Item $item, array $expected ): void {
+		$this->assertSame( '', $item->get_meta( '_d1_renamed' ), 'no row under the other key' );
+		$this->assertSame( $expected, array_intersect_key( (array) Meta_Normalizer::decode_to_array( $item->get_meta( '_woocommerce_pos_data' ) ), $expected ) );
+	}
+
+	/** An open sale of $product whose line is sold at 8 through its pos_data (regular 10); returns the order and item ids. */
+	private function d1_sale_at_eight( \WC_Product $product ): array {
+		list( $order_id, $item_id ) = $this->open_sale( $product, 1 );
+		$order                      = wc_get_order( $order_id );
+		$item                       = $order->get_item( $item_id );
+		$item->set_subtotal( '8' );
+		$item->set_total( '8' );
+		$item->update_meta_data(
+			'_woocommerce_pos_data',
+			wp_json_encode(
+				array(
+					'price'         => '8',
+					'regular_price' => '10',
+					'tax_status'    => 'taxable',
+				)
+			)
+		);
+		$item->save();
+		$order->calculate_totals();
+		$order->save();
+
+		return array( $order_id, $item_id );
+	}
+
+	/** An open sale (10% exclusive) with one product line and $extra (total 5) untaxed through its pos_data override. */
+	private function d1_sale_with_untaxed( \WC_Order_Item $extra ): array {
+		$this->ten_percent_tax();
+		$extra->set_total( '5' );
+		$extra->add_meta_data(
+			'_woocommerce_pos_data',
+			wp_json_encode(
+				array(
+					'amount'             => '5',
+					'percent'            => false,
+					'prices_include_tax' => false,
+					'tax_status'         => 'none',
+				)
+			)
+		);
+		$order = wc_create_order();
+		$order->add_product( $this->product(), 1 );
+		$order->add_item( $extra );
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->calculate_totals();
+		$order->set_status( 'pos-open' );
+		$order->update_meta_data( '_woocommerce_pos_uuid', self::REC );
+		$order->save();
+		$this->assertSame( '0.00', $this->line_tax( $order->get_id(), $extra->get_id() ), 'precondition: the pos_data override clears the tax' );
+
+		return array( $order->get_id(), $extra->get_id() );
+	}
+
+	private function untaxed_fee(): \WC_Order_Item_Fee {
+		$fee = new \WC_Order_Item_Fee();
+		$fee->set_name( 'Service' );
+		$fee->set_tax_status( 'taxable' );
+		$fee->set_tax_class( '' );
+
+		return $fee;
+	}
+
+	private function untaxed_shipping(): \WC_Order_Item_Shipping {
+		$shipping = new \WC_Order_Item_Shipping();
+		$shipping->set_method_id( 'flat_rate' );
+		$shipping->set_method_title( 'Flat rate' );
+
+		return $shipping;
+	}
+
+	public function test_d1_product_pos_data_row_renamed_without_tax_permission_is_refused_and_put_back(): void {
+		// Arrange: a taxable product at 10 (10% exclusive), sold untaxed through the stored pos_data override.
+		$this->ten_percent_tax();
+		$product                    = $this->product();
+		list( $order_id, $item_id ) = $this->open_sale( $product, 1, 'none' );
+		$this->deny( Selling_Guard::TAXES );
+		$item = $this->only_line( $order_id );
+		$this->assertSame( '0.00', wc_format_decimal( $item->get_total_tax(), 2 ), 'precondition: untaxed' );
+
+		// Act: the stored row's id under another key, its value unchanged (wc/v3 renames the row by id).
+		$response = $this->push_line( $order_id, 'line_items', $this->renamed( $item, $this->c1_line( $item_id, $product, array() ) ) );
+
+		// Assert: refused; the row keeps its key and override, and the line stays untaxed.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
+		$item = $this->only_line( $order_id );
+		$this->assertSame( '0.00', wc_format_decimal( $item->get_total_tax(), 2 ), 'taxes as stored' );
+		$this->assert_pos_row_kept(
+			$item,
+			array(
+				'price'      => '10',
+				'tax_status' => 'none',
+			)
+		);
+	}
+
+	public function test_d1_product_pos_data_row_renamed_without_price_permission_is_refused_and_put_back(): void {
+		// Arrange: the line is sold at 8 through its pos_data (the catalogue says 10); the cashier may not change prices.
+		$product                    = $this->product();
+		list( $order_id, $item_id ) = $this->d1_sale_at_eight( $product );
+		$this->deny( Selling_Guard::PRICES );
+		$line = array_merge(
+			$this->c1_line( $item_id, $product, array() ),
+			array(
+				'subtotal' => '8.00',
+				'total'    => '8.00',
+			)
+		);
+
+		// Act: the renamed row drops the stored price, so the line falls back to the catalogue's.
+		$response = $this->push_line( $order_id, 'line_items', $this->renamed( wc_get_order( $order_id )->get_item( $item_id ), $line ) );
+
+		// Assert: refused as a price change; the row keeps its key and price.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::PRICES ) ), $response->get_data()['refused'] ?? array() );
+		$item = $this->only_line( $order_id );
+		$this->assertSame( '8.00', wc_format_decimal( $item->get_subtotal(), 2 ) );
+		$this->assert_pos_row_kept(
+			$item,
+			array(
+				'price'         => '8',
+				'regular_price' => '10',
+			)
+		);
+	}
+
+	public function test_d1_fee_pos_data_row_renamed_without_tax_permission_is_refused_and_put_back(): void {
+		// Arrange.
+		list( $order_id, $fee_id ) = $this->d1_sale_with_untaxed( $this->untaxed_fee() );
+		$this->deny( Selling_Guard::TAXES );
+
+		// Act.
+		$response = $this->push_line( $order_id, 'fee_lines', $this->renamed( wc_get_order( $order_id )->get_item( $fee_id ), $this->fee_line( $fee_id, null ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( '0.00', $this->line_tax( $order_id, $fee_id ), 'fee stays untaxed' );
+		$this->assert_pos_row_kept( wc_get_order( $order_id )->get_item( $fee_id ), array( 'tax_status' => 'none' ) );
+	}
+
+	public function test_d1_shipping_pos_data_row_renamed_without_tax_permission_is_refused_and_put_back(): void {
+		// Arrange.
+		list( $order_id, $item_id ) = $this->d1_sale_with_untaxed( $this->untaxed_shipping() );
+		$this->deny( Selling_Guard::TAXES );
+
+		// Act.
+		$response = $this->push_line( $order_id, 'shipping_lines', $this->renamed( wc_get_order( $order_id )->get_item( $item_id ), $this->shipping_line( $item_id, null ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( '0.00', $this->line_tax( $order_id, $item_id ), 'shipping stays untaxed' );
+		$this->assert_pos_row_kept( wc_get_order( $order_id )->get_item( $item_id ), array( 'tax_status' => 'none' ) );
+	}
+
+	public function test_d1_control_product_pos_data_row_renamed_with_tax_and_price_permission_stands(): void {
+		// Arrange.
+		$this->ten_percent_tax();
+		$product                    = $this->product();
+		list( $order_id, $item_id ) = $this->open_sale( $product, 1, 'none' );
+		$item                       = $this->only_line( $order_id );
+
+		// Act.
+		$response = $this->push_line( $order_id, 'line_items', $this->renamed( $item, $this->c1_line( $item_id, $product, array() ) ) );
+
+		// Assert: the row is renamed and the line falls back to the catalogue's taxable status.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$item = $this->only_line( $order_id );
+		$this->assertSame( '', $item->get_meta( '_woocommerce_pos_data' ) );
+		$this->assertNotSame( '', $item->get_meta( '_d1_renamed' ) );
+		$this->assertSame( '1.00', wc_format_decimal( $item->get_total_tax(), 2 ) );
+	}
+
+	public function test_d1_product_pos_data_row_renamed_on_a_paid_sale_is_kept_and_reported(): void {
+		// Arrange.
+		$this->ten_percent_tax();
+		$product                    = $this->product();
+		list( $order_id, $item_id ) = $this->open_sale( $product, 1, 'none' );
+		$this->deny( Selling_Guard::TAXES );
+		$forward = array( 'line_items' => array( $this->renamed( $this->only_line( $order_id ), $this->c1_line( $item_id, $product, array() ) ) ) );
+
+		// Act.
+		$judged = Selling_Guard::judge_taxes( wc_get_order( $order_id ), $forward, true );
+
+		// Assert.
+		$this->assertSame( $forward, $judged['forward'] );
+		$this->assertSame( array( array_merge( $this->refusal( Selling_Guard::TAXES ), array( 'kept' => true ) ) ), $judged['refused'] );
+	}
 }
