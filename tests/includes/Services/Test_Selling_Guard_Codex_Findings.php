@@ -2071,6 +2071,39 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
 	}
 
+	public function test_d2_incl_basis_moved_with_tax_permission_one_minor_unit_under_the_model_is_not_refused(): void {
+		// Arrange.
+		list( $billing )            = $this->d2_rates();
+		$product                    = $this->product( '11' );
+		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act: the basis moves to the shop base; the subtotal is one minor unit under the model's 9.17.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '9.16' ), array( 'basis' => 'base' ) );
+
+		// Assert: within the tolerance, so nothing is refused.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+	}
+
+	public function test_d2_incl_basis_moved_with_tax_permission_two_minor_units_under_the_model_is_refused(): void {
+		// Arrange.
+		list( $billing )            = $this->d2_rates();
+		$product                    = $this->product( '11' );
+		list( $order_id, $item_id ) = $this->d2_sale( $product, $billing, '10', '11.00' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act: the basis moves to the shop base; the subtotal is two minor units under the model's 9.17.
+		$response = $this->d2_push( $order_id, $this->d2_line( $item_id, $product, '11', '9.15' ), array( 'basis' => 'base' ) );
+
+		// Assert: past the tolerance, so refused, and the line keeps its stored gross.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_line( $order_id ) ) );
+	}
+
 	public function test_d2_incl_basis_moved_without_tax_permission_is_refused_as_tax_only(): void {
 		// Arrange.
 		list( $billing )            = $this->d2_rates();
