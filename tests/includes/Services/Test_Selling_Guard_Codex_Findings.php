@@ -1535,4 +1535,84 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( array(), $judged['refused'] );
 	}
 
+	// ---- C5: stored tax meta is matched by its row id as well as its key (#2986 Codex C5). ----
+
+	/** @return array<string, array{0: string, 1: string}> The stored tax meta key and value. */
+	public function c5_tax_meta(): array {
+		return array(
+			'tax basis'     => array( '_woocommerce_pos_tax_based_on', 'billing' ),
+			'VAT exemption' => array( 'is_vat_exempt', 'yes' ),
+		);
+	}
+
+	/** @dataProvider c5_tax_meta */
+	public function test_c5_stored_tax_meta_row_renamed_by_id_without_tax_permission_is_refused_and_put_back( string $key, string $value ): void {
+		// Arrange.
+		list( $order_id, $ids ) = $this->sale_with_order_meta( array( $key => $value ) );
+		$this->deny( Selling_Guard::TAXES );
+
+		// Act: the stored row's id under another key (wc/v3 updates the row by id, key and all).
+		$response = $this->push_order_meta(
+			$order_id,
+			array(
+				array(
+					'id'    => $ids[ $key ],
+					'key'   => '_c5_other',
+					'value' => 'x',
+				),
+			)
+		);
+
+		// Assert: refused; the row keeps its key and value.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::TAXES ) ), $response->get_data()['refused'] ?? array() );
+		$order = wc_get_order( $order_id );
+		$this->assertSame( $value, $order->get_meta( $key ) );
+		$this->assertSame( '', $order->get_meta( '_c5_other' ) );
+	}
+
+	/** @dataProvider c5_tax_meta */
+	public function test_c5_control_stored_tax_meta_row_renamed_by_id_with_tax_permission_stands( string $key, string $value ): void {
+		// Arrange.
+		list( $order_id, $ids ) = $this->sale_with_order_meta( array( $key => $value ) );
+
+		// Act.
+		$response = $this->push_order_meta(
+			$order_id,
+			array(
+				array(
+					'id'    => $ids[ $key ],
+					'key'   => '_c5_other',
+					'value' => 'x',
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( 'x', wc_get_order( $order_id )->get_meta( '_c5_other' ) );
+	}
+
+	public function test_c5_stored_tax_basis_row_renamed_on_a_paid_sale_is_kept_and_reported(): void {
+		// Arrange.
+		list( $order_id, $ids ) = $this->sale_with_order_meta( array( '_woocommerce_pos_tax_based_on' => 'billing' ) );
+		$this->deny( Selling_Guard::TAXES );
+		$forward                = array(
+			'meta_data' => array(
+				array(
+					'id'    => $ids['_woocommerce_pos_tax_based_on'],
+					'key'   => '_c5_other',
+					'value' => 'x',
+				),
+			),
+		);
+
+		// Act.
+		$judged = Selling_Guard::judge_taxes( wc_get_order( $order_id ), $forward, true );
+
+		// Assert.
+		$this->assertSame( $forward, $judged['forward'] );
+		$this->assertSame( array( array_merge( $this->refusal( Selling_Guard::TAXES ), array( 'kept' => true ) ) ), $judged['refused'] );
+	}
 }

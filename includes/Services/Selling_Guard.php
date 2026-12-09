@@ -218,8 +218,10 @@ final class Selling_Guard {
 			'is_vat_exempt'                 => $stored ? $stored->get_meta( 'is_vat_exempt' ) : '',
 			'_woocommerce_pos_tax_based_on' => $stored ? $stored->get_meta( '_woocommerce_pos_tax_based_on' ) : self::store_basis( $create_store ),
 		) as $key => $was ) {
-			$at    = array_keys( array_filter( $meta, static fn( $entry ) => Meta_Entry::key( $entry ) === $key ) );
-			$value = $at ? Meta_Entry::value( $meta[ end( $at ) ] ) : null;
+			// The stored row is matched by its id too: wc/v3 updates a row by id, key and all.
+			$ids   = $stored ? array_map( static fn( $row ) => (int) $row->id, array_filter( $stored->get_meta_data(), static fn( $row ) => $key === $row->key ) ) : array();
+			$at    = array_keys( array_filter( $meta, static fn( $entry ) => Meta_Entry::key( $entry ) === $key || in_array( (int) ( is_array( $entry ) ? ( $entry['id'] ?? 0 ) : ( $entry->id ?? 0 ) ), $ids, true ) ) );
+			$value = $at && array( $key ) === array_values( array_unique( array_map( array( Meta_Entry::class, 'key' ), array_intersect_key( $meta, array_flip( $at ) ) ) ) ) ? Meta_Entry::value( $meta[ end( $at ) ] ) : null;
 			$same  = is_scalar( $value ) && ( 'is_vat_exempt' === $key ? wc_string_to_bool( $value ) === wc_string_to_bool( (string) $was ) : trim( (string) $value ) === trim( (string) $was ) );
 			if ( ! $at || ( $same && (string) $value === (string) $was ) ) {
 				continue;
@@ -230,7 +232,7 @@ final class Selling_Guard {
 				if ( '' === (string) $was || ( null === $stored && 'is_vat_exempt' === $key ) ) {
 					unset( $meta[ $k ] );
 				} else {
-					$meta[ $k ] = array_merge( (array) $meta[ $k ], array( 'value' => $was ) );
+					$meta[ $k ] = array_merge( (array) $meta[ $k ], array( 'key' => $key ), array( 'value' => $was ) );
 				}
 			}
 			if ( ! $paid || $same ) {
