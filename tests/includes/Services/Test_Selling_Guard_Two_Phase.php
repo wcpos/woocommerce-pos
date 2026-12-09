@@ -31,6 +31,7 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 	private $seq = 0;
 	private $rec = '';
 	private $base;
+	private $decimal_qty;
 
 	public function setUp(): void {
 		parent::setUp();
@@ -41,6 +42,11 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 
 	public function tearDown(): void {
 		unset( $_SERVER['HTTP_X_WCPOS'] );
+		if ( $this->decimal_qty ) {
+			remove_filter( 'wcpos_general_settings', $this->decimal_qty );
+			remove_filter( 'woocommerce_stock_amount', 'floatval' );
+			add_filter( 'woocommerce_stock_amount', 'intval' );
+		}
 		parent::tearDown();
 	}
 
@@ -106,6 +112,33 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 	/** $net per unit × $qty as the app's precision writes it. */
 	private function scaled( string $net, $from, $to ): string {
 		return wc_format_decimal( (float) $net / $from * $to, max( wc_get_price_decimals() + 2, 6 ) );
+	}
+
+	/**
+	 * The #4127 app's bytes for a quantity edit of the stored line to $q: the port at $country when the stored net is the
+	 * port's at the stored quantity, else the stored per-unit net × $q, each rounded at the app's precision.
+	 */
+	private function honest( int $order_id, string $country, string $price, $q ): string {
+		$item   = $this->item( $order_id );
+		$stored = $item->get_subtotal();
+		$q_s    = $item->get_quantity();
+		if ( $this->decimal( $stored ) === $this->decimal( $this->net( $country, $price, $q_s ) ) ) {
+			return $this->net( $country, $price, $q );
+		}
+		$rp = max( wc_get_price_decimals() + 2, 6 );
+
+		return number_format( Line_Port::round_half_up( Line_Port::round_half_up( (float) $stored / $q_s, $rp ) * $q, $rp ), $rp, '.', '' );
+	}
+
+	/** Decimal quantities on until tearDown. */
+	private function decimal_qty(): void {
+		$this->decimal_qty = static function ( $settings ) {
+			$settings['decimal_qty'] = true;
+			return $settings;
+		};
+		add_filter( 'wcpos_general_settings', $this->decimal_qty );
+		remove_filter( 'woocommerce_stock_amount', 'intval' );
+		add_filter( 'woocommerce_stock_amount', 'floatval' );
 	}
 
 	/**
@@ -430,8 +463,8 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 12 * 15, $checked );
 	}
 
-	/** The stop rule's band: a no-move qty edit at the app's own value is inside the W1 tolerance. */
-	public function test_qty_edit_without_a_move_at_dp_2_and_3_is_inside_the_w1_tolerance(): void {
+	/** A no-move qty edit at the app's own value is the unmoved candidate, port( P, q ), exactly. */
+	public function test_qty_edit_without_a_move_at_dp_2_and_3_at_the_apps_value_is_accepted(): void {
 		$this->rates();
 		$this->deny( self::MONEY );
 		foreach ( array( true, false ) as $incl ) {
@@ -709,8 +742,9 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 	// ---- Acceptance 3 and 3a: the walk keeps the born net. ----
 
 	/**
-	 * Walk an incl or excl sale of a 9.99 item, born at $born, through $steps; after each push the stored ex-tax is the
-	 * born per-unit net × q within the W1 tolerance. Returns the order id, item id and born net.
+	 * Walk an incl or excl sale of a 9.99 item, born at $born, through $steps; quantity steps send the #4127 app's bytes
+	 * (honest()), the others keep the stored net. After each step the stored ex-tax is the born per-unit net × q within
+	 * the app's rounding. Returns the order id, item id and born net.
 	 */
 	private function walk( bool $incl, string $born, string $moved, array $steps ): array {
 		$this->rates();
@@ -741,10 +775,10 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 				$order['billing']['city'] = 'Rx City';
 			} elseif ( 'exempt' === $step[0] ) {
 				$meta = array( 'is_vat_exempt' => 'yes' );
-			} else {
-				$q = $step[1];
 			}
-			$response = $this->push( $order_id, array( $this->line( $item_id, $product, $q, $this->scaled( $net, 1, $q ) ) ), $order, $meta );
+			$money    = 'qty' === $step[0] ? $this->honest( $order_id, $country, '9.99', $step[1] ) : $this->item( $order_id )->get_subtotal();
+			$q        = 'qty' === $step[0] ? $step[1] : $q;
+			$response = $this->push( $order_id, array( $this->line( $item_id, $product, $q, $money ) ), $order, $meta );
 			$this->assertContains( $response->get_status(), array( 200, 201 ), $label . ' ' . wp_json_encode( $response->get_data() ) );
 			$this->assertSame( 'exempt' === $step[0] ? array( Selling_Guard::TAXES ) : array(), $this->refused( $response ), $label );
 			$stored = (float) $this->item( $order_id )->get_subtotal();
@@ -852,6 +886,331 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 		$this->assertSame( array( Selling_Guard::DISCOUNTS ), array_column( $judged['refused'], 'permission' ) );
 		$this->assertSame( array( true ), array_column( $judged['refused'], 'kept' ) );
 		$this->assertSame( $money, $judged['forward']['line_items'][0]['subtotal'] );
+	}
+
+	// ---- Round 2 (R2): two exact candidates, no band. ----
+
+	/** Send the stored line at $q with $money and the order fields in $order; it saves unrefused at $money. */
+	private function step( int $order_id, int $item_id, \WC_Product $product, $q, string $money, array $order, string $label ): void {
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, $q, $money ) ), $order );
+		$this->assert_saved( $response, $order_id, $money, $label );
+	}
+
+	private function billing( string $country ): array {
+		return array( 'billing' => array( 'country' => $country ) );
+	}
+
+	/** @dataProvider provide_incl */
+	public function test_r2_whole_qty_honest_pushes_on_an_unmoved_line_are_accepted_at_the_port( bool $incl ): void {
+		// Arrange.
+		$this->rates();
+		$this->config( $incl );
+		$this->deny( self::MONEY );
+		if ( $incl ) {
+			// r( 0.016807 / 2 ) = 0.008404 ≠ 0.008403: the per-unit check alone would refuse this row.
+			$this->assertSame( array( '0.008403', '0.016807' ), array( $this->net( 'DE', '0.01', 1 ), $this->net( 'DE', '0.01', 2 ) ) );
+		}
+		foreach ( array( array( 'FR', '9.99' ), array( 'DE', '9.99' ), array( 'DE', '0.01' ) ) as list( $country, $price ) ) {
+			$label                                      = $country . ' ' . $price . ' incl=' . (int) $incl;
+			list( $order_id, $item_id, $product, $net ) = $this->born( $country, $price, 1 );
+
+			// Act and assert: q 1→2→1 at the port, then 2→3 on a sale born at q 2.
+			foreach ( array( 2, 1 ) as $q ) {
+				$this->step( $order_id, $item_id, $product, $q, $this->net( $country, $price, $q ), $this->billing( $country ), $label . ' q ' . $q );
+			}
+			$this->assertSame( $this->decimal( $net ), $this->decimal( $this->item( $order_id )->get_subtotal() ), $label );
+			list( $order_id, $item_id, $product ) = $this->born( $country, $price, 2 );
+			$this->step( $order_id, $item_id, $product, 3, $this->net( $country, $price, 3 ), $this->billing( $country ), $label . ' q 2 to 3' );
+		}
+	}
+
+	/** @dataProvider provide_moved_walks */
+	public function test_r2_moved_walk_at_the_apps_anchored_values_keeps_the_born_net( bool $incl, string $born, string $moved, array $anchored ): void {
+		// Arrange.
+		$this->rates();
+		$this->config( $incl );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( $born, '9.99', 1 );
+
+		// Act: move, q 1→2→1 at the #4127 app's bytes, move back.
+		$this->step( $order_id, $item_id, $product, 1, $net, $this->billing( $moved ), 'move' );
+		foreach ( array( 2, 1 ) as $n => $q ) {
+			$money = $this->honest( $order_id, $moved, '9.99', $q );
+			$this->assertSame( $anchored[ $n ] ?? $money, $money, 'the app anchors at q ' . $q );
+			$this->step( $order_id, $item_id, $product, $q, $money, $this->billing( $moved ), 'q ' . $q );
+		}
+		$this->step( $order_id, $item_id, $product, 1, $net, $this->billing( $born ), 'move back' );
+
+		// Assert.
+		$item = $this->item( $order_id );
+		$this->assertSame( $this->decimal( $net ), $this->decimal( $item->get_subtotal() ) );
+		$this->assertSame( $incl ? '9.99' : wc_format_decimal( 9.99 * ( 'FR' === $born ? 1.07 : 1.19 ), 2 ), $this->gross( $item ) );
+	}
+
+	public function provide_moved_walks(): array {
+		return array(
+			'incl 7 to 19' => array( true, 'FR', 'DE', array( '18.672898', '9.336449' ) ),
+			'incl 19 to 7' => array( true, 'DE', 'FR', array( '16.789916', '8.394958' ) ),
+			'excl 7 to 19' => array( false, 'FR', 'DE', array() ),
+			'excl 19 to 7' => array( false, 'DE', 'FR', array() ),
+		);
+	}
+
+	/** @dataProvider provide_incl */
+	public function test_r2_move_and_qty_edit_in_one_push_is_accepted_at_the_anchored_value( bool $incl ): void {
+		// Arrange.
+		$this->rates();
+		$this->config( $incl );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born( 'FR', '9.99', 1 );
+		$money                                = $this->honest( $order_id, 'DE', '9.99', 2 );
+
+		// Act and assert: 7→19 and q 1→2 together.
+		$this->assertSame( $incl ? '18.672898' : '19.98', $money );
+		$this->step( $order_id, $item_id, $product, 2, $money, $this->billing( 'DE' ), 'move and q 2' );
+	}
+
+	public function test_r2_fractional_qty_on_a_moved_line_failing_the_unit_check_is_a_422(): void {
+		// Arrange.
+		$this->decimal_qty();
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'FR', '9.99', 1 );
+		$this->step( $order_id, $item_id, $product, 1, $net, $this->billing( 'DE' ), 'move' );
+
+		// Act: the anchored 4.668225, whose per-unit is 9.336450, not 9.336449.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 0.5, '4.668225' ) ), $this->billing( 'DE' ) );
+
+		// Assert.
+		$this->assert_422( $response, 'wcpos_line_net_changed', 'q 0.5' );
+		$this->assertSame( '1', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+		$this->assertSame( '9.336449', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	public function test_r2_fractional_qty_on_a_moved_line_passing_the_unit_check_is_accepted(): void {
+		// Arrange.
+		$this->decimal_qty();
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'FR', '13.90', 1 );
+		$this->assertSame( '12.990654', $net );
+		$this->step( $order_id, $item_id, $product, 1, $net, $this->billing( 'DE' ), 'move' );
+
+		// Act and assert.
+		$this->step( $order_id, $item_id, $product, 0.5, '6.495327', $this->billing( 'DE' ), 'q 0.5' );
+		$this->step( $order_id, $item_id, $product, 1, '12.990654', $this->billing( 'DE' ), 'q 1' );
+	}
+
+	public function test_r2_fractional_qty_on_an_unmoved_line_is_accepted_at_the_port(): void {
+		// Arrange.
+		$this->decimal_qty();
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+
+		// Act and assert.
+		foreach ( array( 0.5, 1 ) as $q ) {
+			$this->step( $order_id, $item_id, $product, $q, $this->net( 'DE', '9.99', $q ), $this->billing( 'DE' ), 'q ' . $q );
+		}
+		$this->assertSame( $this->decimal( $net ), $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	/** @dataProvider provide_floor_shrinks */
+	public function test_r2_shrink_below_the_quantity_floor_is_a_422( $q, string $money ): void {
+		// Arrange.
+		$this->decimal_qty();
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born( 'FR', '9.99', 1 );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, $q, $money ) ), $this->billing( 'FR' ) );
+
+		// Assert.
+		$this->assert_422( $response, 'wcpos_line_quantity_floor', 'q ' . $q );
+		$this->assertSame( '1', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+		$this->assertSame( '9.336449', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	public function provide_floor_shrinks(): array {
+		return array(
+			'a q 0.0009 at the port'     => array( 0.0009, '0.008403' ),
+			'P1b q 0.000001 just under'  => array( 0.000001, '0.000009' ),
+		);
+	}
+
+	public function test_r2_walk_at_the_quantity_floor_bounds_the_gain(): void {
+		// Arrange.
+		$this->decimal_qty();
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'FR', '8.69', 1 );
+		$this->assertSame( '0.008122', $this->net( 'FR', '8.69', 0.001 ) );
+
+		// Act: shrink at the port, move 7→19, grow at the anchored value.
+		$this->step( $order_id, $item_id, $product, 0.001, '0.008122', $this->billing( 'FR' ), 'shrink' );
+		$this->step( $order_id, $item_id, $product, 0.001, '0.008122', $this->billing( 'DE' ), 'move' );
+		$this->step( $order_id, $item_id, $product, 1, '8.122', $this->billing( 'DE' ), 'grow' );
+
+		// Assert: the gain is the bounded 0.000505 per unit.
+		$this->assertSame( '8.121495', $net );
+		$this->assertSame( '8.122000', number_format( (float) $this->item( $order_id )->get_subtotal(), 6, '.', '' ) );
+	}
+
+	public function test_r2_p2_unmoved_qty_1_2_one_micro_unit_under_is_refused_and_put_back_every_time(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'FR', '9.99', 1 );
+
+		for ( $n = 0; $n < 20; $n++ ) {
+			$q         = 0 === $n % 2 ? 2 : 1;
+			$candidate = $this->net( 'FR', '9.99', $q );
+
+			// Act.
+			$response = $this->push( $order_id, array( $this->line( $item_id, $product, $q, number_format( (float) $candidate - 1e-6, 6, '.', '' ) ) ), $this->billing( 'FR' ) );
+
+			// Assert.
+			$this->assertSame( 200, $response->get_status(), 'push ' . $n . ' ' . wp_json_encode( $response->get_data() ) );
+			$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ), 'push ' . $n );
+			$this->assertSame( $this->decimal( $candidate ), $this->decimal( $this->item( $order_id )->get_subtotal() ), 'push ' . $n );
+		}
+		$this->assertSame( $this->decimal( $net ), $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	public function test_port_writes_a_tiny_amount_as_a_plain_decimal(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+
+		// Act and assert: P 0.03 at 7% incl, q 0.001.
+		$this->assertSame( '0.000028', $this->net( 'FR', '0.03', 0.001 ) );
+	}
+
+	// ---- Round 2 (R1, N1): a stored line without a reference is judged against its stored money. ----
+
+	/**
+	 * A 9.99 sale at FR (net 9.336449) whose stored line has no full reference: $how is 'wc' (created through WooCommerce
+	 * with no pos_data), 'v2' (a v2 create with no meta_data), 'price' (a v2 create whose pos_data has a price only) or
+	 * 'custom' (a custom item, product 0, with no pos_data). Returns the order id, item id, product and stored net.
+	 */
+	private function bare( string $how ): array {
+		$this->rates();
+		$this->config( true );
+		$product = $this->product( '9.99' );
+		if ( in_array( $how, array( 'wc', 'custom' ), true ) ) {
+			list( $order_id, $item_id, $product ) = $this->born( 'FR', '9.99', 1 );
+			$item                                 = $this->item( $order_id );
+			$item->delete_meta_data( '_woocommerce_pos_data' );
+			if ( 'custom' === $how ) {
+				$item->set_product_id( 0 );
+				$item->set_name( 'Custom' );
+			}
+			$item->save();
+		} else {
+			$line = $this->line( 0, $product, 1, $this->net( 'FR', '9.99', 1 ) );
+			if ( 'v2' === $how ) {
+				unset( $line['meta_data'] );
+			} else {
+				$line['meta_data'][0]['value'] = wp_json_encode(
+					array(
+						'price'      => '9.99',
+						'tax_status' => 'taxable',
+					)
+				);
+			}
+			$response = $this->create( 'FR', array( $line ) );
+			$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+			$order_id = $this->order_id( $response );
+			$item_id  = $this->item( $order_id )->get_id();
+		}
+		$item = $this->item( $order_id );
+		$this->assertArrayNotHasKey( 'regular_price', (array) Meta_Normalizer::decode_to_array( $item->get_meta( '_woocommerce_pos_data' ) ), 'precondition: no reference' );
+		$this->assertSame( 'custom' === $how ? 0 : $product->get_id(), $item->get_product_id(), 'precondition: the product' );
+
+		return array( $order_id, $item_id, $product, $this->decimal( $item->get_subtotal() ) );
+	}
+
+	/** @dataProvider provide_bare */
+	public function test_r1_price_cut_on_a_line_without_a_reference_is_refused_and_put_back( string $how, string $permission ): void {
+		// Arrange.
+		list( $order_id, $item_id, $product, $net ) = $this->bare( $how );
+		$this->assertSame( '9.336449', $net );
+		$this->deny( array_merge( self::MONEY, array( Selling_Guard::CUSTOM_LINES ) ) );
+		$line = $this->line( $item_id, $product, 1, '0.009346', '0.01' );
+		if ( 'custom' === $how ) {
+			$line['product_id'] = 0;
+		}
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $permission ), $this->refused( $response ) );
+		$item = $this->item( $order_id );
+		$this->assertSame( '9.336449', $this->decimal( $item->get_subtotal() ) );
+		$this->assertSame( '9.336449', $this->decimal( $item->get_total() ) );
+		$this->assertSame( '9.99', $this->gross( $item ) );
+	}
+
+	public function provide_bare(): array {
+		return array(
+			'P3a wc/v3 create, no pos_data' => array( 'wc', Selling_Guard::DISCOUNTS ),
+			'P3b v2 create, no meta_data'   => array( 'v2', Selling_Guard::DISCOUNTS ),
+			'P3c price-only pos_data'       => array( 'price', Selling_Guard::DISCOUNTS ),
+			'P18 custom line, no pos_data'  => array( 'custom', Selling_Guard::CUSTOM_LINES ),
+		);
+	}
+
+	public function test_r1_honest_qty_edit_on_a_line_without_a_reference_is_accepted_at_the_anchored_value(): void {
+		// Arrange.
+		list( $order_id, $item_id, $product ) = $this->bare( 'wc' );
+		$this->deny( self::MONEY );
+
+		// Act and assert: r( r( 9.336449 / 1 ) × 2 ).
+		$this->step( $order_id, $item_id, $product, 2, '18.672898', array(), 'q 2' );
+	}
+
+	public function test_r1_qty_edit_cut_on_a_line_without_a_reference_is_put_back_at_the_anchored_value(): void {
+		// Arrange.
+		list( $order_id, $item_id, $product ) = $this->bare( 'wc' );
+		$this->deny( self::MONEY );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 2, '18.67' ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( '18.672898', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	public function test_n1_p3d_qty_edit_cut_with_no_tax_move_is_put_back_not_a_422(): void {
+		// Arrange: a line without a reference, pushed with no pos_data.
+		list( $order_id, $item_id, $product ) = $this->bare( 'wc' );
+		$this->deny( self::MONEY );
+		$cut = $this->line( $item_id, $product, 1, '0.009346' );
+		unset( $cut['meta_data'] );
+		$first = $this->push( $order_id, array( $cut ) );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $first ) );
+		$this->assertSame( '9.336449', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
+		$cut = $this->line( $item_id, $product, 2, '0.01' );
+		unset( $cut['meta_data'] );
+
+		// Act: the second push, q 1→2 at 0.01.
+		$response = $this->push( $order_id, array( $cut ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( '18.672898', $this->decimal( $this->item( $order_id )->get_subtotal() ) );
 	}
 
 	// ---- Acceptance 5: money inputs are plain decimals. ----

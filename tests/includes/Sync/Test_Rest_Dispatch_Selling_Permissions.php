@@ -1704,8 +1704,8 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '20.00', $this->subtotal( $order_id ) );
 	}
 
-	public function test_selling_tax_status_change_moving_the_ex_tax_subtotal_in_a_tax_inclusive_store_is_not_a_price_change(): void {
-		// Arrange: taxes held, prices and discounts not; the new status moves the ex-tax subtotal.
+	public function test_selling_tax_status_change_moving_the_ex_tax_subtotal_in_a_tax_inclusive_store_is_refused_prices_and_put_back(): void {
+		// Arrange: taxes held, prices and discounts not; the new status moves the ex-tax subtotal, which is a price change.
 		update_option( 'woocommerce_calc_taxes', 'yes' );
 		update_option( 'woocommerce_prices_include_tax', 'yes' );
 		$order_id = $this->make_pos_order( 'pos-open', 2 );
@@ -1721,7 +1721,8 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 
 		// Assert.
 		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( $this->refusal( self::PRICES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( '20.00', $this->subtotal( $order_id ) );
 	}
 
 	public function test_selling_refused_rebound_by_taxes_alone_on_open_sale_replaces_the_line(): void {
