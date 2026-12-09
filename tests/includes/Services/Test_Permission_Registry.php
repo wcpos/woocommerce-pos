@@ -88,6 +88,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 				'edit_users',
 				'list_users',
 				'manage_product_terms',
+				'edit_product_terms',
 				'read_private_shop_coupons',
 				'edit_shop_coupons',
 				'edit_others_shop_coupons',
@@ -142,6 +143,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 			'edit_private_shop_coupons'    => true,
 			'edit_others_shop_coupons'     => true,
 			'manage_product_terms'         => true,
+			'edit_product_terms'           => true,
 			'view_woocommerce_pos_costs'   => true,
 			'view_woocommerce_pos_settings'       => true,
 			'view_woocommerce_pos_health'         => true,
@@ -363,6 +365,15 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 		$this->assertTrue( $rows['use_pos']['administrator_locked'] );
 		$this->assertTrue( $rows['manage_settings']['administrator_locked'] );
 		$this->assertFalse( $rows['reports']['administrator_locked'] );
+	}
+
+	/** The "Manage categories" row carries the category read and edit capabilities, in that order (#2989). */
+	public function test_manage_categories_row_carries_category_read_and_edit(): void {
+		// Act.
+		$rows = array_column( Permission_Registry::access_screen()['rows'], null, 'id' );
+
+		// Assert.
+		$this->assertSame( array( 'manage_product_terms', 'edit_product_terms' ), $rows['manage_categories']['capabilities'] );
 	}
 
 	/** Product and coupon read capabilities are POS prerequisites, not an editable Access row. */

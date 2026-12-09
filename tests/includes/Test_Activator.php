@@ -510,7 +510,79 @@ class Test_Activator extends WP_UnitTestCase {
 			'stock'         => array( 'edit_woocommerce_pos_stock', 'edit_products', 'cashier' ),
 			'drawer'        => array( 'open_woocommerce_pos_drawer', 'manage_woocommerce_pos_cash', 'cashier' ),
 			'expected cash' => array( 'view_woocommerce_pos_expected_cash', 'view_woocommerce_pos_reports', 'shop_manager' ),
+			'category edit' => array( 'edit_product_terms', 'manage_product_terms', 'cashier' ),
 		);
+	}
+
+	/** An upgrade gives category editing to a custom POS role that can read categories. */
+	public function test_category_edit_grant_pos_role_with_manage_product_terms_gains_edit_product_terms(): void {
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		add_role(
+			'wcpos_test_pos_role',
+			'Test POS role',
+			array(
+				'read'                   => true,
+				'access_woocommerce_pos' => true,
+				'manage_product_terms'   => true,
+			)
+		);
+
+		$activator->single_activate( false, false );
+
+		$this->assertTrue( get_role( 'wcpos_test_pos_role' )->has_cap( 'edit_product_terms' ) );
+		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['edit_product_terms'] );
+	}
+
+	/** An upgrade leaves a non-POS role's WooCommerce category setup alone. */
+	public function test_category_edit_grant_non_pos_role_with_manage_product_terms_does_not_gain_edit_product_terms(): void {
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		add_role(
+			'wcpos_test_other_role',
+			'Test other role',
+			array(
+				'read'                 => true,
+				'manage_product_terms' => true,
+			)
+		);
+
+		$activator->single_activate( false, false );
+
+		$this->assertFalse( get_role( 'wcpos_test_other_role' )->has_cap( 'edit_product_terms' ) );
+		$this->assertTrue( get_role( 'wcpos_test_other_role' )->has_cap( 'manage_product_terms' ) );
+		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['edit_product_terms'] );
+	}
+
+	/** A fresh install gives the default roles the same category capabilities as before the POS-only condition. */
+	public function test_category_edit_grant_fresh_install_defaults_unchanged(): void {
+		delete_option( self::ROLE_CAPS_SYNCED_OPTION );
+		delete_option( self::ROLE_CAPS_FINGERPRINT_OPTION );
+		remove_role( 'cashier' );
+
+		( new Activator() )->single_activate( false );
+
+		$actual = array();
+		foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
+			foreach ( array( 'edit_product_terms', 'manage_product_terms' ) as $capability ) {
+				$actual[ $role ][ $capability ] = get_role( $role )->has_cap( $capability );
+			}
+		}
+		$expected = array(
+			'administrator' => array(
+				'edit_product_terms'   => true,
+				'manage_product_terms' => true,
+			),
+			'shop_manager'  => array(
+				'edit_product_terms'   => true,
+				'manage_product_terms' => true,
+			),
+			'cashier'       => array(
+				'edit_product_terms'   => true,
+				'manage_product_terms' => true,
+			),
+		);
+		$this->assertSame( $expected, $actual );
 	}
 
 	/** A grant whose marker could not be written is skipped, so a later removal sticks. */
@@ -652,12 +724,14 @@ class Test_Activator extends WP_UnitTestCase {
 		$expected  = array();
 		foreach ( $new as $capability => $entry ) {
 			foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
-				if ( get_role( $role )->has_cap( $entry['split_from'] ?? 'access_woocommerce_pos' ) ) {
+				$sources = array_merge( array( $entry['split_from'] ?? 'access_woocommerce_pos' ), $entry['requires'] ?? array() );
+				if ( array_filter( $sources, array( get_role( $role ), 'has_cap' ) ) === $sources ) {
 					$expected[] = array( $role, $capability );
 				}
 			}
 		}
 		$this->assertContains( array( 'cashier', 'view_woocommerce_pos_customer_details' ), $expected );
+		$this->assertContains( array( 'cashier', 'edit_product_terms' ), $expected );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
 		$version_check->setAccessible( true );
