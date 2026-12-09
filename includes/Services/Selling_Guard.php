@@ -82,8 +82,10 @@ final class Selling_Guard {
 		$refused = array();
 		$store   = self::store_id( $stored, $create_store );
 		$coupons = ! empty( $forward['coupon_lines'] ) || ( null !== $stored && array() !== $stored->get_coupons() );
-		foreach ( current_user_can( self::PRICES ) && current_user_can( self::DISCOUNTS ) ? array() : (array) ( $forward['line_items'] ?? array() ) as $i => $line ) {
-			$view = self::line_view( $stored, $line, $store );
+		$lines   = current_user_can( self::PRICES ) && current_user_can( self::DISCOUNTS ) ? array() : (array) ( $forward['line_items'] ?? array() );
+		$loc     = $lines && wc_prices_include_tax() ? self::tax_location( $stored, $forward, $create_store ) : array();
+		foreach ( $lines as $i => $line ) {
+			$view = self::line_view( $stored, $line, $store, $loc );
 			$ref  = null !== $view && $view['pid'] > 0 ? self::reference( $view ) : null;
 			if ( null === $view || $view['pid'] <= 0 || ( null === $view['item'] && null === $ref ) ) {
 				continue;
@@ -165,8 +167,9 @@ final class Selling_Guard {
 		}
 		$refused = false;
 		$store   = self::store_id( $stored, $create_store );
+		$loc     = wc_prices_include_tax() ? self::tax_location( $stored, $forward, $create_store ) : array();
 		foreach ( (array) ( $forward['line_items'] ?? array() ) as $i => $line ) {
-			$view = self::line_view( $stored, $line, $store );
+			$view = self::line_view( $stored, $line, $store, $loc );
 			// A new custom item's tax fields come with adding it.
 			if ( null === $view || ( null === $view['item'] && 0 === $view['pid'] ) || ! self::tax_moved( $view, $line ) ) {
 				continue;
@@ -314,9 +317,10 @@ final class Selling_Guard {
 	 * @param \WC_Order|null $stored The stored order.
 	 * @param mixed          $line   Pushed line item.
 	 * @param int            $store  The store the sale is made at (store_id()).
-	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, pos_at: array<int|string>, push: ?array, kept: ?array, store: int}|null
+	 * @param array          $loc    The sale's tax location in a tax-inclusive store (tax_location()), else empty.
+	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, pos_at: array<int|string>, push: ?array, kept: ?array, store: int, loc: array}|null
 	 */
-	private static function line_view( ?\WC_Order $stored, $line, int $store ): ?array {
+	private static function line_view( ?\WC_Order $stored, $line, int $store, array $loc = array() ): ?array {
 		if ( ! is_array( $line ) || self::is_removal( 'line_items', $line ) ) {
 			return null;
 		}
@@ -348,6 +352,7 @@ final class Selling_Guard {
 			'push'    => null,
 			'kept'    => $kept ? Meta_Normalizer::decode_to_array( $kept->value ) : null,
 			'store'   => $store,
+			'loc'     => $loc,
 		);
 		foreach ( (array) ( $line['meta_data'] ?? array() ) as $k => $entry ) {
 			$id = is_array( $entry ) ? ( $entry['id'] ?? null ) : ( is_object( $entry ) ? ( $entry->id ?? null ) : null );
@@ -449,7 +454,9 @@ final class Selling_Guard {
 	}
 
 	/**
-	 * What wc/v3 sets as a new line's subtotal at $price: wc_get_price_excluding_tax() at the pushed quantity (default 1).
+	 * A new line's ex-tax money at $price and the pushed quantity (default 1): in a tax-exclusive store what wc/v3 sets
+	 * (wc_get_price_excluding_tax()); in a tax-inclusive store the gross less its tax at the rates of the sale's tax location,
+	 * as the app takes it off (order-math computeLineItem) and calculate_taxes() puts it back, so the gross stays price × qty.
 	 *
 	 * @param array      $view  Line view.
 	 * @param array      $line  Pushed line.
@@ -457,7 +464,43 @@ final class Selling_Guard {
 	 */
 	private static function new_line_money( array $view, array $line, $price ): ?string {
 		$product = self::product( $view );
-		return null === $product ? null : wc_format_decimal( wc_get_price_excluding_tax( $product, array_combine( array( 'qty', 'price' ), array( is_numeric( $line['quantity'] ?? null ) ? (float) $line['quantity'] : 1, $price ) ) ) );
+		$args    = array_combine( array( 'qty', 'price' ), array( is_numeric( $line['quantity'] ?? null ) ? max( 0.0, (float) $line['quantity'] ) : 1.0, $price ) );
+		if ( null === $product || ! wc_prices_include_tax() || ! $view['loc'] ) {
+			return null === $product ? null : wc_format_decimal( wc_get_price_excluding_tax( $product, $args ) );
+		}
+		list( $class, $status ) = self::tax_refs( $view );
+		$gross                  = max( 0.0, (float) $price ) * $args['qty'];
+		$rates                  = wc_tax_enabled() && 'taxable' === $status ? \WC_Tax::find_rates( array( 'tax_class' => $class ) + $view['loc'] ) : array();
+		return wc_format_decimal( $gross - array_sum( \WC_Tax::calc_tax( $gross, $rates, true ) ) );
+	}
+
+	/**
+	 * The location WooCommerce taxes the saved sale at (get_taxable_location(), so Orders::get_tax_location() and Pro's store
+	 * address apply): the stored order, or on a create a POS order at the till store, with the push's addresses and the tax basis
+	 * judge_taxes() lets through.
+	 *
+	 * @param \WC_Order|null $stored       The stored order; null on create.
+	 * @param array          $forward      The forward payload.
+	 * @param int            $create_store The till store on a create.
+	 */
+	private static function tax_location( ?\WC_Order $stored, array $forward, int $create_store ): array {
+		$probe = null !== $stored ? clone $stored : new \WC_Order();
+		$probe->read_meta_data( true ); // A clone shares its meta objects with the stored order: re-read so the probe's writes stay its own.
+		if ( null === $stored ) {
+			$probe->set_created_via( 'woocommerce-pos' );
+			$probe->update_meta_data( '_pos_store', (string) $create_store );
+		}
+		foreach ( array( 'billing', 'shipping' ) as $type ) {
+			foreach ( array_filter( array_intersect_key( (array) ( $forward[ $type ] ?? array() ), array_flip( array( 'country', 'state', 'postcode', 'city' ) ) ), 'is_scalar' ) as $key => $value ) {
+				$probe->{"set_{$type}_{$key}"}( (string) $value );
+			}
+		}
+		$at = array_filter( (array) ( $forward['meta_data'] ?? array() ), static fn( $entry ) => '_woocommerce_pos_tax_based_on' === Meta_Entry::key( $entry ) );
+		if ( $at ) {
+			$basis = current_user_can( self::TAXES ) ? Meta_Entry::value( end( $at ) ) : ( null !== $stored ? $stored->get_meta( '_woocommerce_pos_tax_based_on' ) : self::store_basis( $create_store ) );
+			$probe->update_meta_data( '_woocommerce_pos_tax_based_on', is_scalar( $basis ) ? (string) $basis : '' );
+		}
+		return $probe->get_taxable_location();
 	}
 
 	/**

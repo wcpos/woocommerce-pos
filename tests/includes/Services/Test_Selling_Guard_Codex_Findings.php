@@ -917,4 +917,106 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
 		$this->assertSame( array( '20.00', '18.00' ), $this->money( $this->only_item( $response ) ) );
 	}
+
+	// ---- G1e: a new line is modelled at the order's tax location (#2986). ----
+
+	/**
+	 * Taxes on, the base country taxed at 10%; with $rate, a second country taxed at $rate where the till store
+	 * taxes its sales (as Pro's store tax address does, on the same filter after the free plugin's).
+	 */
+	private function g1e_location( ?string $rate, bool $inclusive = true ): void {
+		update_option( 'woocommerce_calc_taxes', 'yes' );
+		update_option( 'woocommerce_prices_include_tax', $inclusive ? 'yes' : 'no' );
+		$base  = WC()->countries->get_base_country();
+		$store = 'DE' === $base ? 'FR' : 'DE';
+		foreach ( null === $rate ? array( $base => '10.0000' ) : array( $base => '10.0000', $store => $rate ) as $country => $percent ) {
+			\WC_Tax::_insert_tax_rate(
+				array(
+					'tax_rate_country'  => $country,
+					'tax_rate'          => $percent,
+					'tax_rate_name'     => 'VAT ' . $country,
+					'tax_rate_priority' => 1,
+					'tax_rate_compound' => 0,
+					'tax_rate_shipping' => 1,
+					'tax_rate_order'    => 1,
+					'tax_rate_class'    => '',
+				)
+			);
+		}
+		if ( null !== $rate ) {
+			add_filter(
+				'woocommerce_order_get_tax_location',
+				static function ( $args, $order ) use ( $store ) {
+					return wcpos_is_pos_order( $order ) ? array(
+						'country'  => $store,
+						'state'    => '',
+						'postcode' => '',
+						'city'     => '',
+					) : $args;
+				},
+				20,
+				2
+			);
+		}
+	}
+
+	/** @return array<string, array{0: ?string, 1: string}> Store location rate and the app's honest ex-tax money for 12 gross. */
+	public function g1e_locations(): array {
+		return array(
+			'store at 20%' => array( '20.0000', '10.000000' ),
+			'store at 0%'  => array( '0.0000', '12.000000' ),
+			'base at 10%'  => array( null, '10.909091' ),
+		);
+	}
+
+	/** @dataProvider g1e_locations */
+	public function test_g1e_new_incl_honest_push_at_the_store_location_is_not_refused( ?string $rate, string $honest ): void {
+		// Arrange: a product at 12 gross; the cashier may neither discount nor change prices.
+		$this->g1e_location( $rate );
+		$product = $this->product( '12' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act: the app takes the tax off 12 at the store location's rate.
+		$response = $this->create( $this->g1_line( $product, '12', 1, $honest ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( array( '12.00', '12.00' ), $this->gross( $this->only_item( $response ) ) );
+	}
+
+	/** @dataProvider g1e_locations */
+	public function test_g1e_new_incl_cut_at_the_store_location_is_refused_and_stored_at_the_reference_gross( ?string $rate ): void {
+		// Arrange.
+		$this->g1e_location( $rate );
+		$product = $this->product( '12' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+
+		// Act: the ex-tax money cut to 6.
+		$response = $this->create( $this->g1_line( $product, '12', 1, '6.000000' ) );
+
+		// Assert: refused, and after calculate_totals the line's gross is the reference 12.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $this->refusal( Selling_Guard::DISCOUNTS ) ), $response->get_data()['refused'] ?? array() );
+		$this->assertSame( array( '12.00', '12.00' ), $this->gross( $this->only_item( $response ) ) );
+	}
+
+	public function test_g1e_control_new_excl_at_the_store_location_is_judged_ex_tax(): void {
+		// Arrange: a tax-exclusive store; the store location is taxed at 20%.
+		$this->g1e_location( '20.0000', false );
+		$product = $this->product( '12' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+
+		// Act.
+		$honest = $this->create( $this->g1_line( $product, '12', 1, '12.00' ) );
+
+		// Assert: the money is the price; the tax is added at the store location.
+		$this->assertSame( 201, $honest->get_status(), 'Response: ' . wp_json_encode( $honest->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $honest->get_data() );
+		$item = $this->only_item( $honest );
+		$this->assertSame( array( '12.00', '12.00' ), $this->money( $item ) );
+		$this->assertSame( '2.40', wc_format_decimal( $item->get_total_tax(), 2 ) );
+	}
 }
