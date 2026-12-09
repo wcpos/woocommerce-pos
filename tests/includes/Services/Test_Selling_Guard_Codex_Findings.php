@@ -2584,4 +2584,73 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( array( Selling_Guard::TAXES ), array_column( $judged['refused'], 'permission' ) );
 		$this->assertSame( array( true ), array_column( $judged['refused'], 'kept' ) );
 	}
+
+	// ---- D5: a new line's money may be its model rounded, not a minor unit off (#2986 re-derive at d4a51aab). ----
+
+	/** Create a sale billed at the base (20% inclusive) with one new line of an 11 product, pushed at ex-tax $money; model 9.166667. */
+	private function d5_create( string $money ) {
+		$this->d2_rates();
+		$product = $this->product( '11' );
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+		$line = $this->new_line(
+			$product,
+			'11',
+			'11',
+			null,
+			array(
+				'subtotal' => $money,
+				'total'    => $money,
+			)
+		);
+
+		return $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $line ),
+				'billing'    => array( 'country' => WC()->countries->get_base_country() ),
+				'meta_data'  => $this->uuid_meta(),
+			)
+		);
+	}
+
+	public function test_d5_incl_new_line_one_minor_unit_under_its_model_without_discount_permission_is_refused_at_the_model(): void {
+		// Act: 9.16 against the model's 9.166667, a gross of 10.99 on an 11 item.
+		$response = $this->d5_create( '9.16' );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_item( $response ) ) );
+	}
+
+	public function test_d5_incl_new_line_one_minor_unit_over_its_model_without_price_permission_is_refused_at_the_model(): void {
+		// Act: 9.18 is 1.33 minor units over the model's 9.166667 (one unit over 9.17).
+		$response = $this->d5_create( '9.18' );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::PRICES ), $this->refused( $response ) );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_item( $response ) ) );
+	}
+
+	public function test_d5_incl_new_line_at_its_model_rounded_to_two_decimals_is_not_refused(): void {
+		// Act.
+		$response = $this->d5_create( '9.17' );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( '9.17', wc_format_decimal( $this->only_item( $response )->get_subtotal(), 2 ) );
+	}
+
+	public function test_d5_incl_new_line_at_the_six_decimal_value_the_app_sends_is_not_refused(): void {
+		// Act.
+		$response = $this->d5_create( '9.166667' );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array( '11.00', '11.00' ), $this->gross( $this->only_item( $response ) ) );
+	}
 }

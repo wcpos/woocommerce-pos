@@ -467,9 +467,9 @@ final class Selling_Guard {
 			$model                           = self::stored_money( $view, $line, 'subtotal' );
 			$moved                           = $stored_qty > 0 && $pushed_qty > 0 ? self::cmp( $line['subtotal'], $model ) : null;
 			// At a moved tax location the app takes the tax off the stored gross with its own float maths: the pushed money may be
-			// the model rounded to whole minor units (compared unrounded), no further. With no move it is compared as stored.
-			$off   = null !== $moved && $view['loc'] && self::stored_location( $view ) !== $view['loc'] ? ( (float) $line['subtotal'] - (float) $model ) * 10 ** wc_get_price_decimals() : null;
-			$moved = null === $off ? $moved : ( abs( $off ) <= 0.5 + 1e-6 ? 0 : $off <=> 0 );
+			// the model rounded (self::rounds_to()). With no move it is compared as stored.
+			$off   = null !== $moved && $view['loc'] && self::stored_location( $view ) !== $view['loc'] ? (float) $line['subtotal'] - (float) $model : null;
+			$moved = null === $off ? $moved : ( self::rounds_to( $line['subtotal'], $model ) ? 0 : $off <=> 0 );
 			if ( null !== $moved && 0 !== $moved ) {
 				$needs[ 1 === $moved || $any ? self::PRICES : self::DISCOUNTS ] = true;
 			}
@@ -478,8 +478,8 @@ final class Selling_Guard {
 		$model = null === $view['item'] && null !== $ref && is_numeric( $price ?? $ref[0] ) && ! ( wc_prices_include_tax() && ! current_user_can( self::TAXES ) && self::tax_moved( $view, $line ) ) ? self::new_line_money( $view, $line, $price ?? $ref[0] ) : null;
 		foreach ( null === $model ? array() : ( $coupons ? array( 'subtotal' ) : array( 'subtotal', 'total' ) ) as $field ) {
 			$moved = self::cmp( $line[ $field ] ?? $model, $model );
-			// The app derives a tax-inclusive line's ex-tax money with its own float maths at six decimals: a tie can round one minor unit off WooCommerce's.
-			if ( null !== $moved && 0 !== $moved && ! ( wc_prices_include_tax() && abs( Money::minor( $line[ $field ] ) - Money::minor( $model ) ) <= 1 ) ) {
+			// The app derives a tax-inclusive line's ex-tax money with its own float maths at six decimals: it may be the model rounded (self::rounds_to()).
+			if ( null !== $moved && 0 !== $moved && ! ( wc_prices_include_tax() && self::rounds_to( $line[ $field ], $model ) ) ) {
 				$needs[ 1 === $moved || $any ? self::PRICES : self::DISCOUNTS ] = true;
 			}
 		}
@@ -689,6 +689,16 @@ final class Selling_Guard {
 	 */
 	private static function cmp( $a, $b ): ?int {
 		return is_numeric( $a ) && is_numeric( $b ) ? Money::minor( $a ) <=> Money::minor( $b ) : null;
+	}
+
+	/**
+	 * Whether pushed money is its model rounded to whole minor units, compared unrounded (half a unit either way), and no further.
+	 *
+	 * @param int|string|float $pushed Pushed money.
+	 * @param int|string|float $model  The money the line is judged against.
+	 */
+	private static function rounds_to( $pushed, $model ): bool {
+		return abs( ( (float) $pushed - (float) $model ) * 10 ** wc_get_price_decimals() ) <= 0.5 + 1e-6;
 	}
 
 	/**
