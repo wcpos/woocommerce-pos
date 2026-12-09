@@ -956,6 +956,171 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertFalse( user_can( $direct->ID, 'wcpos_test_denied_cap' ) );
 	}
 
+	/**
+	 * A user's role that names the new capability false denies it: holding POS access directly writes no key of their own.
+	 *
+	 * @return int User ID.
+	 */
+	private function arrange_role_denied_direct_holder(): int {
+		add_role(
+			'wcpos_test_denying_role',
+			'Test denying role',
+			array(
+				'read'                       => true,
+				'wcpos_test_role_denied_cap' => false,
+			)
+		);
+		$user = self::factory()->user->create_and_get( array( 'role' => 'wcpos_test_denying_role' ) );
+		$user->add_cap( 'access_woocommerce_pos' );
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_role_denied_cap' ) );
+		return $user->ID;
+	}
+
+	/** A role-level denial of the new capability beats the direct-user grant. */
+	public function test_direct_grant_role_level_denial_of_the_new_capability_stays_denied(): void {
+		// Arrange.
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$user_id = $this->arrange_role_denied_direct_holder();
+
+		// Act.
+		$activator->single_activate( false, false );
+
+		// Assert.
+		$this->assertArrayNotHasKey( 'wcpos_test_role_denied_cap', self::own_caps( $user_id ) );
+		$this->assertFalse( user_can( $user_id, 'wcpos_test_role_denied_cap' ) );
+	}
+
+	/** The lock loser and the lock winner agree on a role-level denial of the new capability. */
+	public function test_upgrade_lock_loser_and_winner_agree_on_a_role_level_denial(): void {
+		// Arrange.
+		remove_all_actions( 'init' );
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$user_id = $this->arrange_role_denied_direct_holder();
+		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
+		update_option( self::DB_VERSION_OPTION, '1.10.0' );
+		update_option( self::DB_UPGRADE_LOCK_OPTION, time(), false );
+
+		// Act 1: the loser.
+		$this->invoke_version_check( $activator );
+		$loser = user_can( $user_id, 'wcpos_test_role_denied_cap' );
+
+		// Act 2: the winner.
+		delete_option( self::DB_UPGRADE_LOCK_OPTION );
+		$this->invoke_version_check( $activator );
+		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
+
+		// Assert.
+		$this->assertFalse( $loser );
+		$this->assertArrayNotHasKey( 'wcpos_test_role_denied_cap', self::own_caps( $user_id ) );
+		$this->assertFalse( user_can( $user_id, 'wcpos_test_role_denied_cap' ) );
+	}
+
+	/** A source-holding role that names the new capability false keeps the denial through the role grant. */
+	public function test_role_grant_keeps_a_role_level_denial_of_the_new_capability(): void {
+		// Arrange.
+		$activator = new Activator();
+		$activator->single_activate( false );
+		$cashier = self::factory()->user->create( array( 'role' => 'cashier' ) );
+		get_role( 'cashier' )->add_cap( 'wcpos_test_cashier_denied_cap', false );
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_cashier_denied_cap' ) );
+
+		// Act.
+		$activator->single_activate( false, false );
+
+		// Assert.
+		$this->assertSame( false, get_role( 'cashier' )->capabilities['wcpos_test_cashier_denied_cap'] ?? null );
+		$this->assertFalse( user_can( $cashier, 'wcpos_test_cashier_denied_cap' ) );
+	}
+
+	/**
+	 * A marker-less site (a real upgrade into the marker) that loses the lock shows only capabilities
+	 * introduced at or after the baseline: an older one a user lacks, such as manage_woocommerce_pos, stays withheld.
+	 */
+	public function test_upgrade_lock_loser_on_a_marker_less_site_overlays_no_capability_older_than_the_baseline(): void {
+		// Arrange.
+		remove_all_actions( 'init' );
+		$activator = new Activator();
+		$new       = array_keys( $this->arrange_two_point_zero_install( $activator ) );
+		$cashier   = self::factory()->user->create( array( 'role' => 'cashier' ) );
+		$direct    = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$direct->add_cap( 'access_woocommerce_pos' );
+		update_option( self::DB_UPGRADE_LOCK_OPTION, time(), false );
+		$before = array(
+			$cashier    => self::effective_caps( $cashier ),
+			$direct->ID => self::effective_caps( $direct->ID ),
+		);
+
+		// Act.
+		$this->invoke_version_check( $activator );
+
+		// Assert: whatever the overlay adds is a pending capability, never an older one.
+		foreach ( $before as $user_id => $held ) {
+			$added = array_values( array_diff( self::effective_caps( $user_id ), $held ) );
+			$this->assertSame( array(), array_values( array_diff( $added, $new ) ), (string) $user_id );
+			$this->assertContains( 'void_woocommerce_pos_sales', $added, (string) $user_id );
+			$this->assertFalse( user_can( $user_id, 'manage_woocommerce_pos' ), (string) $user_id );
+		}
+	}
+
+	/**
+	 * Capabilities a user holds after every user_has_cap filter, for any check.
+	 *
+	 * @param int $user_id User ID.
+	 * @return string[]
+	 */
+	private static function effective_caps( int $user_id ): array {
+		$user = new \WP_User( $user_id );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core filter, read as WP_User::has_cap() does.
+		return array_keys( array_filter( apply_filters( 'user_has_cap', $user->allcaps, array(), array(), $user ) ) );
+	}
+
+	/** A direct holder of an entry's source who lacks one of its required capabilities gets no grant. */
+	public function test_direct_grant_holder_missing_a_required_capability_gets_nothing(): void {
+		// Arrange: edit_product_terms splits from manage_product_terms and requires access_woocommerce_pos.
+		$activator = new Activator();
+		$this->arrange_two_point_one_install( $activator );
+		$missing = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$missing->add_cap( 'manage_product_terms' );
+		$holder = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$holder->add_cap( 'manage_product_terms' );
+		$holder->add_cap( 'access_woocommerce_pos' );
+
+		// Act.
+		$activator->single_activate( false, false );
+
+		// Assert.
+		$this->assertArrayNotHasKey( 'edit_product_terms', self::own_caps( $missing->ID ) );
+		$this->assertFalse( user_can( $missing->ID, 'edit_product_terms' ) );
+		$this->assertSame( true, self::own_caps( $holder->ID )['edit_product_terms'] ?? null );
+	}
+
+	/** A direct holder whose role already gives the new capability gets no key of their own, so a role change still takes effect. */
+	public function test_direct_grant_holder_whose_role_gives_the_capability_gets_no_own_key(): void {
+		// Arrange.
+		$activator = new Activator();
+		$activator->single_activate( false );
+		add_role(
+			'wcpos_test_granting_role',
+			'Test granting role',
+			array(
+				'read'                     => true,
+				'wcpos_test_role_held_cap' => true,
+			)
+		);
+		$user = self::factory()->user->create_and_get( array( 'role' => 'wcpos_test_granting_role' ) );
+		$user->add_cap( 'access_woocommerce_pos' );
+		Permission_Registry::add_test_entry( array( 'capability' => 'wcpos_test_role_held_cap' ) );
+
+		// Act.
+		$activator->single_activate( false, false );
+
+		// Assert.
+		$this->assertArrayNotHasKey( 'wcpos_test_role_held_cap', self::own_caps( $user->ID ) );
+		$this->assertTrue( user_can( $user->ID, 'wcpos_test_role_held_cap' ) );
+	}
+
 	/** The request that wins the lock grants for real and adds no overlay, so a removal in the same request holds. */
 	public function test_upgrade_lock_winner_registers_no_overlay(): void {
 		// Arrange.

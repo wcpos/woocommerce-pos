@@ -1404,7 +1404,7 @@ class Activator {
 	}
 
 	/**
-	 * Role rule: the role holds the source and every required capability, and not the capability.
+	 * Role rule: the role holds the source and every required capability, and has no key for the capability (a denial stays).
 	 *
 	 * @param \WP_Role $role  Role.
 	 * @param array    $entry Permission registry entry.
@@ -1413,12 +1413,12 @@ class Activator {
 		$requires = $entry['requires'] ?? array();
 		return array_filter( $requires, array( $role, 'has_cap' ) ) === $requires
 			&& $role->has_cap( $entry['split_from'] ?? 'access_woocommerce_pos' )
-			&& ! $role->has_cap( $entry['capability'] );
+			&& ! array_key_exists( $entry['capability'], $role->capabilities );
 	}
 
 	/**
-	 * Direct rule: own caps hold the source and no key for the capability (a denial stays), every
-	 * required cap is held, and no role gives it. Arrays only, so user_has_cap can call it.
+	 * Direct rule: own caps hold the source, every required cap is held, and neither the user nor a
+	 * role has a key for the capability (a denial stays). Arrays only, so user_has_cap can call it.
 	 *
 	 * @param array $own     The user's own capabilities on this site (WP_User::$caps).
 	 * @param array $allcaps The user's capabilities from roles and their own.
@@ -1431,8 +1431,7 @@ class Activator {
 			}
 		}
 		return ! empty( $own[ $entry['split_from'] ?? 'access_woocommerce_pos' ] )
-			&& ! array_key_exists( $entry['capability'], $own )
-			&& empty( $allcaps[ $entry['capability'] ] );
+			&& ! array_key_exists( $entry['capability'], $allcaps );
 	}
 
 	/**
@@ -1461,6 +1460,8 @@ class Activator {
 	 * Show a request that lost the upgrade lock the pending grant, in memory only: each introduced
 	 * capability not in the marker as read now, given through user_has_cap by the same two rules as
 	 * grant_introduced_capabilities(). A marked capability, or one with any value set, is left alone.
+	 * Per site: another blog's capabilities pass through. While the marker write keeps failing, every
+	 * lock-losing request is shown the pending grants (in memory only).
 	 */
 	private static function overlay_pending_grants(): void {
 		$marker  = (array) ( ( (array) get_option( 'woocommerce_pos_role_caps_synced', array() ) )['_introduced'] ?? array() );
@@ -1470,10 +1471,11 @@ class Activator {
 				$pending[] = $entry;
 			}
 		}
+		$blog_id = get_current_blog_id();
 		add_filter(
 			'user_has_cap',
-			static function ( $allcaps, $caps, $args, $user ) use ( $pending ) {
-				if ( ! \is_array( $allcaps ) || ! $user instanceof \WP_User ) {
+			static function ( $allcaps, $caps, $args, $user ) use ( $pending, $blog_id ) {
+				if ( ! \is_array( $allcaps ) || ! $user instanceof \WP_User || get_current_blog_id() !== $blog_id ) {
 					return $allcaps;
 				}
 				foreach ( $pending as $entry ) {
