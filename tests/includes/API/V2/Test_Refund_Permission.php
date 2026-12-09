@@ -305,7 +305,7 @@ class Test_Refund_Permission extends WCPOS_REST_Unit_Test_Case {
 		$this->deny( Sale_Action_Guard::REFUND );
 
 		// Act.
-		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/receipts/' . $order->get_id() ) );
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/receipts/' . $order->get_id() ) );
 
 		// Assert.
 		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
