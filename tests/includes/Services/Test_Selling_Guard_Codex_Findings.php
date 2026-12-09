@@ -930,7 +930,10 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		update_option( 'woocommerce_prices_include_tax', $inclusive ? 'yes' : 'no' );
 		$base  = WC()->countries->get_base_country();
 		$store = 'DE' === $base ? 'FR' : 'DE';
-		foreach ( null === $rate ? array( $base => '10.0000' ) : array( $base => '10.0000', $store => $rate ) as $country => $percent ) {
+		foreach ( null === $rate ? array( $base => '10.0000' ) : array(
+			$base => '10.0000',
+			$store => $rate,
+		) as $country => $percent ) {
 			\WC_Tax::_insert_tax_rate(
 				array(
 					'tax_rate_country'  => $country,
@@ -1055,7 +1058,18 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->deny( Selling_Guard::TAXES );
 
 		// Act: the pos_data is replaced by one without tax_status; price and money unchanged.
-		$response = $this->push_line( $order_id, 'line_items', $this->c1_line( $item_id, $product, array( 'price' => '10', 'regular_price' => '10' ) ) );
+		$response = $this->push_line(
+			$order_id,
+			'line_items',
+			$this->c1_line(
+				$item_id,
+				$product,
+				array(
+					'price' => '10',
+					'regular_price' => '10',
+				)
+			)
+		);
 
 		// Assert: refused, and the line stays untaxed with its override.
 		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
@@ -1072,7 +1086,18 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		list( $order_id, $item_id ) = $this->open_sale( $product, 1, 'none' );
 
 		// Act.
-		$response = $this->push_line( $order_id, 'line_items', $this->c1_line( $item_id, $product, array( 'price' => '10', 'regular_price' => '10' ) ) );
+		$response = $this->push_line(
+			$order_id,
+			'line_items',
+			$this->c1_line(
+				$item_id,
+				$product,
+				array(
+					'price' => '10',
+					'regular_price' => '10',
+				)
+			)
+		);
 
 		// Assert: the line falls back to the catalogue's taxable status.
 		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
@@ -1088,7 +1113,18 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->deny( Selling_Guard::TAXES );
 
 		// Act.
-		$response = $this->push_line( $order_id, 'line_items', $this->c1_line( $item_id, $product, array( 'price' => '10', 'regular_price' => '10' ) ) );
+		$response = $this->push_line(
+			$order_id,
+			'line_items',
+			$this->c1_line(
+				$item_id,
+				$product,
+				array(
+					'price' => '10',
+					'regular_price' => '10',
+				)
+			)
+		);
 
 		// Assert: nothing moves.
 		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
@@ -1133,7 +1169,18 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$product                    = $this->product();
 		list( $order_id, $item_id ) = $this->open_sale( $product, 1, 'none' );
 		$this->deny( Selling_Guard::TAXES );
-		$forward = array( 'line_items' => array( $this->c1_line( $item_id, $product, array( 'price' => '10', 'regular_price' => '10' ) ) ) );
+		$forward = array(
+			'line_items' => array(
+				$this->c1_line(
+					$item_id,
+					$product,
+					array(
+						'price' => '10',
+						'regular_price' => '10',
+					)
+				),
+			),
+		);
 
 		// Act.
 		$judged = Selling_Guard::judge_taxes( wc_get_order( $order_id ), $forward, true );
@@ -1148,7 +1195,10 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 	/** Standard 10%; `reduced-rate` taxed at 5%; `zero-rate` taxed at 0%. */
 	private function c2_classes( bool $inclusive ): void {
 		$this->ten_percent_tax( $inclusive );
-		foreach ( array( 'reduced-rate' => array( 'Reduced rate', '5.0000' ), 'zero-rate' => array( 'Zero rate', '0.0000' ) ) as $slug => $class ) {
+		foreach ( array(
+			'reduced-rate' => array( 'Reduced rate', '5.0000' ),
+			'zero-rate' => array( 'Zero rate', '0.0000' ),
+		) as $slug => $class ) {
 			if ( ! in_array( $slug, \WC_Tax::get_tax_class_slugs(), true ) ) {
 				\WC_Tax::create_tax_class( $class[0] );
 			}
@@ -1243,7 +1293,29 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->deny( Selling_Guard::DISCOUNTS );
 
 		// Act.
-		$response = $this->create( $this->g1_line( $product, '12', 1, '10.000000', null, array( 'meta_data' => array( array( 'key' => '_woocommerce_pos_data', 'value' => wp_json_encode( array( 'price' => '9', 'regular_price' => '12', 'tax_status' => 'taxable' ) ) ) ) ) ) );
+		$response = $this->create(
+			$this->g1_line(
+				$product,
+				'12',
+				1,
+				'10.000000',
+				null,
+				array(
+					'meta_data' => array(
+						array(
+							'key' => '_woocommerce_pos_data',
+							'value' => wp_json_encode(
+								array(
+									'price' => '9',
+									'regular_price' => '12',
+									'tax_status' => 'taxable',
+								)
+							),
+						),
+					),
+				)
+			)
+		);
 
 		// Assert.
 		$this->assertSame( 201, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
