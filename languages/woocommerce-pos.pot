@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-10T15:12:09+00:00\n"
+"POT-Creation-Date: 2026-12-10T17:50:55+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -1172,27 +1172,27 @@ msgid "Sorry, you cannot access registers."
 msgstr ""
 
 #: includes/API/V2/Registers_Controller.php:93
-#: includes/API/V2/Registers_Controller.php:179
+#: includes/API/V2/Registers_Controller.php:180
 msgid "More registers need WCPOS Pro."
 msgstr ""
 
-#: includes/API/V2/Registers_Controller.php:189
+#: includes/API/V2/Registers_Controller.php:190
 msgid "Close the register session before retiring it."
 msgstr ""
 
 #. translators: %s: register field name.
-#: includes/API/V2/Registers_Controller.php:506
+#: includes/API/V2/Registers_Controller.php:510
 #, php-format
 msgid "Invalid register field: %s."
 msgstr ""
 
-#: includes/API/V2/Registers_Controller.php:511
+#: includes/API/V2/Registers_Controller.php:515
 #: includes/Services/Report_Scope_Resolver.php:64
 #: includes/Services/Report_Scope_Resolver.php:67
 msgid "Register not found."
 msgstr ""
 
-#: includes/API/V2/Registers_Controller.php:516
+#: includes/API/V2/Registers_Controller.php:520
 msgid "Register could not be saved."
 msgstr ""
 
@@ -3271,8 +3271,8 @@ msgstr ""
 #. translators: Fiscal receipt label for the till (register) that rang the sale.
 #: includes/Services/Receipt_Data_Schema.php:1127
 #: includes/Services/Receipt_I18n_Labels.php:297
-#: includes/Services/Register_Store.php:145
-#: includes/Services/Register_Store.php:299
+#: includes/Services/Register_Store.php:149
+#: includes/Services/Register_Store.php:303
 #: includes/Services/Reports_Registry.php:189
 #: includes/Services/Report_Scope_Resolver.php:94
 msgid "Register"
