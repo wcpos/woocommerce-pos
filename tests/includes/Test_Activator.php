@@ -319,7 +319,7 @@ class Test_Activator extends WP_UnitTestCase {
 			$this->assertTrue( get_role( $role )->has_cap( 'wcpos_test_new_cap' ), $role );
 		}
 		$this->assertFalse( get_role( 'wcpos_test_other_role' )->has_cap( 'wcpos_test_new_cap' ) );
-		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['wcpos_test_new_cap'] );
+		$this->assertSame( '2.1.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['wcpos_test_new_cap'] );
 	}
 
 	/** A later upgrade preserves an owner's removal of an introduced permission. */
@@ -415,7 +415,7 @@ class Test_Activator extends WP_UnitTestCase {
 		foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
 			$this->assertTrue( get_role( $role )->has_cap( 'view_woocommerce_pos_costs' ), $role );
 		}
-		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['view_woocommerce_pos_costs'] );
+		$this->assertSame( '2.1.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['view_woocommerce_pos_costs'] );
 		get_role( 'cashier' )->remove_cap( 'view_woocommerce_pos_costs' );
 		update_option( self::ROLE_CAPS_FINGERPRINT_OPTION, 'stale' );
 
@@ -443,7 +443,7 @@ class Test_Activator extends WP_UnitTestCase {
 			foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
 				$this->assertSame( true, get_role( $role )->has_cap( $capability ), $role . ': ' . $capability );
 			}
-			$this->assertSame( '2.2.0', $marker[ $capability ] );
+			$this->assertSame( '2.1.0', $marker[ $capability ] );
 		}
 	}
 
@@ -472,7 +472,7 @@ class Test_Activator extends WP_UnitTestCase {
 			foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
 				$this->assertSame( true, get_role( $role )->has_cap( $capability ), $role . ': ' . $capability );
 			}
-			$this->assertSame( '2.2.0', $marker[ $capability ] );
+			$this->assertSame( '2.1.0', $marker[ $capability ] );
 		}
 	}
 
@@ -497,7 +497,7 @@ class Test_Activator extends WP_UnitTestCase {
 		foreach ( array_diff( array( 'administrator', 'shop_manager', 'cashier' ), array( $restricted ) ) as $role ) {
 			$this->assertSame( true, get_role( $role )->has_cap( $capability ), $role . ': ' . $capability );
 		}
-		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'][ $capability ] );
+		$this->assertSame( '2.1.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'][ $capability ] );
 	}
 
 	/**
@@ -531,7 +531,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$activator->single_activate( false, false );
 
 		$this->assertTrue( get_role( 'wcpos_test_pos_role' )->has_cap( 'edit_product_terms' ) );
-		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['edit_product_terms'] );
+		$this->assertSame( '2.1.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['edit_product_terms'] );
 	}
 
 	/** An upgrade leaves a non-POS role's WooCommerce category setup alone. */
@@ -551,7 +551,7 @@ class Test_Activator extends WP_UnitTestCase {
 
 		$this->assertFalse( get_role( 'wcpos_test_other_role' )->has_cap( 'edit_product_terms' ) );
 		$this->assertTrue( get_role( 'wcpos_test_other_role' )->has_cap( 'manage_product_terms' ) );
-		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['edit_product_terms'] );
+		$this->assertSame( '2.1.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['edit_product_terms'] );
 	}
 
 	/** A fresh install gives the default roles the same category capabilities as before the POS-only condition. */
@@ -659,10 +659,10 @@ class Test_Activator extends WP_UnitTestCase {
 		foreach ( array( 'administrator', 'shop_manager', 'cashier' ) as $role ) {
 			$this->assertTrue( get_role( $role )->has_cap( 'view_woocommerce_pos_costs' ), $role );
 		}
-		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['view_woocommerce_pos_costs'] );
+		$this->assertSame( '2.1.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['view_woocommerce_pos_costs'] );
 	}
 
-	/** A user granted POS access directly, not through a role, gets the 2.2.0 action rows on their own capabilities. */
+	/** A user granted POS access directly, not through a role, gets the 2.1.0 action rows on their own capabilities. */
 	public function test_direct_grant_upgrade_from_two_point_one_grants_new_action_rows_to_the_user(): void {
 		// Arrange.
 		$activator = new Activator();
@@ -691,7 +691,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$marker = get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced'];
 		foreach ( $capabilities as $capability ) {
 			$this->assertSame( true, $own[ $capability ] ?? null, $capability );
-			$this->assertSame( '2.2.0', $marker[ $capability ] );
+			$this->assertSame( '2.1.0', $marker[ $capability ] );
 		}
 	}
 
@@ -720,7 +720,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertFalse( user_can( $none, 'wcpos_test_direct_cap' ) );
 		$this->assertArrayNotHasKey( 'wcpos_test_direct_cap', self::own_caps( $denied->ID ) );
 		$this->assertFalse( user_can( $denied->ID, 'wcpos_test_direct_cap' ) );
-		$this->assertSame( '2.2.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['wcpos_test_direct_cap'] );
+		$this->assertSame( '2.1.0', get_option( self::ROLE_CAPS_SYNCED_OPTION )['_introduced']['wcpos_test_direct_cap'] );
 	}
 
 	/** A capability an admin removes from a directly granted user stays removed on the next upgrade. */
@@ -1229,14 +1229,14 @@ class Test_Activator extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A 2.1 site: roles synced, with no grants or markers yet for the 2.2.0 capabilities.
+	 * A 2.0 site: roles synced, with no grants or markers yet for the 2.1.0 capabilities.
 	 *
 	 * @param Activator $activator Activator.
 	 */
 	private function arrange_two_point_one_install( Activator $activator ): void {
 		$activator->single_activate( false );
 		$synced = get_option( self::ROLE_CAPS_SYNCED_OPTION );
-		$new_caps = array_keys( $synced['_introduced'], '2.2.0', true );
+		$new_caps = array_keys( $synced['_introduced'], '2.1.0', true );
 		foreach ( $new_caps as $capability ) {
 			unset( $synced['_introduced'][ $capability ] );
 		}
