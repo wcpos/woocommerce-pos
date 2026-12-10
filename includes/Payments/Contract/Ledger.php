@@ -1425,6 +1425,56 @@ class Ledger {
 	}
 
 	/**
+	 * Return one WooCommerce refund across legs, in the order given, under the order lock against a fresh read.
+	 * Stops at the first refused leg. When that is the first leg nothing moved, and its error is the answer (the
+	 * caller lets WooCommerce delete the refund); after a returned leg the money stands and the rest is owed.
+	 *
+	 * @param WC_Order $order     Parent order.
+	 * @param int      $refund_id WooCommerce refund ID.
+	 * @param array    $legs      Legs, each `payment_id` and `amount`; any other key passes through to its outcome.
+	 * @return array|WP_Error `returned`: legs with the allocation's `status` (succeeded|pending), `provider_ref` and
+	 *                        `recorded_amount` (what the handler recorded, which may differ from the requested `amount`);
+	 *                        `failed`: the refused leg with its `error` message, or null; `skipped`: legs never
+	 *                        attempted. WP_Error: the lock, or the first leg, was refused.
+	 */
+	public function refund_legs( WC_Order $order, int $refund_id, array $legs ) {
+		return Order_Lock::instance()->with_fresh_order(
+			$order,
+			function () use ( $order, $refund_id, $legs ) {
+				$legs     = array_values( $legs );
+				$returned = array();
+				foreach ( $legs as $index => $leg ) {
+					$row = $this->refund( $order, (string) $leg['payment_id'], $refund_id, (string) $leg['amount'] );
+					if ( is_wp_error( $row ) ) {
+						if ( array() === $returned ) {
+							return $row;
+						}
+						$leg['error'] = $row->get_error_message();
+						return array(
+							'returned' => $returned,
+							'failed'   => $leg,
+							'skipped'  => array_slice( $legs, $index + 1 ),
+						);
+					}
+					foreach ( $row['refunds'] ?? array() as $allocation ) {
+						if ( (int) $allocation['id'] === $refund_id ) {
+							$leg['status']          = (string) $allocation['status'];
+							$leg['provider_ref']    = $allocation['provider_ref'] ?? null;
+							$leg['recorded_amount'] = (string) $allocation['amount']; // A handler may record other than `amount`.
+						}
+					}
+					$returned[] = $leg;
+				}
+				return array(
+					'returned' => $returned,
+					'failed'   => null,
+					'skipped'  => array(),
+				);
+			}
+		);
+	}
+
+	/**
 	 * A refund whose answer storage does not hold, marked for a human in one log line and one order note (a comment
 	 * row, written by its own query). Sent (the provider was, or may have been, asked): the reservation is written
 	 * again in case the failed write took it, and the stored row is the answer, never an error (Pro's hook would throw

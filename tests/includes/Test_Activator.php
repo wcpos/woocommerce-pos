@@ -42,6 +42,18 @@ class Test_Activator extends WP_UnitTestCase {
 	private const ROLE_CAPS_SYNCED_OPTION = 'woocommerce_pos_role_caps_synced';
 
 	/**
+	 * Latch of the update plan the plan tests register, as Pro registers its own.
+	 */
+	private const PLAN_LATCH_OPTION = 'wcpos_test_plan_db_version';
+
+	/**
+	 * Update files written by the plan tests, removed in tearDown.
+	 *
+	 * @var string[]
+	 */
+	private $plan_files = array();
+
+	/**
 	 * Reset options and hooks before each test.
 	 */
 	public function setUp(): void {
@@ -79,6 +91,14 @@ class Test_Activator extends WP_UnitTestCase {
 		remove_all_actions( 'init' );
 		remove_all_actions( 'woocommerce_init' );
 		remove_all_actions( 'shutdown' );
+		$plans = new \ReflectionProperty( Activator::class, 'update_plans' );
+		wcpos_tests_reflection_access( $plans );
+		$plans->setValue( null, array() );
+		delete_option( self::PLAN_LATCH_OPTION );
+		foreach ( $this->plan_files as $file ) {
+			wp_delete_file( $file );
+		}
+		unset( $GLOBALS['wcpos_test_plan_runs'] );
 		unset( $GLOBALS['wp_user_roles'] );
 		global $wp_roles;
 		$wp_roles = new \WP_Roles(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restoring role state after capability tests.
@@ -708,6 +728,356 @@ class Test_Activator extends WP_UnitTestCase {
 		$failures = array_values( array_filter( $logged, static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS database upgrade failed: Simulated third-party fatal' ) ) );
 		$this->assertCount( 1, $failures );
 		$this->assertStringContainsString( '"exception":"Error"', $failures[0] );
+	}
+
+	/**
+	 * With no update plan registered, an upgrade's observable sequence is the one Free has always
+	 * had: latch stamped and lock taken at version_check, one woocommerce_init callback and one
+	 * shutdown safety net, then the migration finishes before the lock is released and the safety
+	 * net is removed.
+	 *
+	 * @covers ::version_check
+	 */
+	public function test_upgrade_with_no_update_plan_keeps_its_sequence(): void {
+		update_option( self::DB_VERSION_OPTION, '2.0.0' );
+		delete_option( \WCPOS\WooCommercePOS\Services\Receipt_Snapshot_Cleanup::OPTION );
+
+		$activator     = new Activator();
+		$reflection    = new ReflectionClass( $activator );
+		$version_check = $reflection->getMethod( 'version_check' );
+		wcpos_tests_reflection_access( $version_check );
+		$version_check->invoke( $activator );
+
+		global $wp_filter;
+		$this->assertSame( \WCPOS\WooCommercePOS\VERSION, get_option( self::DB_VERSION_OPTION ) );
+		$this->assertGreaterThan( 0, (int) get_option( self::DB_UPGRADE_LOCK_OPTION, 0 ) );
+		$this->assertCount( 1, $wp_filter['woocommerce_init']->callbacks[10] );
+		$this->assertCount( 1, $wp_filter['shutdown']->callbacks[10] );
+
+		$events = array();
+		$record = static function ( string $option ) use ( &$events ): void {
+			if ( in_array( $option, array( \WCPOS\WooCommercePOS\Services\Receipt_Snapshot_Cleanup::OPTION, self::DB_UPGRADE_LOCK_OPTION, self::DB_VERSION_OPTION ), true ) ) {
+				$events[] = current_action() . ':' . $option;
+			}
+		};
+		add_action( 'added_option', $record );
+		add_action( 'updated_option', $record );
+		add_action( 'deleted_option', $record );
+		try {
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+		} finally {
+			remove_action( 'added_option', $record );
+			remove_action( 'updated_option', $record );
+			remove_action( 'deleted_option', $record );
+		}
+
+		$this->assertSame(
+			array(
+				'added_option:' . \WCPOS\WooCommercePOS\Services\Receipt_Snapshot_Cleanup::OPTION,
+				'deleted_option:' . self::DB_UPGRADE_LOCK_OPTION,
+			),
+			$events
+		);
+		$this->assertSame( \WCPOS\WooCommercePOS\VERSION, get_option( self::DB_VERSION_OPTION ) );
+		$this->assertFalse( has_action( 'shutdown' ) );
+	}
+
+	/**
+	 * A registered plan runs at woocommerce_init after Free's own upgrade finished, inside Free's
+	 * lock, only the files between its latch and its version, and its latch is stamped after.
+	 *
+	 * @covers ::register_update_plan
+	 * @covers ::version_check
+	 */
+	public function test_registered_update_plan_runs_after_free_upgrade_inside_the_lock(): void {
+		update_option( self::DB_VERSION_OPTION, '2.0.0' );
+		delete_option( \WCPOS\WooCommercePOS\Services\Receipt_Snapshot_Cleanup::OPTION );
+		update_option( self::PLAN_LATCH_OPTION, '1.0.0' );
+		Activator::register_update_plan(
+			self::PLAN_LATCH_OPTION,
+			'2.0.0',
+			array(
+				'1.0.0' => $this->plan_file( '1.0.0' ),
+				'1.5.0' => $this->plan_file( '1.5.0' ),
+				'2.0.0' => $this->plan_file( '2.0.0' ),
+				'2.1.0' => $this->plan_file( '2.1.0' ),
+			)
+		);
+
+		$this->run_version_check();
+		$this->assertArrayNotHasKey( 'wcpos_test_plan_runs', $GLOBALS );
+
+		do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+
+		$this->assertSame(
+			array(
+				array( '1.5.0', 'pending', true ),
+				array( '2.0.0', 'pending', true ),
+			),
+			$GLOBALS['wcpos_test_plan_runs']
+		);
+		$this->assertSame( '2.0.0', get_option( self::PLAN_LATCH_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+	}
+
+	/**
+	 * Unlike Free's own latch, a plan's latch is not stamped before its files run: a request that
+	 * never reaches woocommerce_init leaves it due for the next one.
+	 *
+	 * @covers ::register_update_plan
+	 * @covers ::version_check
+	 */
+	public function test_update_plan_latch_is_stamped_only_after_its_files_ran(): void {
+		update_option( self::DB_VERSION_OPTION, '2.0.0' );
+		update_option( self::PLAN_LATCH_OPTION, '1.0.0' );
+		Activator::register_update_plan( self::PLAN_LATCH_OPTION, '2.0.0', array( '2.0.0' => $this->plan_file( '2.0.0' ) ) );
+
+		$this->run_version_check();
+		$this->assertSame( \WCPOS\WooCommercePOS\VERSION, get_option( self::DB_VERSION_OPTION ) );
+		$this->assertSame( '1.0.0', get_option( self::PLAN_LATCH_OPTION ) );
+
+		do_action( 'shutdown' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress lifecycle.
+
+		$this->assertArrayNotHasKey( 'wcpos_test_plan_runs', $GLOBALS );
+		$this->assertSame( '1.0.0', get_option( self::PLAN_LATCH_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+	}
+
+	/**
+	 * A plan file that throws leaves the plan's latch unstamped and is logged; Free's own latch,
+	 * already upgraded, is not put back, and the lock is released.
+	 *
+	 * @covers ::register_update_plan
+	 * @covers ::version_check
+	 */
+	public function test_throwing_update_plan_stays_unstamped_and_logs(): void {
+		update_option( self::DB_VERSION_OPTION, '2.0.0' );
+		update_option( self::PLAN_LATCH_OPTION, '1.0.0' );
+		Activator::register_update_plan(
+			self::PLAN_LATCH_OPTION,
+			'2.0.0',
+			array(
+				'1.5.0' => $this->plan_file( '1.5.0' ),
+				'2.0.0' => $this->plan_file( '2.0.0', "throw new \\Error( 'Simulated plan failure' );" ),
+			)
+		);
+		$this->run_version_check();
+
+		$logged = $this->capture_log(
+			static function (): void {
+				do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+			}
+		);
+
+		$this->assertSame( array( '1.5.0', '2.0.0' ), array_column( $GLOBALS['wcpos_test_plan_runs'], 0 ) );
+		$this->assertSame( '1.0.0', get_option( self::PLAN_LATCH_OPTION ) );
+		$this->assertSame( \WCPOS\WooCommercePOS\VERSION, get_option( self::DB_VERSION_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+		$failures = array_values( array_filter( $logged, static fn( string $m ): bool => false !== strpos( $m, 'Simulated plan failure' ) ) );
+		$this->assertCount( 1, $failures );
+		$this->assertStringContainsString( self::PLAN_LATCH_OPTION, $failures[0] );
+		$this->assertStringContainsString( '"exception":"Error"', $failures[0] );
+		$this->assertCount( 0, array_filter( $logged, static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS database upgrade failed' ) ) );
+	}
+
+	/**
+	 * A registered file that is missing leaves the plan due and is logged, instead of an include
+	 * warning followed by a stamp that would skip the migration for good.
+	 *
+	 * @covers ::register_update_plan
+	 * @covers ::version_check
+	 */
+	public function test_update_plan_with_a_missing_file_stays_unstamped_and_logs(): void {
+		update_option( self::DB_VERSION_OPTION, '2.0.0' );
+		update_option( self::PLAN_LATCH_OPTION, '1.0.0' );
+		Activator::register_update_plan(
+			self::PLAN_LATCH_OPTION,
+			'2.0.0',
+			array(
+				'1.5.0' => $this->plan_file( '1.5.0' ),
+				'2.0.0' => get_temp_dir() . 'wcpos-test-plan-missing.php',
+			)
+		);
+		$this->run_version_check();
+
+		$logged = $this->capture_log(
+			static function (): void {
+				do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+			}
+		);
+
+		$this->assertSame( '1.0.0', get_option( self::PLAN_LATCH_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+		$this->assertCount( 1, array_filter( $logged, static fn( string $m ): bool => false !== strpos( $m, 'Update file not readable: wcpos-test-plan-missing.php' ) ) );
+	}
+
+	/**
+	 * When Free's own upgrade throws, no plan runs: a plan may need what Free's upgrade builds.
+	 *
+	 * @covers ::register_update_plan
+	 * @covers ::version_check
+	 */
+	public function test_update_plan_is_skipped_when_free_upgrade_throws(): void {
+		update_option( self::DB_VERSION_OPTION, '2.0.0' );
+		update_option( self::PLAN_LATCH_OPTION, '1.0.0' );
+		Activator::register_update_plan( self::PLAN_LATCH_OPTION, '2.0.0', array( '2.0.0' => $this->plan_file( '2.0.0' ) ) );
+		$this->run_version_check();
+
+		// Armed after version_check() read the schema latch, so the throw lands inside db_upgrade().
+		$throw_error = static function () {
+			throw new \Error( 'Simulated third-party fatal' );
+		};
+		$arm         = static function () use ( $throw_error ): void {
+			add_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, $throw_error );
+		};
+		add_action( 'woocommerce_init', $arm, 9 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+		try {
+			$this->capture_log(
+				static function (): void {
+					do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+				}
+			);
+		} finally {
+			remove_filter( 'pre_option_' . \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, $throw_error );
+		}
+
+		$this->assertArrayNotHasKey( 'wcpos_test_plan_runs', $GLOBALS );
+		$this->assertSame( '1.0.0', get_option( self::PLAN_LATCH_OPTION ) );
+		$this->assertSame( '2.0.0', get_option( self::DB_VERSION_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+	}
+
+	/**
+	 * With Free's own latches current, a due plan alone still takes the lock and runs at
+	 * woocommerce_init, without re-running Free's upgrade; once stamped, nothing is queued.
+	 *
+	 * @covers ::register_update_plan
+	 * @covers ::version_check
+	 */
+	public function test_due_update_plan_alone_takes_the_lock_without_free_upgrade(): void {
+		update_option( self::DB_VERSION_OPTION, \WCPOS\WooCommercePOS\VERSION );
+		delete_option( \WCPOS\WooCommercePOS\Services\Receipt_Snapshot_Cleanup::OPTION );
+		update_option( self::PLAN_LATCH_OPTION, '1.0.0' );
+		Activator::register_update_plan( self::PLAN_LATCH_OPTION, '2.0.0', array( '2.0.0' => $this->plan_file( '2.0.0' ) ) );
+
+		$this->run_version_check();
+		$this->assertGreaterThan( 0, (int) get_option( self::DB_UPGRADE_LOCK_OPTION, 0 ) );
+
+		do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+
+		$this->assertSame( array( array( '2.0.0', false, true ) ), $GLOBALS['wcpos_test_plan_runs'] );
+		$this->assertSame( '2.0.0', get_option( self::PLAN_LATCH_OPTION ) );
+		$this->assertSame( \WCPOS\WooCommercePOS\VERSION, get_option( self::DB_VERSION_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+
+		remove_all_actions( 'woocommerce_init' );
+		$this->run_version_check();
+		$this->assertFalse( has_action( 'woocommerce_init' ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+	}
+
+	/**
+	 * When only a plan is due, none of Free's own upgrade steps has an effect: no version bump, no
+	 * font pack refresh or role-caps sync queued on init, no hook left behind (sync observers
+	 * included), and the only option writes are the plan's latch and the lock release.
+	 *
+	 * @covers ::version_check
+	 */
+	public function test_due_update_plan_alone_has_no_free_upgrade_side_effects(): void {
+		update_option( self::DB_VERSION_OPTION, \WCPOS\WooCommercePOS\VERSION );
+		// Free's db_upgrade() would seed this again, so a run of it shows as an option write.
+		delete_option( \WCPOS\WooCommercePOS\Services\Receipt_Snapshot_Cleanup::OPTION );
+		update_option( self::PLAN_LATCH_OPTION, '1.0.0' );
+		Activator::register_update_plan( self::PLAN_LATCH_OPTION, '2.0.0', array( '2.0.0' => $this->plan_file( '2.0.0' ) ) );
+		$role_caps = array( get_option( self::ROLE_CAPS_FINGERPRINT_OPTION ), get_option( self::ROLE_CAPS_SYNCED_OPTION ) );
+		$hooks     = static function (): array {
+			global $wp_filter;
+			$counts = array();
+			foreach ( $wp_filter as $hook => $callbacks ) {
+				if ( 'woocommerce_init' !== $hook ) {
+					$counts[ $hook ] = count( $callbacks->callbacks, COUNT_RECURSIVE );
+				}
+			}
+			return array_filter( $counts );
+		};
+		// Constructed first: the constructor's own hooks are not what this test pins.
+		$activator    = new Activator();
+		$hooks_before = $hooks();
+
+		$events = array();
+		$record = static function ( string $option ) use ( &$events ): void {
+			$events[] = current_action() . ':' . $option;
+		};
+		add_action( 'added_option', $record );
+		add_action( 'updated_option', $record );
+		add_action( 'deleted_option', $record );
+		try {
+			$this->run_version_check( $activator );
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+		} finally {
+			remove_action( 'added_option', $record );
+			remove_action( 'updated_option', $record );
+			remove_action( 'deleted_option', $record );
+		}
+
+		$this->assertSame( array( 'updated_option:' . self::PLAN_LATCH_OPTION, 'deleted_option:' . self::DB_UPGRADE_LOCK_OPTION ), $events );
+		$this->assertSame( $hooks_before, $hooks() );
+		$this->assertSame( \WCPOS\WooCommercePOS\VERSION, get_option( self::DB_VERSION_OPTION ) );
+		$this->assertSame( $role_caps, array( get_option( self::ROLE_CAPS_FINGERPRINT_OPTION ), get_option( self::ROLE_CAPS_SYNCED_OPTION ) ) );
+	}
+
+	/**
+	 * Run Activator::version_check() on $activator, or on a fresh instance.
+	 *
+	 * @param Activator|null $activator Instance to run it on.
+	 */
+	private function run_version_check( ?Activator $activator = null ): void {
+		$activator     = $activator ?? new Activator();
+		$version_check = ( new ReflectionClass( $activator ) )->getMethod( 'version_check' );
+		wcpos_tests_reflection_access( $version_check );
+		$version_check->invoke( $activator );
+	}
+
+	/**
+	 * Write an update file that records, when included, its name, whether Free's upgrade had
+	 * finished (the last step of db_upgrade() seeds the receipt cleanup option) and whether
+	 * Free's lock was held; then runs $extra.
+	 *
+	 * @param string $name  Name recorded in $GLOBALS['wcpos_test_plan_runs'].
+	 * @param string $extra PHP appended after the record.
+	 */
+	private function plan_file( string $name, string $extra = '' ): string {
+		$file = get_temp_dir() . 'wcpos-test-plan-' . wp_generate_password( 12, false ) . '.php';
+		$code = "<?php\n\$GLOBALS['wcpos_test_plan_runs'][] = array( '" . $name . "', get_option( \\WCPOS\\WooCommercePOS\\Services\\Receipt_Snapshot_Cleanup::OPTION ), (int) get_option( '" . self::DB_UPGRADE_LOCK_OPTION . "', 0 ) > 0 );\n" . $extra . "\n";
+		file_put_contents( $file, $code ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- test fixture in the temp dir.
+		$this->plan_files[] = $file;
+
+		return $file;
+	}
+
+	/**
+	 * Run $callback and return every message logged meanwhile.
+	 *
+	 * @param callable $callback Code under test.
+	 *
+	 * @return string[]
+	 */
+	private function capture_log( callable $callback ): array {
+		$logged      = array();
+		$capture_log = static function ( bool $enabled, string $message ) use ( &$logged ): bool {
+			$logged[] = $message;
+			return $enabled;
+		};
+		\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		add_filter( 'wcpos_logging', $capture_log, 10, 2 );
+		try {
+			$callback();
+		} finally {
+			remove_filter( 'wcpos_logging', $capture_log, 10 );
+			\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		}
+
+		return $logged;
 	}
 
 	/**

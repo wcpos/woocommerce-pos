@@ -38,6 +38,30 @@ class Activator {
 	private const DB_UPGRADE_LOCK_TTL = 600;
 
 	/**
+	 * Update plans other plugins registered, keyed by latch option, in registration order.
+	 *
+	 * @var array<string, array{version: string, updates: array<string, string>}>
+	 */
+	private static $update_plans = array();
+
+	/**
+	 * Run another plugin's versioned update files inside this plugin's upgrade: under the same
+	 * lock, at woocommerce_init, after this plugin's own upgrade and only when that did not throw.
+	 * The latch is stamped only once every pending file ran; a throw is logged and leaves it due.
+	 * Call at plugin-file load.
+	 *
+	 * @param string                $latch_option Option holding the version the plan last reached.
+	 * @param string                $version      Version the plan upgrades to.
+	 * @param array<string, string> $updates      Version => absolute update file, ascending.
+	 */
+	public static function register_update_plan( string $latch_option, string $version, array $updates ): void {
+		self::$update_plans[ $latch_option ] = array(
+			'version' => $version,
+			'updates' => $updates,
+		);
+	}
+
+	/**
 	 * Constructor.
 	 */
 	public function __construct() {
@@ -393,7 +417,7 @@ class Activator {
 		$role_caps_fingerprint = $this->role_caps_fingerprint();
 		$role_caps_need_sync   = get_option( 'woocommerce_pos_role_caps_fingerprint' ) !== $role_caps_fingerprint
 			|| false === get_option( 'woocommerce_pos_role_caps_synced' );
-		if ( ! $plugin_needs_upgrade && ! $sync_needs_upgrade && ! $role_caps_need_sync ) {
+		if ( ! $plugin_needs_upgrade && ! $sync_needs_upgrade && ! $role_caps_need_sync && ! self::update_plan_due() ) {
 			return;
 		}
 
@@ -408,7 +432,8 @@ class Activator {
 		$locked_role_caps_fingerprint = $this->role_caps_fingerprint();
 		$locked_role_caps_need_sync   = get_option( 'woocommerce_pos_role_caps_fingerprint' ) !== $locked_role_caps_fingerprint
 			|| false === get_option( 'woocommerce_pos_role_caps_synced' );
-		if ( ! $locked_plugin_needs_upgrade && ! $locked_sync_needs_upgrade && ! $locked_role_caps_need_sync ) {
+		$free_needs_upgrade = $locked_plugin_needs_upgrade || $locked_sync_needs_upgrade || $locked_role_caps_need_sync;
+		if ( ! $free_needs_upgrade && ! self::update_plan_due() ) {
 			$this->release_db_upgrade_lock();
 			return;
 		}
@@ -458,18 +483,22 @@ class Activator {
 		// into before_delete_post and assume WC()->order_factory is available.
 		add_action(
 			'woocommerce_init',
-			function () use ( $locked_old, $locked_plugin_needs_upgrade, $locked_sync_needs_upgrade, $release_lock ) {
+			function () use ( $locked_old, $locked_plugin_needs_upgrade, $locked_sync_needs_upgrade, $free_needs_upgrade, $release_lock ) {
 				try {
-					$this->db_upgrade( $locked_old, VERSION );
+					if ( $free_needs_upgrade ) {
+						$this->db_upgrade( $locked_old, VERSION );
 
-					// Report the upgrade only once the migration has actually
-					// completed — queueing it beside bump_versions() would claim a
-					// finished upgrade even when db_upgrade() threw or never ran.
-					// Still exactly-once: the version was bumped above, so the
-					// upgrade is not re-detected on the next request.
-					if ( $locked_plugin_needs_upgrade ) {
-						( new Lifecycle_Events() )->record_upgrade( $locked_old, VERSION );
+						// Report the upgrade only once the migration has actually
+						// completed — queueing it beside bump_versions() would claim a
+						// finished upgrade even when db_upgrade() threw or never ran.
+						// Still exactly-once: the version was bumped above, so the
+						// upgrade is not re-detected on the next request.
+						if ( $locked_plugin_needs_upgrade ) {
+							( new Lifecycle_Events() )->record_upgrade( $locked_old, VERSION );
+						}
 					}
+					// Reached only when Free's own upgrade did not throw; catches each plan's own throws.
+					self::run_update_plans();
 				} catch ( \Throwable $error ) {
 					// Any Throwable, not only RuntimeException: an \Error from a third-party hook inside a
 					// migration would otherwise fatal this request with the latch already bumped, so the
@@ -727,6 +756,53 @@ class Activator {
 		}
 
 		return $pending;
+	}
+
+	/**
+	 * Whether any registered update plan's latch is below its version.
+	 */
+	private static function update_plan_due(): bool {
+		foreach ( self::$update_plans as $latch_option => $plan ) {
+			if ( version_compare( (string) get_option( $latch_option, '0' ), $plan['version'], '<' ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Run each due update plan in registration order, under the lock version_check() holds. A plan's
+	 * latch is stamped only after its last pending file ran; any Throwable is logged and leaves the
+	 * plan due for the next request, and never reaches Free's own upgrade failure handling.
+	 *
+	 * @throws \RuntimeException Caught below: a plan's update file is not readable.
+	 */
+	private static function run_update_plans(): void {
+		foreach ( self::$update_plans as $latch_option => $plan ) {
+			try {
+				$old = (string) get_option( $latch_option, '0' );
+				if ( ! version_compare( $old, $plan['version'], '<' ) ) {
+					continue;
+				}
+				foreach ( self::pending_db_updates( $plan['updates'], $old, $plan['version'] ) as $updater ) {
+					// A missing file would only warn on include (and fatal on require): keep the plan due instead.
+					if ( ! is_readable( $updater ) ) {
+						throw new \RuntimeException( 'Update file not readable: ' . esc_html( basename( $updater ) ) );
+					}
+					include $updater;
+				}
+				update_option( $latch_option, $plan['version'] );
+			} catch ( \Throwable $error ) {
+				Logger::error(
+					'WCPOS update plan ' . $latch_option . ' failed: ' . $error->getMessage(),
+					array(
+						'exception' => \get_class( $error ),
+						'file'      => str_replace( wp_normalize_path( ABSPATH ), '', wp_normalize_path( $error->getFile() ) ) . ':' . $error->getLine(),
+					)
+				);
+			}
+		}
 	}
 
 	/**
