@@ -301,12 +301,8 @@ Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/r
 
 = 2.0.11 - 2026/12/10 =
 
-Editing a line on an order made outside the POS keeps its price, coupon and tax, and a sale a till sends again no longer writes onto another order.
+A sale a till sends again no longer writes its cashier onto an order that is not that cashier's POS sale, and the refunded-order tax check catches two more cases.
 
-* With prices entered with tax, a line moved to another tax rate keeps its price when you change its quantity, merge or split it, or coupons reapply.
-* Merging or splitting a line from an order made outside the POS charges the right amount for each part.
-* On an order made outside the POS with a coupon, changing a line no longer takes the coupon off twice, and the cart shows its pre-coupon price.
-* A product that is not taxed, on an order made outside the POS, no longer gains tax when you change its quantity, merge or split it.
 * A sale a till sends again no longer writes its cashier and till onto another order, such as a web order or another cashier's sale.
 * The check that stops a refunded order from being re-taxed, added in 2.0.6, now also refuses two kinds of change that got past it.
 * Developers: the start-up functions in woocommerce-pos.php (`wcpos_load_env` and three others) are removed; the `Bootstrap` class replaces them.
