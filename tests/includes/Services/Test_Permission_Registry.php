@@ -339,7 +339,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 			$this->assertSame( $kind, $entry['kind'], $capability );
 			$this->assertSame( $tier, $entry['tier'], $capability );
 			$this->assertSame( array( 'administrator', 'shop_manager', 'cashier' ), $entry['defaults'], $capability );
-			$this->assertSame( '2.2.0', $entry['introduced'], $capability );
+			$this->assertSame( '2.1.0', $entry['introduced'], $capability );
 			$this->assertSame( $split_from, $entry['split_from'], $capability );
 			$this->assertSame( $label, $rows[ $row ]['label'], $capability );
 			$this->assertSame( array( $capability ), $rows[ $row ]['capabilities'], $capability );
@@ -405,7 +405,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 		}
 	}
 
-	/** Seeing cost is a data permission introduced in 2.2.0 under its own label. */
+	/** Seeing cost is a data permission introduced in 2.1.0 under its own label. */
 	public function test_view_costs_is_a_data_permission_introduced_in_two_point_two(): void {
 		$entries = array_column( Permission_Registry::entries(), null, 'capability' );
 
@@ -416,7 +416,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 		$this->assertSame( 'data', $entry['kind'] );
 		$this->assertSame( 'store', $entry['tier'] );
 		$this->assertSame( array( 'administrator', 'shop_manager', 'cashier' ), $entry['defaults'] );
-		$this->assertSame( '2.2.0', $entry['introduced'] );
+		$this->assertSame( '2.1.0', $entry['introduced'] );
 		$this->assertNull( $entry['split_from'] );
 		$this->assertSame( 'See cost, profit and margin', Permission_Registry::rows()['view_costs']['label'] );
 	}
@@ -440,7 +440,7 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 			$this->assertSame( 'page', $entry['kind'] );
 			$this->assertSame( $tier, $entry['tier'] );
 			$this->assertSame( array( 'administrator', 'shop_manager', 'cashier' ), $entry['defaults'] );
-			$this->assertSame( '2.2.0', $entry['introduced'] );
+			$this->assertSame( '2.1.0', $entry['introduced'] );
 			$this->assertSame( null, $entry['split_from'] );
 			$this->assertSame( $label, $rows[ $row ]['label'] );
 		}

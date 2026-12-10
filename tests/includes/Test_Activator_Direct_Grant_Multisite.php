@@ -58,7 +58,7 @@ class Test_Activator_Direct_Grant_Multisite extends WP_UnitTestCase {
 		$this->assertFalse( ( new \WP_User( $user_id, '', $site1 ) )->has_cap( 'wcpos_test_network_cap' ) );
 		$this->assertTrue( ( new \WP_User( $user_id, '', $site2 ) )->has_cap( 'wcpos_test_network_cap' ) );
 		foreach ( array( $site1, $site2 ) as $site ) {
-			$this->assertSame( '2.2.0', get_blog_option( $site, 'woocommerce_pos_role_caps_synced' )['_introduced']['wcpos_test_network_cap'], (string) $site );
+			$this->assertSame( '2.1.0', get_blog_option( $site, 'woocommerce_pos_role_caps_synced' )['_introduced']['wcpos_test_network_cap'], (string) $site );
 		}
 	}
 
