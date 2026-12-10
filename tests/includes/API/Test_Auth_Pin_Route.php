@@ -286,6 +286,35 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $cookies, $_COOKIE );
 	}
 
+	/** A right PIN whose session cannot be minted is a 500 that carries no token and records no session. */
+	public function test_pin_route_session_mint_failure_answers_500_without_tokens(): void {
+		// Arrange: a refresh token already expired at signing fails its own validation.
+		$expired = static function ( $token ) {
+			$token        = (array) $token;
+			$token['exp'] = time() - HOUR_IN_SECONDS;
+
+			return $token;
+		};
+		$sessions = AuthService::instance()->sessions();
+		$count    = \count( $sessions->entries( $this->target->ID ) );
+		add_filter( 'wcpos_jwt_refresh_token_before_sign', $expired );
+
+		try {
+			// Act.
+			$response = $this->pin_as( $this->caller, $this->target->ID, self::PIN );
+		} finally {
+			remove_filter( 'wcpos_jwt_refresh_token_before_sign', $expired );
+		}
+
+		// Assert.
+		$this->assert_error( 500, 'wcpos_pin_session_failed', $response );
+		$json = (string) wp_json_encode( $response->get_data() );
+		foreach ( array( 'access_token', 'refresh_token', 'eyJ' ) as $secret ) {
+			$this->assertStringNotContainsString( $secret, $json );
+		}
+		$this->assertCount( $count, $sessions->entries( $this->target->ID ) );
+	}
+
 	/** Refused, ok, forbidden and invalid outcomes are each logged with their code and never the PIN. */
 	public function test_pin_route_logs_outcome_codes_without_pin(): void {
 		$pin   = '7351';
