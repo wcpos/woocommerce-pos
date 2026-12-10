@@ -20,6 +20,7 @@ namespace WCPOS\WooCommercePOS\Templates;
 use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Services\Auth as AuthService;
 use WCPOS\WooCommercePOS\Services\Cashier;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Credential_Lockout;
 use WP_Error;
 use WP_User;
@@ -537,7 +538,13 @@ class Auth {
 		 * @hook wcpos_authenticate_user
 		 */
 		$filtered = apply_filters( 'wcpos_authenticate_user', $user, $username );
-		return apply_filters_deprecated( 'woocommerce_pos_authenticate_user', array( $filtered, $username ), '2.0.0', 'wcpos_authenticate_user' );
+		$filtered = apply_filters_deprecated( 'woocommerce_pos_authenticate_user', array( $filtered, $username ), '2.0.0', 'wcpos_authenticate_user' );
+		// A password sign-in turns a PIN that too many wrong attempts turned off back on (#2998).
+		if ( $filtered instanceof WP_User ) {
+			Cashier_Pin::reset_failures( $filtered->ID );
+		}
+
+		return $filtered;
 	}
 
 	/**

@@ -28,6 +28,18 @@ final class Cashier_Pin {
 	/** User meta key of the record. Protected (`_`), and never registered for REST. */
 	public const META_KEY = '_wcpos_pin';
 
+	/** User meta key of the consecutive wrong-PIN count. */
+	public const FAILURES_META_KEY = '_wcpos_pin_failures';
+
+	/** User meta key of the time the PIN was turned off for too many wrong attempts. */
+	public const DISABLED_META_KEY = '_wcpos_pin_disabled';
+
+	/**
+	 * Wrong PINs in a row that turn the PIN off until its user next signs in with a password.
+	 * Ten guesses at a 4-digit PIN succeed one time in a thousand (#2998).
+	 */
+	public const MAX_CONSECUTIVE_FAILURES = 10;
+
 	/** Algorithm name in the record and the verifier. */
 	private const ALG = 'pbkdf2-sha256';
 
@@ -68,6 +80,7 @@ final class Cashier_Pin {
 		if ( false === update_user_meta( $user_id, self::META_KEY, $record ) ) {
 			return false;
 		}
+		self::reset_failures( $user_id );
 		Logger::log( sprintf( 'PIN set for user %d by %d', $user_id, $actor_id ) );
 
 		return true;
@@ -120,7 +133,7 @@ final class Cashier_Pin {
 	 */
 	public static function verifier( int $user_id ): ?array {
 		$record = self::record( $user_id );
-		if ( null === $record ) {
+		if ( null === $record || self::is_disabled( $user_id ) ) {
 			return null;
 		}
 
@@ -145,13 +158,115 @@ final class Cashier_Pin {
 
 	/**
 	 * The record's salt, or '' without a PIN; new on every set, so the permissions stamp moves.
+	 * A PIN turned off reads differently, so apps refetch and drop the offline verifier.
 	 *
 	 * @param int $user_id User ID.
 	 */
 	public static function state_token( int $user_id ): string {
 		$record = self::record( $user_id );
+		if ( null === $record ) {
+			return '';
+		}
 
-		return null === $record ? '' : $record['salt'];
+		return self::is_disabled( $user_id ) ? $record['salt'] . ':off' : $record['salt'];
+	}
+
+	/**
+	 * Count one wrong PIN; at the limit, turn the PIN off.
+	 *
+	 * @param int $user_id User ID.
+	 *
+	 * @return bool Whether the PIN is now turned off.
+	 */
+	public static function record_failure( int $user_id ): bool {
+		global $wpdb;
+		if ( $user_id < 1 ) {
+			return false;
+		}
+		// One SQL increment, then a read past the object cache: parallel wrong PINs each count,
+		// though each primed the cache before its slow verify (#2998). Two parallel first
+		// failures can both add a row; every increment hits every row, so the highest is the count.
+		add_user_meta( $user_id, self::FAILURES_META_KEY, 0, true );
+		$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->usermeta} SET meta_value = meta_value + 1 WHERE user_id = %d AND meta_key = %s", $user_id, self::FAILURES_META_KEY ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Atomic increment; the cache is cleared below.
+		wp_cache_delete( $user_id, 'user_meta' );
+		$failures = self::stored_int( $user_id, self::FAILURES_META_KEY );
+		if ( $failures < self::MAX_CONSECUTIVE_FAILURES ) {
+			return false;
+		}
+		if ( ! self::is_disabled( $user_id ) ) {
+			update_user_meta( $user_id, self::DISABLED_META_KEY, time() );
+			Logger::log( sprintf( 'PIN turned off for user %d after %d wrong attempts', $user_id, $failures ) );
+		}
+
+		return true;
+	}
+
+	/**
+	 * A right PIN ends the run of wrong ones.
+	 *
+	 * @param int $user_id User ID.
+	 */
+	public static function record_success( int $user_id ): void {
+		delete_user_meta( $user_id, self::FAILURES_META_KEY );
+	}
+
+	/**
+	 * Whether the PIN is turned off after too many wrong attempts.
+	 * Reads the stored count, which a parallel request may change between two calls.
+	 *
+	 * @phpstan-impure
+	 *
+	 * @param int $user_id User ID.
+	 */
+	public static function is_disabled( int $user_id ): bool {
+		return $user_id > 0 && self::stored_int( $user_id, self::DISABLED_META_KEY ) > 0;
+	}
+
+	/**
+	 * A counter key read past the object cache, which a parallel request may have left stale.
+	 *
+	 * @param int    $user_id User ID.
+	 * @param string $key     Meta key.
+	 */
+	private static function stored_int( int $user_id, string $key ): int {
+		global $wpdb;
+
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT MAX(CAST(meta_value AS UNSIGNED)) FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s", $user_id, $key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Deliberately uncached, see above.
+	}
+
+	/**
+	 * Clear the count, empty the cashier's PIN bucket and turn the PIN back on: a password sign-in, or a new PIN.
+	 *
+	 * @param int $user_id User ID.
+	 */
+	public static function reset_failures( int $user_id ): void {
+		if ( $user_id < 1 ) {
+			return;
+		}
+		delete_user_meta( $user_id, self::FAILURES_META_KEY );
+		delete_user_meta( $user_id, self::DISABLED_META_KEY );
+		Credential_Lockout::clear_bucket( self::rate_bucket( $user_id ) );
+	}
+
+	/**
+	 * The per-cashier bucket the PIN route counts attempts in (the peer bucket is separate).
+	 *
+	 * @param int $user_id User ID.
+	 */
+	public static function rate_bucket( int $user_id ): string {
+		return md5( 'pin:' . $user_id );
+	}
+
+	/**
+	 * On `wp_login` (wp-login.php and anything calling wp_signon): a password sign-in turns the PIN back on.
+	 *
+	 * @param mixed $user_login Login name.
+	 * @param mixed $user       The user signing in.
+	 */
+	public static function reset_on_login( $user_login, $user = null ): void {
+		if ( $user instanceof \WP_User ) {
+			self::reset_failures( (int) $user->ID );
+		}
 	}
 
 	/**

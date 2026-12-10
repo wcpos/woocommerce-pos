@@ -281,6 +281,30 @@ class Init {
 				'phase'    => 'post-latch',
 			),
 			array(
+				'hook'     => 'user_has_cap',
+				'callback' => array( Services\Pin_Session_Ceiling::class, 'filter_user_has_cap' ),
+				'priority' => PHP_INT_MAX,
+				'args'     => 4,
+				'reason'   => 'PHP_INT_MAX so no later grant escapes the PIN session ceiling (#2998); unconditional, since wc/v3 and wp/v2 carry a PIN token with no marker.',
+				'phase'    => 'post-latch',
+			),
+			array(
+				'hook'     => 'map_meta_cap',
+				'callback' => array( Services\Pin_Session_Ceiling::class, 'filter_map_meta_cap' ),
+				'priority' => PHP_INT_MAX,
+				'args'     => 4,
+				'reason'   => 'PHP_INT_MAX: do_not_allow is the only answer a multisite super admin cannot skip (#2998); unconditional, as above.',
+				'phase'    => 'post-latch',
+			),
+			array(
+				'hook'     => 'wp_login',
+				'callback' => array( Services\Cashier_Pin::class, 'reset_on_login' ),
+				'priority' => 10,
+				'args'     => 2,
+				'reason'   => 'Default 10; a password sign-in turns a PIN that too many wrong attempts turned off back on (#2998).',
+				'phase'    => 'post-latch',
+			),
+			array(
 				'hook'     => null,
 				'callback' => static function (): void {
 					( new Services\Lifecycle_Events() )->register_hooks();

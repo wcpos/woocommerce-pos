@@ -243,6 +243,16 @@ final class Credential_Lockout {
 		return array( (int) $parts[0], (int) $parts[1], $parts[2] );
 	}
 
+	/** Delete one bucket's counter row, so its window starts afresh.
+	 *
+	 * @param string $bucket The bucket key.
+	 */
+	public static function clear_bucket( string $bucket ): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Rows written by reserve_bucket_attempt(), never through the options API.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s", self::ROW_PREFIX . $bucket ) );
+	}
+
 	/** Clear the attempts and lock for an account and peer after a successful check, and drop
 	 * one batch of other buckets whose window has ended.
 	 *
