@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-09T20:54:33+00:00\n"
+"POT-Creation-Date: 2026-12-10T00:53:06+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -430,59 +430,99 @@ msgstr ""
 msgid "You do not have permission to access the POS."
 msgstr ""
 
-#: includes/API/V1/Auth.php:84
+#: includes/API/V1/Auth.php:107
 msgid "The refresh token to use for generating a new access token."
 msgstr ""
 
-#: includes/API/V1/Auth.php:102
+#: includes/API/V1/Auth.php:125
 msgid "The user ID to get sessions for. Defaults to current user."
 msgstr ""
 
-#: includes/API/V1/Auth.php:123
+#: includes/API/V1/Auth.php:146
 msgid "The user ID to delete sessions for."
 msgstr ""
 
-#: includes/API/V1/Auth.php:131
+#: includes/API/V1/Auth.php:154
 msgid "Whether to keep the current session."
 msgstr ""
 
-#: includes/API/V1/Auth.php:150
+#: includes/API/V1/Auth.php:173
 msgid "The session JTI to delete."
 msgstr ""
 
-#: includes/API/V1/Auth.php:159
+#: includes/API/V1/Auth.php:182
 msgid "The user ID that owns the session."
 msgstr ""
 
+#: includes/API/V1/Auth.php:214
+msgid "The cashier to sign in."
+msgstr ""
+
+#: includes/API/V1/Auth.php:220
+msgid "The cashier's PIN as typed."
+msgstr ""
+
+#: includes/API/V1/Auth.php:261
+msgid "Cashier PINs are off for this store."
+msgstr ""
+
+#: includes/API/V1/Auth.php:266
+msgid "This cashier cannot be signed in here."
+msgstr ""
+
+#: includes/API/V1/Auth.php:270
+msgid "This cashier has no PIN. Sign in with a password."
+msgstr ""
+
+#: includes/API/V1/Auth.php:274
+msgid "A PIN is 4 to 6 digits."
+msgstr ""
+
+#: includes/API/V1/Auth.php:294
+msgid "Too many PIN attempts. Try again later."
+msgstr ""
+
+#: includes/API/V1/Auth.php:297
+msgid "This PIN is turned off after too many wrong attempts. Sign in with your password to turn it back on."
+msgstr ""
+
+#: includes/API/V1/Auth.php:312
+msgid "That PIN is not right."
+msgstr ""
+
+#: includes/API/V1/Auth.php:330
+msgid "Could not start a session for this cashier."
+msgstr ""
+
 #. translators: REST API schema field label or error message.
-#: includes/API/V1/Auth.php:344
+#: includes/API/V1/Auth.php:499
 msgid "Missing required parameters."
 msgstr ""
 
 #. translators: REST API schema field label or error message.
-#: includes/API/V1/Auth.php:359
+#: includes/API/V1/Auth.php:514
 msgid "Session revoked successfully."
 msgstr ""
 
-#: includes/API/V1/Auth.php:367
+#: includes/API/V1/Auth.php:522
 msgid "Failed to revoke session."
 msgstr ""
 
 #. translators: REST API schema field label or error message.
-#: includes/API/V1/Auth.php:388
+#: includes/API/V1/Auth.php:543
 msgid "Missing user_id parameter."
 msgstr ""
 
-#: includes/API/V1/Auth.php:404
+#: includes/API/V1/Auth.php:559
 msgid "Could not determine current session."
 msgstr ""
 
 #. translators: REST API schema field label or error message.
-#: includes/API/V1/Auth.php:419
+#: includes/API/V1/Auth.php:574
 msgid "Sessions revoked successfully."
 msgstr ""
 
-#: includes/API/V1/Auth.php:427
+#: includes/API/V1/Auth.php:582
 msgid "Failed to revoke sessions."
 msgstr ""
 
@@ -1827,12 +1867,13 @@ msgstr ""
 msgid "An identical request is already being processed."
 msgstr ""
 
-#: includes/Services/Auth.php:405
-#: includes/Services/Auth.php:500
+#: includes/Services/Auth.php:484
+#: includes/Services/Auth.php:597
 msgid "JWT is not configured properly, please contact the admin"
 msgstr ""
 
-#: includes/Services/Auth.php:555
+#: includes/Services/Auth.php:534
+#: includes/Services/Auth.php:665
 msgid "The sign-in could not be saved, please try again."
 msgstr ""
 
@@ -5416,7 +5457,7 @@ msgstr ""
 msgid "Can not save settings with id %s"
 msgstr ""
 
-#: includes/Services/Settings/Access_Section.php:240
+#: includes/Services/Settings/Access_Section.php:242
 msgid "You do not have permission to update access settings."
 msgstr ""
 
@@ -5917,50 +5958,50 @@ msgstr ""
 msgid "Promotion"
 msgstr ""
 
-#: includes/Templates/Auth.php:118
+#: includes/Templates/Auth.php:119
 msgid "Missing or invalid redirect_uri parameter."
 msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Templates/Auth.php:124
+#: includes/Templates/Auth.php:125
 msgid "Missing state parameter."
 msgstr ""
 
-#: includes/Templates/Auth.php:344
+#: includes/Templates/Auth.php:345
 msgid "Auth session expired. Please try logging in again from the app."
 msgstr ""
 
-#: includes/Templates/Auth.php:350
+#: includes/Templates/Auth.php:351
 msgid "Invalid auth session. Please try logging in again from the app."
 msgstr ""
 
-#: includes/Templates/Auth.php:370
+#: includes/Templates/Auth.php:371
 msgid "Security check failed. Please try again."
 msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Templates/Auth.php:380
+#: includes/Templates/Auth.php:381
 msgid "Authentication failed."
 msgstr ""
 
-#: includes/Templates/Auth.php:401
+#: includes/Templates/Auth.php:402
 msgid "This account is temporarily locked due to too many failed login attempts. Please try again later."
 msgstr ""
 
-#: includes/Templates/Auth.php:446
+#: includes/Templates/Auth.php:447
 msgid "Failed to generate authentication tokens."
 msgstr ""
 
-#: includes/Templates/Auth.php:496
+#: includes/Templates/Auth.php:497
 msgid "Please enter both username and password."
 msgstr ""
 
-#: includes/Templates/Auth.php:510
-#: includes/Templates/Auth.php:519
+#: includes/Templates/Auth.php:511
+#: includes/Templates/Auth.php:520
 msgid "Invalid username or password."
 msgstr ""
 
-#: includes/Templates/Auth.php:558
+#: includes/Templates/Auth.php:565
 msgid "Too many requests. Please try again later."
 msgstr ""
 
