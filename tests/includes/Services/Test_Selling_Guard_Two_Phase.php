@@ -2977,4 +2977,68 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 		$this->assertSame( array(), $this->refused( $response ) );
 		$this->assertSame( array( '1', $this->decimal( $one ), $this->decimal( $one ) ), $this->money_of( $this->order_id( $response ) ) );
 	}
+
+	// ---- Round 2h: the fractional stored quantity and the pushed quantity on the port path. ----
+
+	/**
+	 * A stored DE line of 9.99 at $q (prices include tax), pushed at a pos_data price of 9.99000001 with $money and
+	 * quantity $push_q (omitted when null), every money permission and CUSTOM_LINES denied. Returns the response and order id.
+	 */
+	private function r2h_push( $q, $push_q, callable $money ): array {
+		if ( floor( $q ) !== (float) $q ) {
+			$this->decimal_qty();
+		}
+		$this->rates();
+		$this->config( true );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', $q );
+		$line                                 = $this->line( $item_id, $product, $push_q, $money(), '9.99000001' );
+		if ( null === $push_q ) {
+			unset( $line['quantity'] );
+		}
+		$this->deny( array_merge( self::MONEY, array( Selling_Guard::CUSTOM_LINES ) ) );
+
+		return array( $this->push_rebased( $order_id, array( $line ), $this->billing( 'DE' ) ), $order_id );
+	}
+
+	public function test_r2h_fractional_stored_quantity_with_two_unit_money_and_quantity_omitted_is_refused_and_kept(): void {
+		// Arrange and act: stored q 2.5, the money of two units, quantity omitted.
+		list( $response, $order_id ) = $this->r2h_push( 2.5, null, fn() => $this->net( 'DE', '9.99000001', 2 ) );
+
+		// Assert: judged at q 2.5, so two units' money is a discount, refused, and the stored line kept.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( array( '2.5', '20.987395', '20.987395' ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2h_fractional_stored_quantity_with_honest_money_and_quantity_omitted_is_saved(): void {
+		// Arrange and act: stored q 2.5, the port's money at q 2.5, quantity omitted (read once the store is set).
+		list( $response, $order_id ) = $this->r2h_push( 2.5, null, fn() => $this->net( 'DE', '9.99000001', 2.5 ) );
+		$honest                      = $this->net( 'DE', '9.99000001', 2.5 );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array( '2.5', $this->decimal( $honest ), $this->decimal( $honest ) ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2h_stored_line_pushed_to_three_with_one_unit_money_is_refused_and_put_back_at_three(): void {
+		// Arrange and act: stored q 1, pushed at q 3 with the money of one unit.
+		list( $response, $order_id ) = $this->r2h_push( 1, 3, fn() => $this->net( 'DE', '9.99000001', 1 ) );
+
+		// Assert: the pushed quantity wins, so one unit's money at q 3 is a discount, refused, and the line put back at q 3.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( array( '3', '25.184874', '25.184874' ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2h_stored_line_pushed_from_three_to_one_with_honest_money_is_saved(): void {
+		// Arrange and act: stored q 3, pushed at q 1 with the port's money at q 1 (read once the store is set).
+		list( $response, $order_id ) = $this->r2h_push( 3, 1, fn() => $this->net( 'DE', '9.99000001', 1 ) );
+		$honest                      = $this->net( 'DE', '9.99000001', 1 );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array( '1', $this->decimal( $honest ), $this->decimal( $honest ) ), $this->money_of( $order_id ) );
+	}
 }
