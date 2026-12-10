@@ -1362,21 +1362,24 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 		$this->assert_put_back( $response, $order_id, Selling_Guard::DISCOUNTS, '-18.672898', 'cut' );
 	}
 
-	/** Base b4e742b4 judged a stored line's money only when both quantities were > 0 (SG-base.php L466-468): a flip is not judged. */
-	public function test_r2b_sign_flip_at_the_stored_price_is_accepted_as_pushed(): void {
+	/** A sign flip goes through the candidates (round 2e, ruling A1): an arbitrary subtotal is a miss against (ii). */
+	public function test_r2b_sign_flip_at_the_stored_price_is_judged_by_the_candidates(): void {
 		// Arrange.
 		$this->rates();
 		$this->config( true );
 		$this->deny( self::MONEY );
 		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 1 );
 
-		// Act and assert: q 1 to -1 at an arbitrary subtotal.
-		$this->step( $order_id, $item_id, $product, -1, '-1000.00', $this->billing( 'DE' ), 'q 1 to -1' );
+		// Act: q 1 to -1 at an arbitrary subtotal.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, -1, '-1000.00' ) ), $this->billing( 'DE' ) );
+
+		// Assert: refused DISCOUNTS and put back to (ii) port( 9.99, -1 ).
+		$this->assert_put_back( $response, $order_id, Selling_Guard::DISCOUNTS, '-8.394958', 'q 1 to -1' );
 	}
 
 	/**
-	 * Base b4e742b4 ran the reference checks for every line (SG-base.php L456-463), and the money check only when both
-	 * quantities were > 0 (SG-base.php L466-468).
+	 * The reference checks run for every line; a flip whose pushed price moved is judged as any other line, at Line_Port
+	 * at its price (round 2e, A1), and put back to the reference at the pushed quantity.
 	 */
 	public function test_r2b_sign_flip_with_a_price_cut_is_refused_discounts_and_put_back(): void {
 		// Arrange.
@@ -1393,32 +1396,47 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '9.99', ( (array) Meta_Normalizer::decode_to_array( $this->item( $order_id )->get_meta( '_woocommerce_pos_data' ) ) )['price'] ?? null );
 	}
 
-	/** Base b4e742b4 judged a stored line's money only when both quantities were > 0 (SG-base.php L466-468): a flip back is not judged. */
-	public function test_r2b_return_flipped_to_a_sale_is_accepted_as_pushed(): void {
+	/** A return flipped to a sale goes through the candidates (round 2e, A1): honest at (ii), an arbitrary subtotal put back to it. */
+	public function test_r2b_return_flipped_to_a_sale_is_judged_by_the_candidates(): void {
 		// Arrange.
 		$this->rates();
 		$this->config( true );
 		$this->deny( self::MONEY );
 		list( $order_id, $item_id, $product ) = $this->born_return( 'DE', '9.99', -1 );
 
-		// Act and assert: q -1 to 1 at an arbitrary subtotal.
-		$this->step( $order_id, $item_id, $product, 1, '0.01', $this->billing( 'DE' ), 'q -1 to 1' );
+		// Act and assert: q -1 to 1 at (ii) is accepted.
+		$this->step( $order_id, $item_id, $product, 1, '8.394958', $this->billing( 'DE' ), 'q -1 to 1 honest' );
+
+		// Arrange.
+		list( $order_id, $item_id, $product ) = $this->born_return( 'DE', '9.99', -1 );
+
+		// Act: q -1 to 1 at an arbitrary subtotal.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, '0.01' ) ), $this->billing( 'DE' ) );
+
+		// Assert.
+		$this->assert_put_back( $response, $order_id, Selling_Guard::DISCOUNTS, '8.394958', 'q -1 to 1 at 0.01' );
 	}
 
-	/** Base b4e742b4 judged a stored line's money only when both quantities were > 0 (SG-base.php L466-468): q 0.0 is not judged. */
-	public function test_r2b_quantity_to_float_zero_is_no_floor_and_no_money_need(): void {
+	/**
+	 * Quantity "0.0" is not a removal marker: its subtotal and total must both be 0 (round 2e, A2). Sent as a string, as a
+	 * float 0.0 goes on the wire as the integer 0 (json_encode() drops the fraction), the removal marker. Decimal quantities on:
+	 * without them wc/v3's integer schema makes "0.0" an integer 0, a removal.
+	 */
+	public function test_r2b_quantity_to_decimal_zero_needs_no_money(): void {
 		// Arrange.
+		$this->decimal_qty();
 		$this->rates();
 		$this->config( true );
 		$this->deny( self::MONEY );
 		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 1 );
 
-		// Act: quantity 0.0, a float, so not a removal marker.
-		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 0.0, '5.00' ) ), $this->billing( 'DE' ) );
+		// Act: quantity "0.0" at 5.00.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, '0.0', '5.00' ) ), $this->billing( 'DE' ) );
 
-		// Assert.
-		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
-		$this->assertSame( array(), $this->refused( $response ) );
+		// Assert: a 422, the line as stored; at 0 it goes through.
+		$this->assert_422( $response, 'wcpos_line_net_changed', 'q "0.0" at 5.00' );
+		$this->assertSame( '1', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+		$this->step( $order_id, $item_id, $product, '0.0', '0', $this->billing( 'DE' ), 'q "0.0" at 0' );
 	}
 
 	/** Unmoved P 0.01 at 19%, q 1 to 2: (ii) port( 2 ) = 0.016807 and (i) r( 0.008403 × 2 ) = 0.016806 are both open. */
@@ -1495,6 +1513,328 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 
 		// Assert: r( r( 10 / 3 ) × 2 ) = r( 3.333333 × 2 ), not the unrounded 10 × 2 / 3 = 6.666667.
 		$this->assert_put_back( $response, $order_id, Selling_Guard::DISCOUNTS, '6.666666', 'q 2 cut' );
+	}
+
+	// ---- Round 2e: sign flips, zero quantities and omitted money fields. ----
+
+	/** $line without the money $fields, as a push that omits them. */
+	private function omit( array $line, array $fields = array( 'subtotal', 'total' ) ): array {
+		return array_diff_key( $line, array_flip( $fields ) );
+	}
+
+	/** A DE sale of 9.99 born at q 0 (money 0), with its pos_data reference or, without $reference, none. */
+	private function born_zero( bool $reference ): array {
+		$this->rates();
+		$this->config( true );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 0 );
+		if ( ! $reference ) {
+			$item = $this->item( $order_id );
+			$item->delete_meta_data( '_woocommerce_pos_data' );
+			$item->save();
+		}
+		$item = $this->item( $order_id );
+		$this->assertSame( array( '0', '0', '0' ), array( $this->decimal( $item->get_quantity() ), $this->decimal( $net ), $this->decimal( $item->get_subtotal() ) ), 'precondition: q 0, money 0' );
+
+		return array( $order_id, $item_id, $product );
+	}
+
+	/** The push, rebased once on the server's currentRevision after a 409, as a till does: a float quantity hashes apart from the helper's REST read. */
+	private function push_rebased( int $order_id, array $lines, array $order ) {
+		$stale = $this->push( $order_id, $lines, $order );
+		if ( 409 !== $stale->get_status() ) {
+			return $stale;
+		}
+		$payload = array(
+			'line_items' => $lines,
+			'meta_data'  => $this->entries( array() ),
+		);
+
+		return $this->envelope( 'update', $payload + $order, $stale->get_data()['currentRevision'] );
+	}
+
+	/** A FR sale of 9.99 born at $q and moved to DE: its stored money is not port( 9.99, $q ) at DE, so (ii) is closed. */
+	private function born_moved( $q ): array {
+		$this->rates();
+		$this->config( true );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'FR', '9.99', $q );
+		$this->assert_saved( $this->push_rebased( $order_id, array( $this->line( $item_id, $product, $q, $net ) ), $this->billing( 'DE' ) ), $order_id, $net, 'move' );
+		$this->assertNotSame( $this->six( $net ), $this->six( $this->net( 'DE', '9.99', $q ) ), 'precondition: (ii) closed' );
+
+		return array( $order_id, $item_id, $product, $net );
+	}
+
+	public function test_r2e_two_push_sign_flip_bypass_is_refused_on_both_pushes(): void {
+		// Arrange: born honestly at q 1, so (ii) is open.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 1 );
+
+		// Act: push 1, q 1 to -1 at -1000.00.
+		$first = $this->push( $order_id, array( $this->line( $item_id, $product, -1, '-1000.00' ) ), $this->billing( 'DE' ) );
+
+		// Assert: refused DISCOUNTS and put back to (ii) port( 9.99, -1 ), never -1000.
+		$this->assert_put_back( $first, $order_id, Selling_Guard::DISCOUNTS, $this->net( 'DE', '9.99', -1 ), 'push 1' );
+
+		// Act: push 2, from what push 1 left, q -1 to 1 at 0.01.
+		$second = $this->push( $order_id, array( $this->line( $item_id, $product, 1, '0.01' ) ), $this->billing( 'DE' ) );
+
+		// Assert: refused too, put back to (ii) port( 9.99, 1 ), never 0.01.
+		$this->assert_put_back( $second, $order_id, Selling_Guard::DISCOUNTS, '8.394958', 'push 2' );
+	}
+
+	public function test_r2e_two_push_sign_flip_bypass_with_the_unmoved_candidate_closed_is_a_422(): void {
+		// Arrange: born at FR and moved to DE, so only (i) is open.
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born_moved( 1 );
+
+		// Act: push 1, q 1 to -1 at -1000.00.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, -1, '-1000.00' ) ), $this->billing( 'DE' ) );
+
+		// Assert: a 422, the line as stored.
+		$this->assert_422( $response, 'wcpos_line_net_changed', 'push 1' );
+		$this->assertSame( '1', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+		$this->assertSame( $this->six( $net ), $this->six( $this->item( $order_id )->get_subtotal() ) );
+	}
+
+	public function test_r2e_honest_sign_flips_are_accepted_as_pushed(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$this->assertSame( '-8.394958', $this->six( $this->net( 'DE', '9.99', -1 ) ), '(i) -S is (ii) at q -1' );
+		$this->assertSame( '-16.789916', $this->six( $this->net( 'DE', '9.99', -2 ) ), '(i) -S is (ii) at q -2' );
+
+		// Act and assert: 1 to -1 and 2 to -2 at (i) = -S.
+		foreach ( array_combine( array( 1, 2 ), array( '-8.394958', '-16.789916' ) ) as $q => $money ) {
+			list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', $q );
+			$this->step( $order_id, $item_id, $product, -$q, $money, $this->billing( 'DE' ), 'q ' . $q . ' to -' . $q );
+		}
+
+		// Act and assert: with (ii) closed, 1 to -1 at (i) = -S alone.
+		list( $order_id, $item_id, $product, $net ) = $this->born_moved( 1 );
+		$this->step( $order_id, $item_id, $product, -1, '-' . $this->six( $net ), $this->billing( 'DE' ), 'moved q 1 to -1' );
+	}
+
+	public function test_r2e_fractional_sign_flip_at_the_anchored_value_is_accepted(): void {
+		// Arrange: (ii) closed, so the push is judged at (i) and its unit check.
+		$this->decimal_qty();
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born_moved( 1.5 );
+		$unit  = Line_Port::round_half_up( (float) $net / 1.5, 6 );
+		$money = $this->six( Line_Port::round_half_up( $unit * -1.5, 6 ) );
+		$this->assertSame( $this->six( $unit ), $this->six( Line_Port::round_half_up( (float) $money / -1.5, 6 ) ), 'precondition: the unit check holds' );
+
+		// Act and assert.
+		$this->assert_saved( $this->push_rebased( $order_id, array( $this->line( $item_id, $product, -1.5, $money ) ), $this->billing( 'DE' ) ), $order_id, $money, 'q 1.5 to -1.5' );
+	}
+
+	/**
+	 * Quantities as strings: a float 0.0 goes on the wire as the integer 0, the removal marker. Decimal quantities on:
+	 * without them wc/v3's integer schema makes "0" an integer 0, a removal.
+	 *
+	 * @dataProvider provide_zero_pushes
+	 */
+	public function test_r2e_quantity_3_to_0_needs_zero_money( $q, array $money, ?string $error ): void {
+		// Arrange.
+		$this->decimal_qty();
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 3 );
+		$line = array_merge( $this->line( $item_id, $product, $q, '0' ), $money );
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+		// Assert.
+		if ( null === $error ) {
+			$this->assert_saved( $response, $order_id, '0', 'q 3 to 0' );
+			$this->assertSame( '0', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+			return;
+		}
+		$this->assert_422( $response, $error, 'q 3 to 0' );
+		$this->assertSame( array( '3', $this->decimal( $net ) ), array( $this->decimal( $this->item( $order_id )->get_quantity() ), $this->decimal( $this->item( $order_id )->get_subtotal() ) ) );
+	}
+
+	public function provide_zero_pushes(): array {
+		$money = static fn( $subtotal, $total ) => array(
+			'subtotal' => $subtotal,
+			'total'    => $total,
+		);
+		return array(
+			'"0.0" at 0'                  => array( '0.0', $money( '0', '0' ), null ),
+			'"0.0" at 0.000000'           => array( '0.0', $money( '0.000000', '0.000000' ), null ),
+			'"0" at 0'                    => array( '0', $money( '0', '0' ), null ),
+			'"0.0" at subtotal 0.01'      => array( '0.0', $money( '0.01', '0.01' ), 'wcpos_line_net_changed' ),
+			'"0" at subtotal 0.01'        => array( '0', $money( '0.01', '0.01' ), 'wcpos_line_net_changed' ),
+			'"0.0" at total 0.01 only'    => array( '0.0', $money( '0', '0.01' ), 'wcpos_line_net_changed' ),
+			'"0.0" at subtotal 0.01 only' => array( '0.0', $money( '0.01', '0' ), 'wcpos_line_net_changed' ),
+		);
+	}
+
+	public function test_r2e_quantity_0_to_2_with_a_reference_is_judged_at_the_port(): void {
+		// Arrange.
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born_zero( true );
+		$port                                 = $this->net( 'DE', '9.99', 2 );
+		$this->assertSame( '16.789916', $port );
+
+		// Act and assert: at port( 9.99, 2 ), accepted as pushed.
+		$this->step( $order_id, $item_id, $product, 2, $port, $this->billing( 'DE' ), 'q 0 to 2' );
+
+		// Arrange.
+		list( $order_id, $item_id, $product ) = $this->born_zero( true );
+
+		// Act: one micro-unit under.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 2, '16.789915' ) ), $this->billing( 'DE' ) );
+
+		// Assert: refused DISCOUNTS and put back to the port.
+		$this->assert_put_back( $response, $order_id, Selling_Guard::DISCOUNTS, $port, 'q 0 to 2 under' );
+
+		// Arrange.
+		list( $order_id, $item_id, $product ) = $this->born_zero( true );
+
+		// Act: at 0, the stored money scaled; (i) is not open from quantity 0.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 2, '0' ) ), $this->billing( 'DE' ) );
+
+		// Assert: refused DISCOUNTS and put back to the port.
+		$this->assert_put_back( $response, $order_id, Selling_Guard::DISCOUNTS, $port, 'q 0 to 2 at 0' );
+	}
+
+	public function test_r2e_quantity_0_to_2_without_a_reference_is_a_422(): void {
+		// Arrange.
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born_zero( false );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 2, $this->net( 'DE', '9.99', 2 ) ) ), $this->billing( 'DE' ) );
+
+		// Assert.
+		$this->assert_422( $response, 'wcpos_line_net_changed', 'q 0 to 2' );
+		$this->assertSame( '0', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+	}
+
+	public function test_r2e_cashier_with_prices_and_discounts_is_untouched_by_flips_and_zero_quantities(): void {
+		// Arrange: only TAXES denied.
+		$this->rates();
+		$this->config( true );
+		$this->deny( array( Selling_Guard::TAXES ) );
+		$this->decimal_qty(); // So "0" is a quantity, not a removal.
+
+		// Act and assert: the flip at -1000.00, accepted as pushed.
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 1 );
+		$this->step( $order_id, $item_id, $product, -1, '-1000.00', $this->billing( 'DE' ), 'flip' );
+
+		// Act and assert: q 3 to "0" at 0.01.
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 3 );
+		$this->step( $order_id, $item_id, $product, '0', '0.01', $this->billing( 'DE' ), 'q 3 to 0' );
+
+		// Act and assert: q 0 to 2 with no reference.
+		list( $order_id, $item_id, $product ) = $this->born_zero( false );
+		$this->step( $order_id, $item_id, $product, 2, '16.789916', $this->billing( 'DE' ), 'q 0 to 2' );
+	}
+
+	/** @dataProvider provide_omitted_money */
+	public function test_r2e_quantity_edit_with_an_omitted_money_field_is_a_422( $from, $to, array $omitted ): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', $from );
+		$line                                       = $this->omit( $this->line( $item_id, $product, $to, $this->net( 'DE', '9.99', $to ) ), $omitted );
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+		// Assert: a 422, the line as stored.
+		$this->assert_422( $response, 'wcpos_line_net_changed', wp_json_encode( $omitted ) );
+		$item = $this->item( $order_id );
+		$this->assertSame( array( $this->decimal( $from ), $this->decimal( $net ), $this->decimal( $net ) ), array( $this->decimal( $item->get_quantity() ), $this->decimal( $item->get_subtotal() ), $this->decimal( $item->get_total() ) ) );
+	}
+
+	public function provide_omitted_money(): array {
+		return array(
+			'1 to 100, no money'          => array( 1, 100, array( 'subtotal', 'total' ) ),
+			'1 to 100, total omitted'     => array( 1, 100, array( 'total' ) ),
+			'1 to 100, subtotal omitted'  => array( 1, 100, array( 'subtotal' ) ),
+			'1 to -1, no money'           => array( 1, -1, array( 'subtotal', 'total' ) ),
+		);
+	}
+
+	public function test_r2e_no_quantity_change_and_no_money_is_untouched(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 2 );
+
+		// Act: q 2 to 2, no money keys.
+		$response = $this->push( $order_id, array( $this->omit( $this->line( $item_id, $product, 2, $net ) ) ), $this->billing( 'DE' ) );
+
+		// Assert.
+		$this->assert_saved( $response, $order_id, $net, 'q 2 to 2' );
+		$this->assertSame( '2', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+	}
+
+	public function test_r2e_quantity_edit_with_both_money_fields_at_the_candidate_is_accepted(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 1 );
+
+		// Act and assert: 1 to 100 at (ii) in both fields.
+		$this->step( $order_id, $item_id, $product, 100, $this->net( 'DE', '9.99', 100 ), $this->billing( 'DE' ), 'q 1 to 100' );
+	}
+
+	/**
+	 * On a sale with a coupon only the subtotal is judged (the total holds the coupon's share), so an omitted total is not
+	 * judged: 1 to 100 with the subtotal at (ii) and no total is accepted.
+	 */
+	public function test_r2e_omitted_total_on_a_sale_with_a_coupon_is_not_judged(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		\Automattic\WooCommerce\RestApi\UnitTests\Helpers\CouponHelper::create_coupon(
+			'r2etenpct',
+			'publish',
+			array(
+				'discount_type' => 'percent',
+				'coupon_amount' => '10',
+			)
+		);
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+		$order                                      = wc_get_order( $order_id );
+		$this->assertTrue( $order->apply_coupon( 'r2etenpct' ) );
+		$order->save();
+		$this->assertSame( $this->decimal( $net ), $this->decimal( $this->item( $order_id )->get_subtotal() ), 'precondition: (ii) open' );
+		$this->assertNotEmpty( wc_get_order( $order_id )->get_coupons(), 'precondition: a coupon' );
+		$money = $this->net( 'DE', '9.99', 100 );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->omit( $this->line( $item_id, $product, 100, $money ), array( 'total' ) ) ), $this->billing( 'DE' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array( '100', $this->decimal( $money ) ), array( $this->decimal( $this->item( $order_id )->get_quantity() ), $this->decimal( $this->item( $order_id )->get_subtotal() ) ) );
+	}
+
+	public function test_r2e_cashier_with_prices_and_discounts_is_untouched_by_omitted_money(): void {
+		// Arrange: only TAXES denied.
+		$this->rates();
+		$this->config( true );
+		$this->deny( array( Selling_Guard::TAXES ) );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+
+		// Act: 1 to 100, no money keys.
+		$response = $this->push( $order_id, array( $this->omit( $this->line( $item_id, $product, 100, $net ) ) ), $this->billing( 'DE' ) );
+
+		// Assert: accepted; wc/v3 keeps the stored money at q 100.
+		$this->assert_saved( $response, $order_id, $net, 'q 1 to 100' );
+		$this->assertSame( '100', $this->decimal( $this->item( $order_id )->get_quantity() ) );
 	}
 
 	// ---- Acceptance 5: money inputs are plain decimals. ----

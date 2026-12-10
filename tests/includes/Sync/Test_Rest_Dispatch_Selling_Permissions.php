@@ -374,7 +374,7 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		};
 		add_filter( 'wcpos_logging', $capture, 10, 2 );
 
-		// Act.
+		// Act: the quantity edit carries its money; without it wc/v3 keeps the q 2 money at q 3, a cut (#2986 round 2e, B).
 		try {
 			$response = $this->push_coupons(
 				$order_id,
@@ -384,6 +384,8 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 						array(
 							'id'       => $item_id,
 							'quantity' => 3,
+							'subtotal' => '30',
+							'total'    => '30',
 						),
 					),
 				)
