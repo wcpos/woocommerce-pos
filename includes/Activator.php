@@ -810,6 +810,8 @@ class Activator {
 	 *
 	 * @param string $old     Old version.
 	 * @param string $current Current version.
+	 *
+	 * @throws \RuntimeException An update file is not readable; version_check() restores the latch.
 	 */
 	private function db_upgrade( $old, $current ): void {
 		$db_updates = array(
@@ -826,7 +828,13 @@ class Activator {
 			'2.0.0'        => 'updates/update-2.0.0.php',
 		);
 		foreach ( self::pending_db_updates( $db_updates, (string) $old, (string) $current ) as $updater ) {
-			include $updater;
+			// A missing file would only warn on include and the bumped latch would skip it for good:
+			// throw so it is restored. Absolute, so neither include_path nor the cwd can stand in.
+			$path = __DIR__ . '/' . $updater;
+			if ( ! is_readable( $path ) ) {
+				throw new \RuntimeException( 'Update file not readable: ' . esc_html( basename( $updater ) ) );
+			}
+			include $path;
 		}
 
 		// Bring untouched gallery copies up to the bundled markup. Runs here for immediacy on a

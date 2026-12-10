@@ -731,6 +731,104 @@ class Test_Activator extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A pending update file of Free's own that is missing (an interrupted plugin update) is logged
+	 * and puts the version latch back, so the upgrade stays due, instead of an include warning
+	 * followed by a bumped latch that skips the migration for good. No later file runs, the lock is
+	 * released, and a same-named file under the working directory does not stand in for it.
+	 *
+	 * @covers ::version_check
+	 * @covers ::db_upgrade
+	 */
+	public function test_missing_update_file_restores_latch_logs_and_runs_no_later_file(): void {
+		$decoy_dir = getcwd() . '/updates';
+		$made_dir  = ! is_dir( $decoy_dir ) && mkdir( $decoy_dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- test fixture.
+		file_put_contents( $decoy_dir . '/update-1.9.0.php', "<?php\n\$GLOBALS['wcpos_test_decoy_ran'] = true;\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- test fixture.
+		try {
+			$result = $this->upgrade_from_1_8_13( true );
+		} finally {
+			wp_delete_file( $decoy_dir . '/update-1.9.0.php' );
+			if ( $made_dir ) {
+				rmdir( $decoy_dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- test fixture cleanup.
+			}
+		}
+
+		$this->assertArrayNotHasKey( 'wcpos_test_decoy_ran', $GLOBALS );
+		$this->assertSame( '1.8.13', get_option( self::DB_VERSION_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+		// update-1.10.0.php seeds this option; it must not run past the missing update-1.9.0.php.
+		$this->assertFalse( get_option( \WCPOS\WooCommercePOS\Services\Lifecycle_Events::FIRST_OPEN_OPTION ) );
+		$this->assertCount( 0, array_filter( $result['warnings'], static fn( string $w ): bool => 0 === strpos( $w, 'include' ) ) );
+		$this->assertCount( 1, array_filter( $result['logged'], static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS database upgrade failed: Update file not readable: update-1.9.0.php' ) ) );
+
+		// Still due: the next request queues the upgrade again.
+		remove_all_actions( 'woocommerce_init' );
+		$this->run_version_check();
+		$this->assertNotFalse( has_action( 'woocommerce_init' ) );
+	}
+
+	/**
+	 * With every pending update file present, the same upgrade runs them all and stamps the latch.
+	 *
+	 * @covers ::version_check
+	 * @covers ::db_upgrade
+	 */
+	public function test_present_update_files_run_and_stamp_the_latch(): void {
+		$result = $this->upgrade_from_1_8_13( false );
+
+		$this->assertSame( \WCPOS\WooCommercePOS\VERSION, get_option( self::DB_VERSION_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+		$this->assertNotFalse( get_option( \WCPOS\WooCommercePOS\Services\Lifecycle_Events::FIRST_OPEN_OPTION ) );
+		$this->assertCount( 0, array_filter( $result['warnings'], static fn( string $w ): bool => 0 === strpos( $w, 'include' ) ) );
+		$this->assertCount( 0, array_filter( $result['logged'], static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS database upgrade failed' ) ) );
+	}
+
+	/**
+	 * Upgrade from 1.8.13 (update-1.9.0.php, update-1.10.0.php and update-2.0.0.php pending), with
+	 * update-1.9.0.php renamed away or present. PHP warnings are recorded, not thrown, as in
+	 * production: PHPUnit's conversion would hand them to the upgrade's catch and hide the defect.
+	 *
+	 * @param bool $hide_1_9_0 Rename update-1.9.0.php away for the run.
+	 *
+	 * @return array{logged: string[], warnings: string[]} Messages logged, and every PHP warning raised.
+	 */
+	private function upgrade_from_1_8_13( bool $hide_1_9_0 ): array {
+		update_option( self::DB_VERSION_OPTION, '1.8.13' );
+		delete_option( \WCPOS\WooCommercePOS\Services\Lifecycle_Events::FIRST_OPEN_OPTION );
+		$file     = dirname( __DIR__, 2 ) . '/includes/updates/update-1.9.0.php';
+		$hidden   = $file . '.hidden-by-test';
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- record warnings as production would see them.
+		set_error_handler(
+			static function ( int $errno, string $errstr ) use ( &$warnings ): bool {
+				$warnings[] = $errstr;
+				return true;
+			},
+			E_WARNING
+		);
+		if ( $hide_1_9_0 ) {
+			rename( $file, $hidden ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- simulate a file an interrupted update left out.
+		}
+		try {
+			$this->run_version_check();
+			$logged = $this->capture_log(
+				static function (): void {
+					do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+				}
+			);
+		} finally {
+			if ( $hide_1_9_0 ) {
+				rename( $hidden, $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- restore the file.
+			}
+			restore_error_handler();
+		}
+
+		return array(
+			'logged'   => $logged,
+			'warnings' => $warnings,
+		);
+	}
+
+	/**
 	 * With no update plan registered, an upgrade's observable sequence is the one Free has always
 	 * had: latch stamped and lock taken at version_check, one woocommerce_init callback and one
 	 * shutdown safety net, then the migration finishes before the lock is released and the safety
