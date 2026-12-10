@@ -19,6 +19,7 @@ class Test_Ledger_Refund_Legs extends \WP_UnitTestCase {
 	public function setUp(): void {
 		parent::setUp();
 		Capture_Mode_Registry::instance()->register( 'refund_legs_pending', Refund_Legs_Pending_Handler::class );
+		Refund_Legs_Pending_Handler::$recorded = null;
 	}
 
 	/** Another request holds the order lock: nothing is returned and the caller is told to retry. */
@@ -92,8 +93,9 @@ class Test_Ledger_Refund_Legs extends \WP_UnitTestCase {
 			array(
 				'returned' => array(
 					$first + array(
-						'status'       => 'succeeded',
-						'provider_ref' => null,
+						'status'          => 'succeeded',
+						'provider_ref'    => null,
+						'recorded_amount' => '10.00',
 					),
 				),
 				'failed'   => $middle + array( 'error' => 'Refund amount cannot be allocated to this payment.' ),
@@ -124,8 +126,9 @@ class Test_Ledger_Refund_Legs extends \WP_UnitTestCase {
 			array(
 				'returned' => array(
 					$leg + array(
-						'status'       => 'pending',
-						'provider_ref' => 're_legs_1',
+						'status'          => 'pending',
+						'provider_ref'    => 're_legs_1',
+						'recorded_amount' => '5.00',
 					),
 				),
 				'failed'   => null,
@@ -133,6 +136,21 @@ class Test_Ledger_Refund_Legs extends \WP_UnitTestCase {
 			),
 			$result
 		);
+	}
+
+	/** A handler that records less than was asked: the leg keeps the asked `amount` and reports what was recorded. */
+	public function test_refund_legs_handler_records_a_different_amount_reports_it_beside_the_requested_one(): void {
+		// Arrange: the provider returns 4.00 of the 5.00 asked.
+		list( $order, $rows ) = $this->order_with_rows( 1, null, 'refund_legs_pending' );
+		$refund = $this->refund_of( $order, '5.00' );
+		Refund_Legs_Pending_Handler::$recorded = '4.00';
+
+		// Act.
+		$result = Ledger::instance()->refund_legs( $order, $refund->get_id(), array( $this->leg( $rows[0], '5.00' ) ) );
+
+		// Assert.
+		$this->assertSame( '5.00', $result['returned'][0]['amount'] );
+		$this->assertSame( '4.00', $result['returned'][0]['recorded_amount'] );
 	}
 
 	/** Called inside the caller's own with_fresh_order(), the lock re-enters and is released after. */
@@ -235,6 +253,13 @@ class Test_Ledger_Refund_Legs extends \WP_UnitTestCase {
 /** A provider that accepts every refund as pending, with its own reference. */
 class Refund_Legs_Pending_Handler extends Manual_Handler {
 	/**
+	 * The amount recorded instead of the one asked; null records the asked amount.
+	 *
+	 * @var string|null
+	 */
+	public static $recorded = null;
+
+	/**
 	 * Answer pending.
 	 *
 	 * @param array  $row       Payment row.
@@ -244,7 +269,7 @@ class Refund_Legs_Pending_Handler extends Manual_Handler {
 	public function refund( array $row, int $refund_id, string $amount ) {
 		$row['refunds'][] = array(
 			'id'           => $refund_id,
-			'amount'       => $amount,
+			'amount'       => self::$recorded ?? $amount,
 			'status'       => 'pending',
 			'provider_ref' => 're_legs_1',
 		);

@@ -165,8 +165,7 @@ final class Order_Lock {
 		return $this->with_lock(
 			$order->get_id(),
 			static function () use ( $order, $fn ) {
-				Order_Meta_Store::forget_datastore_cache( $order->get_id() );
-				$order->read_meta_data( true );
+				Order_Meta_Store::reread_meta( $order );
 				return $fn( $order );
 			}
 		);

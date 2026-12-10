@@ -1432,7 +1432,8 @@ class Ledger {
 	 * @param WC_Order $order     Parent order.
 	 * @param int      $refund_id WooCommerce refund ID.
 	 * @param array    $legs      Legs, each `payment_id` and `amount`; any other key passes through to its outcome.
-	 * @return array|WP_Error `returned`: legs with the allocation's `status` (succeeded|pending) and `provider_ref`;
+	 * @return array|WP_Error `returned`: legs with the allocation's `status` (succeeded|pending), `provider_ref` and
+	 *                        `recorded_amount` (what the handler recorded, which may differ from the requested `amount`);
 	 *                        `failed`: the refused leg with its `error` message, or null; `skipped`: legs never
 	 *                        attempted. WP_Error: the lock, or the first leg, was refused.
 	 */
@@ -1457,8 +1458,9 @@ class Ledger {
 					}
 					foreach ( $row['refunds'] ?? array() as $allocation ) {
 						if ( (int) $allocation['id'] === $refund_id ) {
-							$leg['status']       = (string) $allocation['status'];
-							$leg['provider_ref'] = $allocation['provider_ref'] ?? null;
+							$leg['status']          = (string) $allocation['status'];
+							$leg['provider_ref']    = $allocation['provider_ref'] ?? null;
+							$leg['recorded_amount'] = (string) $allocation['amount']; // A handler may record other than `amount`.
 						}
 					}
 					$returned[] = $leg;
