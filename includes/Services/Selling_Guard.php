@@ -459,6 +459,10 @@ final class Selling_Guard {
 
 	/**
 	 * The money permissions a line's pushed price needs, as keys. With $any, a custom item's change in either direction needs prices.
+	 * The money is judged against line_model(): a sign flip by its candidates; a stored line pushed at quantity 0 needs both
+	 * permissions (`w1`) unless its subtotal and total are both 0, coupons or not; from stored quantity 0 only (ii) is open, and
+	 * with no reference the line needs both (`w1`). On a stored line whose quantity changes, a field the push omits is judged
+	 * as the stored value it keeps, and any need it raises is a `w1`: a 422, never a put-back.
 	 *
 	 * @param array      $view Line view.
 	 * @param array      $line Pushed line.
@@ -482,23 +486,41 @@ final class Selling_Guard {
 				$needs[ $any ? self::PRICES : self::DISCOUNTS ] = true;
 			}
 		}
-		// The money against line_model(); a coupon's share sits in the total, so then only the subtotal.
+		// The money against line_model(); a coupon's share sits in the total, so then only the subtotal (not at quantity 0).
 		$model = self::line_model( $view, $line, $price, $ref );
-		if ( null !== $model && $model['floor'] ) {
-			return array_fill_keys( array( self::PRICES, self::DISCOUNTS ), 'floor' );
+		if ( null !== $model && ( $model['floor'] || $model['refuse'] ) ) {
+			return array_fill_keys( array( self::PRICES, self::DISCOUNTS ), $model['floor'] ? 'floor' : 'w1' );
 		}
-		foreach ( null === $model ? array() : ( $coupons ? array( 'subtotal' ) : array( 'subtotal', 'total' ) ) as $field ) {
+		list( $both, $pin ) = array( array( self::PRICES, self::DISCOUNTS ), array() );
+		foreach ( null === $model ? array() : ( $coupons && ! $model['strict'] ? array( 'subtotal' ) : array( 'subtotal', 'total' ) ) as $field ) {
 			list( $want, $unit, $anchored, $open ) = $model[ $field ];
-			$mark                                  = $anchored && null !== $ref && ! $any ? 'w1' : true;
-			$off                                   = isset( $line[ $field ] ) ? (float) $line[ $field ] - ( $open ?? $want ) : 0.0;
-			if ( null !== $open && isset( $line[ $field ] ) && self::same( $line[ $field ], $open, $model['rp'] ) ) {
+			// A field the push omits on a quantity edit keeps its stored value (wc/v3 sets only what is sent): judged as that, refuse-only.
+			$held  = ! isset( $line[ $field ] ) && isset( $model['held'][ $field ] );
+			$value = $held ? $model['held'][ $field ] : ( $line[ $field ] ?? null );
+			if ( null === $value ) {
+				continue;
+			}
+			$mark  = $held || $model['strict'] || ( $anchored && null !== $ref && ! $any ) ? 'w1' : true;
+			$off   = (float) $value - ( $open ?? $want );
+			$add   = array();
+			$first = false;
+			if ( $model['strict'] ) {
+				$add = self::same( $value, $want, $model['rp'] ) ? array() : $both; // Quantity 0: no money.
+			} elseif ( null !== $open && self::same( $value, $open, $model['rp'] ) ) {
 				continue; // The unmoved candidate (ii).
-			} elseif ( $model['pick'] && isset( $line[ $field ] ) && self::same( $line[ $field ], $want, $model['rp'] ) ) {
+			} elseif ( $model['pick'] && self::same( $value, $want, $model['rp'] ) ) {
 				// The anchored candidate (i), always open: a fractional quantity at it must still keep the stored per-unit net.
-				$needs += null === $unit || self::same( (float) $line[ $field ] / $model['qty'], $unit, $model['rp'] ) ? array() : array_fill_keys( array( self::PRICES, self::DISCOUNTS ), $mark );
+				$add   = null === $unit || self::same( (float) $value / $model['qty'], $unit, $model['rp'] ) ? array() : $both;
+				$first = true;
 			} elseif ( abs( $off ) * 10 ** $model['rp'] > $model['tol'] + ( $model['tol'] ? 1e-6 : 0 ) ) {
 				// A miss is judged against (ii) when it is open, and put back to it; else against (i).
-				$needs[ $off > 0 || $any ? self::PRICES : self::DISCOUNTS ] = null === $open ? $mark : true;
+				$add  = array( $off > 0 || $any ? self::PRICES : self::DISCOUNTS );
+				$mark = $held || null === $open ? $mark : true;
+			}
+			foreach ( $add as $cap ) {
+				// An omitted field's need stays a 422 whatever the other field adds.
+				$pin[ $cap ]   = $held || ! empty( $pin[ $cap ] );
+				$needs[ $cap ] = $pin[ $cap ] ? 'w1' : ( $first ? $needs[ $cap ] ?? $mark : $mark );
 			}
 		}
 		return $needs;
@@ -507,10 +529,12 @@ final class Selling_Guard {
 	/**
 	 * What a line's money is judged against, per field [value, per-unit net to keep or null, anchored, unmoved candidate or
 	 * null], rp = max(dp + 2, 6) the app's rounding precision. A stored line with no reference, or at its stored price and tax,
-	 * whose quantities share a sign: its stored money exactly; at another quantity the stored per-unit net scaled (i, anchored;
-	 * a fractional |q| must also keep that per-unit net), and P at the new quantity (ii) too when the stored money is P's at
-	 * the stored one; below QTY_FLOOR on |q| a `floor`. A stored line whose quantity changes sign or is 0: null, no money check.
-	 * Any other line: Line_Port at its price, within one unit. Null with no price.
+	 * with both quantities non-zero (a sign flip included): its stored money exactly; at another quantity the stored per-unit
+	 * net scaled with the signed quantities (i, anchored; a fractional |q| must also keep that per-unit net), and P at the new
+	 * quantity (ii) too when the stored money is P's at the stored one; below QTY_FLOOR on |q| a `floor`. A stored line pushed
+	 * at quantity 0: `strict`, both fields 0. From stored quantity 0: with a reference at its stored price and tax only (ii),
+	 * exactly; with no reference `refuse`. `held`: on a stored line whose quantity changes, the stored money wc/v3 keeps for a
+	 * field the push omits. Any other line: Line_Port at its price, within one unit. Null with no price.
 	 *
 	 * @param array      $view  Line view.
 	 * @param array      $line  Pushed line.
@@ -522,12 +546,24 @@ final class Selling_Guard {
 		$rp    = max( $state->dp() + 2, 6 );
 		$item  = $view['item'];
 		$qty   = self::num( $line['quantity'] ?? null ) ?? '1';
-		$model = array_combine( array( 'rp', 'tol', 'pick', 'floor', 'qty' ), array( $rp, 1.0, false, false, (float) $qty ) );
+		$model = array_combine( array( 'rp', 'tol', 'pick', 'floor', 'qty', 'strict', 'refuse', 'held' ), array( $rp, 1.0, false, false, (float) $qty, false, false, array() ) );
 		if ( null !== $item ) {
 			list( $q_s, $q_p ) = self::quantities( $view, $line );
 			$kept_p            = self::num( $view['kept']['price'] ?? null );
-			// Signed quantities of one sign: a return line (both negative) is judged as a sale line is, on |q|.
-			if ( $q_s * $q_p > 0 && ( null === $ref || ( ! self::tax_moved( $view, $line ) && self::num( $view['push']['price'] ?? $view['kept']['price'] ?? null ) === $kept_p ) ) ) {
+			$unmoved           = null === $ref || ( ! self::tax_moved( $view, $line ) && self::num( $view['push']['price'] ?? $view['kept']['price'] ?? null ) === $kept_p );
+			// On a quantity edit wc/v3 keeps a money field the push omits (prepare_line_items() sets only what is sent).
+			$model['held'] = $q_s !== $q_p ? array_combine( array( 'subtotal', 'total' ), array( (float) $item->get_subtotal(), (float) $item->get_total() ) ) : array();
+			if ( 0.0 === $q_p || ( 0.0 === $q_s && null === $ref ) ) {
+				// Quantity 0: no money. From quantity 0 with no reference: no unit to carry and no price to port, refused.
+				return array_merge( $model, array_fill_keys( array( 'subtotal', 'total' ), array( 0.0, null, false, null ) ), array_combine( array( 'strict', 'refuse' ), array( 0.0 === $q_p, 0.0 !== $q_p ) ) );
+			}
+			if ( 0.0 === $q_s && $unmoved && null !== $kept_p ) {
+				// From quantity 0 at the stored price and tax: only (ii), P at the pushed quantity, exactly.
+				$open = (float) Line_Port::money( $state, $kept_p, $q_p, ...self::line_tax( $view, $line ) );
+				return array_merge( $model, array( 'tol' => 0.0 ), array_fill_keys( array( 'subtotal', 'total' ), array( $open, null, false, $open ) ) );
+			}
+			// Signed quantities, a flip included: a return line is judged as a sale line is, on |q|.
+			if ( 0.0 !== $q_s && $unmoved ) {
 				$min   = min( abs( $q_s ), abs( $q_p ) );
 				$whole = floor( abs( $q_s ) ) === abs( $q_s ) && floor( abs( $q_p ) ) === abs( $q_p ) && $min >= 1;
 				$model = array_merge( $model, array_combine( array( 'tol', 'pick', 'floor', 'qty' ), array( 0.0, $q_s !== $q_p, ! $whole && $q_s !== $q_p && $min < self::QTY_FLOOR, $q_p ) ) );
@@ -540,10 +576,6 @@ final class Selling_Guard {
 					$model[ $field ] = $q_s === $q_p ? array( $stored, null, false, null ) : array( Line_Port::round_half_up( $unit * $q_p, $rp ), $whole ? null : $unit, true, $open );
 				}
 				return $model;
-			}
-			if ( $q_s * $q_p <= 0 ) {
-				// A sign flip, or a quantity to or from 0: no money check, as base b4e742b4 judged it (the reference checks only).
-				return null;
 			}
 		}
 		if ( null === self::num( $price ) || ( null === $item && null === self::product( $view ) ) ) {
@@ -753,7 +785,7 @@ final class Selling_Guard {
 			$rp = max( $view['state']->dp() + 2, 6 );
 			foreach ( array( 'subtotal', 'total' ) as $field ) {
 				$stored         = $view['item']->{'get_' . $field}();
-				$line[ $field ] = $qty === $stored_qty || $stored_qty * $qty <= 0 ? (string) $stored : number_format( Line_Port::round_half_up( Line_Port::round_half_up( (float) $stored / $stored_qty, $rp ) * $qty, $rp ), $rp, '.', '' );
+				$line[ $field ] = $qty === $stored_qty || 0.0 === $stored_qty * $qty ? (string) $stored : number_format( Line_Port::round_half_up( Line_Port::round_half_up( (float) $stored / $stored_qty, $rp ) * $qty, $rp ), $rp, '.', '' );
 			}
 		} elseif ( null !== $ref && ( null !== $view['item'] || null !== self::product( $view ) ) ) {
 			$line['subtotal'] = Line_Port::money( $view['state'], $ref[0], $qty, ...self::line_tax( $view, $line, $set['tax_status'] ?? null ) );
