@@ -488,25 +488,29 @@ final class Selling_Guard {
 			return array_fill_keys( array( self::PRICES, self::DISCOUNTS ), 'floor' );
 		}
 		foreach ( null === $model ? array() : ( $coupons ? array( 'subtotal' ) : array( 'subtotal', 'total' ) ) as $field ) {
-			list( $want, $unit, $anchored ) = $model[ $field ];
-			$mark                           = $anchored && null !== $ref && ! $any ? 'w1' : true;
-			$off                            = isset( $line[ $field ] ) ? (float) $line[ $field ] - $want : 0.0;
-			if ( $model['pick'] && isset( $line[ $field ] ) && self::same( $line[ $field ], $want, $model['rp'] ) ) {
-				// A fractional quantity at the anchored candidate must still keep the stored per-unit net.
+			list( $want, $unit, $anchored, $open ) = $model[ $field ];
+			$mark                                  = $anchored && null !== $ref && ! $any ? 'w1' : true;
+			$off                                   = isset( $line[ $field ] ) ? (float) $line[ $field ] - ( $open ?? $want ) : 0.0;
+			if ( null !== $open && isset( $line[ $field ] ) && self::same( $line[ $field ], $open, $model['rp'] ) ) {
+				continue; // The unmoved candidate (ii).
+			} elseif ( $model['pick'] && isset( $line[ $field ] ) && self::same( $line[ $field ], $want, $model['rp'] ) ) {
+				// The anchored candidate (i), always open: a fractional quantity at it must still keep the stored per-unit net.
 				$needs += null === $unit || self::same( (float) $line[ $field ] / $model['qty'], $unit, $model['rp'] ) ? array() : array_fill_keys( array( self::PRICES, self::DISCOUNTS ), $mark );
 			} elseif ( abs( $off ) * 10 ** $model['rp'] > $model['tol'] + ( $model['tol'] ? 1e-6 : 0 ) ) {
-				$needs[ $off > 0 || $any ? self::PRICES : self::DISCOUNTS ] = $mark;
+				// A miss is judged against (ii) when it is open, and put back to it; else against (i).
+				$needs[ $off > 0 || $any ? self::PRICES : self::DISCOUNTS ] = null === $open ? $mark : true;
 			}
 		}
 		return $needs;
 	}
 
 	/**
-	 * What a line's money is judged against, per field [value, per-unit net to keep or null, anchored], rp = max(dp + 2, 6) the
-	 * app's rounding precision. A stored line with no reference, or at its stored price and tax: its stored money exactly; at
-	 * another quantity one exact candidate: P at the new quantity when the stored money is P's at the stored one (unmoved),
-	 * else the stored per-unit net scaled (anchored; a fractional quantity must also keep that per-unit net), and below
-	 * QTY_FLOOR a `floor`. Any other line: Line_Port at its price, within one unit. Null with no price.
+	 * What a line's money is judged against, per field [value, per-unit net to keep or null, anchored, unmoved candidate or
+	 * null], rp = max(dp + 2, 6) the app's rounding precision. A stored line with no reference, or at its stored price and tax,
+	 * whose quantities share a sign: its stored money exactly; at another quantity the stored per-unit net scaled (i, anchored;
+	 * a fractional |q| must also keep that per-unit net), and P at the new quantity (ii) too when the stored money is P's at
+	 * the stored one; below QTY_FLOOR on |q| a `floor`. A stored line whose quantity changes sign or is 0: null, no money check.
+	 * Any other line: Line_Port at its price, within one unit. Null with no price.
 	 *
 	 * @param array      $view  Line view.
 	 * @param array      $line  Pushed line.
@@ -522,29 +526,31 @@ final class Selling_Guard {
 		if ( null !== $item ) {
 			list( $q_s, $q_p ) = self::quantities( $view, $line );
 			$kept_p            = self::num( $view['kept']['price'] ?? null );
-			if ( $q_s > 0 && ( null === $ref || ( ! self::tax_moved( $view, $line ) && self::num( $view['push']['price'] ?? $view['kept']['price'] ?? null ) === $kept_p ) ) ) {
-				$whole = floor( $q_s ) === $q_s && floor( $q_p ) === $q_p && $q_s >= 1 && $q_p >= 1;
-				$model = array_merge( $model, array_combine( array( 'tol', 'pick', 'floor', 'qty' ), array( 0.0, $q_s !== $q_p, ! $whole && $q_s !== $q_p && min( $q_s, $q_p ) < self::QTY_FLOOR, $q_p ) ) );
-				$port = null !== $ref && null !== $kept_p && $q_s !== $q_p ? static fn( $q ) => Line_Port::money( $state, $kept_p, $q, ...self::line_tax( $view, $line ) ) : null;
+			// Signed quantities of one sign: a return line (both negative) is judged as a sale line is, on |q|.
+			if ( $q_s * $q_p > 0 && ( null === $ref || ( ! self::tax_moved( $view, $line ) && self::num( $view['push']['price'] ?? $view['kept']['price'] ?? null ) === $kept_p ) ) ) {
+				$min   = min( abs( $q_s ), abs( $q_p ) );
+				$whole = floor( abs( $q_s ) ) === abs( $q_s ) && floor( abs( $q_p ) ) === abs( $q_p ) && $min >= 1;
+				$model = array_merge( $model, array_combine( array( 'tol', 'pick', 'floor', 'qty' ), array( 0.0, $q_s !== $q_p, ! $whole && $q_s !== $q_p && $min < self::QTY_FLOOR, $q_p ) ) );
+				$port  = null !== $ref && null !== $kept_p && $q_s !== $q_p ? static fn( $q ) => Line_Port::money( $state, $kept_p, $q, ...self::line_tax( $view, $line ) ) : null;
 				foreach ( array( 'subtotal', 'total' ) as $field ) {
 					$stored = (float) $item->{'get_' . $field}();
 					$unit   = Line_Port::round_half_up( $stored / $q_s, $rp );
-					if ( $q_s === $q_p ) {
-						$model[ $field ] = array( $stored, null, false );
-					} elseif ( null !== $port && self::same( $stored, $port( $q_s ), $rp ) ) {
-						$model[ $field ] = array( (float) $port( $q_p ), null, false );
-					} else {
-						$model[ $field ] = array( Line_Port::round_half_up( $unit * $q_p, $rp ), $whole ? null : $unit, true );
-					}
+					// At another quantity (i), the stored per-unit net scaled, is always open; (ii), P at it, only when unmoved.
+					$open            = null !== $port && self::same( $stored, $port( $q_s ), $rp ) ? (float) $port( $q_p ) : null;
+					$model[ $field ] = $q_s === $q_p ? array( $stored, null, false, null ) : array( Line_Port::round_half_up( $unit * $q_p, $rp ), $whole ? null : $unit, true, $open );
 				}
 				return $model;
+			}
+			if ( $q_s * $q_p <= 0 ) {
+				// A sign flip, or a quantity to or from 0: no money check, as base b4e742b4 judged it (the reference checks only).
+				return null;
 			}
 		}
 		if ( null === self::num( $price ) || ( null === $item && null === self::product( $view ) ) ) {
 			return null;
 		}
 		$money = (float) Line_Port::money( $state, self::num( $price ), $qty, ...self::line_tax( $view, $line ) );
-		return array_merge( $model, array_fill_keys( array( 'subtotal', 'total' ), array( $money, null, false ) ) );
+		return array_merge( $model, array_fill_keys( array( 'subtotal', 'total' ), array( $money, null, false, null ) ) );
 	}
 
 	/**
@@ -615,16 +621,17 @@ final class Selling_Guard {
 
 	/**
 	 * A money input as a plain decimal string, or null: an int (>= 0 unless $signed), a string of digits with an optional
-	 * fraction (a leading minus when $signed), and with $floats a finite float >= 0, written at ten decimals, trimmed.
+	 * fraction (a leading minus when $signed), and with $floats a finite float (>= 0 unless $signed), written at ten
+	 * decimals, trimmed; -0.0 reads as 0.
 	 *
 	 * @param mixed $value  The pushed value.
 	 * @param bool  $floats Whether a float is read (a price or a quantity: the app may send a JSON number).
-	 * @param bool  $signed Whether a negative value is allowed (fee and shipping totals).
+	 * @param bool  $signed Whether a negative value is allowed (a line's quantity, subtotal and total, a fee or shipping total).
 	 */
 	private static function plain( $value, bool $floats, bool $signed = false ): ?string {
-		if ( is_float( $value ) && $floats && is_finite( $value ) && $value >= 0 ) {
-			$value = sprintf( '%.10F', abs( $value ) ); // abs(): -0.0 reads as 0.
-			$value = false === strpos( $value, '.' ) ? $value : rtrim( rtrim( $value, '0' ), '.' );
+		if ( is_float( $value ) && $floats && is_finite( $value ) && ( $signed || $value >= 0 ) ) {
+			$value = rtrim( rtrim( sprintf( '%.10F', $value ), '0' ), '.' );
+			$value = '-0' === $value ? '0' : $value; // -0.0, or a negative too small to write, reads as 0.
 		} elseif ( is_int( $value ) && ( $signed || $value >= 0 ) ) {
 			return (string) $value;
 		}
@@ -633,7 +640,8 @@ final class Selling_Guard {
 
 	/**
 	 * A 422 for the first pushed money value that is not a plain decimal (plain()), for every caller: a line's subtotal
-	 * and total, its quantity and pos_data price and regular price (floats read), a fee's or shipping line's total.
+	 * and total and its quantity (signed: a return line), its pos_data price and regular price (>= 0; floats read with the
+	 * quantity), a fee's or shipping line's total (signed).
 	 *
 	 * @param array $forward The forward payload.
 	 */
@@ -646,12 +654,12 @@ final class Selling_Guard {
 				}
 				$fields = 'line_items' === $key ? array( 'subtotal', 'total' ) : array( 'total' );
 				foreach ( array_intersect_key( $line, array_flip( $fields ) ) as $field => $value ) {
-					$checks[ "{$key}[{$i}].{$field}" ] = array( $value, false, 'line_items' !== $key );
+					$checks[ "{$key}[{$i}].{$field}" ] = array( $value, false, true );
 				}
 				if ( 'line_items' !== $key ) {
 					continue;
 				}
-				$checks += array_key_exists( 'quantity', $line ) ? array( "{$key}[{$i}].quantity" => array( $line['quantity'], true, false ) ) : array();
+				$checks += array_key_exists( 'quantity', $line ) ? array( "{$key}[{$i}].quantity" => array( $line['quantity'], true, true ) ) : array();
 				foreach ( (array) ( $line['meta_data'] ?? array() ) as $entry ) {
 					$data = self::POS_DATA === Meta_Entry::key( $entry ) ? (array) Meta_Normalizer::decode_to_array( Meta_Entry::value( $entry ) ) : array();
 					foreach ( array_intersect_key( $data, array_flip( array( 'price', 'regular_price' ) ) ) as $field => $value ) {
@@ -745,7 +753,7 @@ final class Selling_Guard {
 			$rp = max( $view['state']->dp() + 2, 6 );
 			foreach ( array( 'subtotal', 'total' ) as $field ) {
 				$stored         = $view['item']->{'get_' . $field}();
-				$line[ $field ] = $qty === $stored_qty || $stored_qty <= 0 ? (string) $stored : number_format( Line_Port::round_half_up( Line_Port::round_half_up( (float) $stored / $stored_qty, $rp ) * $qty, $rp ), $rp, '.', '' );
+				$line[ $field ] = $qty === $stored_qty || $stored_qty * $qty <= 0 ? (string) $stored : number_format( Line_Port::round_half_up( Line_Port::round_half_up( (float) $stored / $stored_qty, $rp ) * $qty, $rp ), $rp, '.', '' );
 			}
 		} elseif ( null !== $ref && ( null !== $view['item'] || null !== self::product( $view ) ) ) {
 			$line['subtotal'] = Line_Port::money( $view['state'], $ref[0], $qty, ...self::line_tax( $view, $line, $set['tax_status'] ?? null ) );
