@@ -14,6 +14,7 @@
 namespace WCPOS\WooCommercePOS\Tests\Sync;
 
 use WCPOS\WooCommercePOS\API\V2\Write_Controller;
+use WCPOS\WooCommercePOS\API\V2\Writers\Order_Writer;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Reader;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Types;
 use WCPOS\WooCommercePOS\Sync\Mutation_Store;
@@ -147,6 +148,42 @@ class Test_Born_Twice_Repair_Guard extends Sync_REST_Store_Test_Case {
 		$tax_ids = ( new Tax_Id_Reader() )->read_for_order( wc_get_order( $id ) );
 		$this->assertCount( 1, $tax_ids );
 		$this->assertSame( '12345678909', $tax_ids[0]['value'] );
+	}
+
+	/**
+	 * T8: a logged-out caller does not own a POS order whose `_pos_user` is `'0'`.
+	 *
+	 * The push route cannot reach this, because its capability check comes
+	 * first, so this calls the writer directly and pins the writer's own guard.
+	 */
+	public function test_logged_out_direct_writer_on_a_pos_order_with_pos_user_zero_writes_nothing(): void {
+		// Arrange.
+		$id     = $this->make_order( 'woocommerce-pos', array( '_pos_user' => '0' ) );
+		$before = $this->snapshot( $id );
+		wp_set_current_user( 0 );
+		$writer = new Order_Writer( new Mutation_Store() );
+
+		// Act.
+		$result = $writer->validate_existing_create( $id, $this->payload(), array() );
+		$writer->after_recovery( $id, $this->payload( true ) );
+
+		// Assert.
+		$this->assertNull( $result );
+		$this->assertSame( $before, $this->snapshot( $id ) );
+		$this->assertSame( array(), ( new Tax_Id_Reader() )->read_for_order( wc_get_order( $id ) ) );
+	}
+
+	/** T9: a zero-padded `_pos_user` is not the caller's id, so the order is not claimed. */
+	public function test_born_twice_on_a_pos_order_with_a_zero_padded_pos_user_writes_nothing(): void {
+		// Arrange.
+		$id     = $this->make_order( 'woocommerce-pos', array( '_pos_user' => '0' . $this->cashier ) );
+		$before = $this->snapshot( $id );
+
+		// Act.
+		( new Order_Writer( new Mutation_Store() ) )->validate_existing_create( $id, $this->payload(), array() );
+
+		// Assert.
+		$this->assertSame( $before, $this->snapshot( $id ) );
 	}
 
 	/**
