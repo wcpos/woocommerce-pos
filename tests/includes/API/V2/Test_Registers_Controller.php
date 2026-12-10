@@ -496,7 +496,7 @@ class Test_Registers_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 123, $response->get_data()['store_id'] );
 	}
 
-	/** A create filter that refuses writes no register and answers its own code and status. */
+	/** A create filter that refuses skips the deprecated twin, writes no register and answers its own code and status. */
 	public function test_create_filter_refusal_writes_nothing_and_answers_the_error(): void {
 		// Arrange.
 		$repository = $this->use_multi_register_repository();
@@ -504,17 +504,25 @@ class Test_Registers_Controller extends WCPOS_REST_Unit_Test_Case {
 		$filter = static function () {
 			return new \WP_Error( 'wcpos_test_refused', 'Refused.', array( 'status' => 409 ) );
 		};
+		$twin_ran = false;
+		$twin = static function ( $fields ) use ( &$twin_ran ) {
+			$twin_ran = true;
+			return $fields;
+		};
 		add_filter( 'wcpos_register_upsert_fields', $filter );
+		add_filter( 'woocommerce_pos_register_upsert_fields', $twin );
 		try {
 			// Act.
 			$response = $this->post_register( array( 'name' => 'Front' ) );
 		} finally {
 			remove_filter( 'wcpos_register_upsert_fields', $filter );
+			remove_filter( 'woocommerce_pos_register_upsert_fields', $twin );
 		}
 		// Assert.
 		$this->assertSame( 409, $response->get_status() );
 		$this->assertSame( 'wcpos_test_refused', $response->get_data()['code'] );
 		$this->assertSame( $before, $repository->rows );
+		$this->assertFalse( $twin_ran );
 	}
 
 	/** Patch requires a manager and changes only the name and float of Free's register. */
@@ -638,7 +646,7 @@ class Test_Registers_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertTrue( $filter_saw_lock );
 	}
 
-	/** An update filter that refuses changes no field, answers its own code and status, and frees the lock. */
+	/** An update filter that refuses skips the deprecated twin, changes no field, answers its own code and status, and frees the lock. */
 	public function test_patch_update_filter_refusal_writes_nothing_and_answers_the_error(): void {
 		// Arrange.
 		$store = new Register_Store();
@@ -654,17 +662,25 @@ class Test_Registers_Controller extends WCPOS_REST_Unit_Test_Case {
 		$filter = static function () {
 			return new \WP_Error( 'wcpos_test_refused', 'Refused.', array( 'status' => 409 ) );
 		};
+		$twin_ran = false;
+		$twin = static function ( $fields ) use ( &$twin_ran ) {
+			$twin_ran = true;
+			return $fields;
+		};
 		add_filter( 'wcpos_register_update_fields', $filter );
+		add_filter( 'woocommerce_pos_register_update_fields', $twin );
 		try {
 			// Act.
 			$response = $this->server->dispatch( $request );
 		} finally {
 			remove_filter( 'wcpos_register_update_fields', $filter );
+			remove_filter( 'woocommerce_pos_register_update_fields', $twin );
 		}
 		// Assert.
 		$this->assertSame( 409, $response->get_status() );
 		$this->assertSame( 'wcpos_test_refused', $response->get_data()['code'] );
 		$this->assertSame( $row, $store->get( $row['id'] ) );
+		$this->assertFalse( $twin_ran );
 		$contender = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
 		$name = 'wcpos_register_' . $row['id'];
 		try {
