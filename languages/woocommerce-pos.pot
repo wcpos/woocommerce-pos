@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-10T12:10:25+00:00\n"
+"POT-Creation-Date: 2026-12-10T15:12:09+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -1115,7 +1115,7 @@ msgstr ""
 #: includes/API/V2/Payment_Methods_Controller.php:110
 #: includes/Payments/Contract/Gateway_Handler.php:59
 #: includes/Payments/Contract/Gateway_Submission.php:131
-#: includes/Payments/Contract/Ledger.php:1732
+#: includes/Payments/Contract/Ledger.php:1782
 msgid "Payment method not found."
 msgstr ""
 
@@ -1141,7 +1141,7 @@ msgstr ""
 
 #: includes/API/V2/Payment_Methods_Controller.php:116
 #: includes/Payments/Contract/Gateway_Submission.php:52
-#: includes/Payments/Contract/Ledger.php:3420
+#: includes/Payments/Contract/Ledger.php:3470
 msgid "Payment capture mode is unsupported."
 msgstr ""
 
@@ -1601,19 +1601,19 @@ msgid "Payment method is disabled."
 msgstr ""
 
 #: includes/Payments/Contract/Ledger.php:885
-#: includes/Payments/Contract/Ledger.php:1793
-#: includes/Payments/Contract/Ledger.php:1854
+#: includes/Payments/Contract/Ledger.php:1843
+#: includes/Payments/Contract/Ledger.php:1904
 msgid "The order is already paid."
 msgstr ""
 
 #: includes/Payments/Contract/Ledger.php:885
-#: includes/Payments/Contract/Ledger.php:1794
+#: includes/Payments/Contract/Ledger.php:1844
 msgid "Payment amount exceeds the order balance."
 msgstr ""
 
 #: includes/Payments/Contract/Ledger.php:897
-#: includes/Payments/Contract/Ledger.php:1796
-#: includes/Payments/Contract/Ledger.php:1984
+#: includes/Payments/Contract/Ledger.php:1846
+#: includes/Payments/Contract/Ledger.php:2034
 msgid "Another payment is already in progress on this order."
 msgstr ""
 
@@ -1642,92 +1642,92 @@ msgid "The refund could not be reserved; retry."
 msgstr ""
 
 #. translators: 1: refund ID, 2: amount with currency, 3: payment method ID
-#: includes/Payments/Contract/Ledger.php:1442
+#: includes/Payments/Contract/Ledger.php:1492
 #, php-format
 msgid "WCPOS: refund #%1$d for %2$s was sent to %3$s; confirm it with the provider before retrying."
 msgstr ""
 
 #. translators: 1: refund ID, 2: amount with currency, 3: payment method ID
-#: includes/Payments/Contract/Ledger.php:1442
+#: includes/Payments/Contract/Ledger.php:1492
 #, php-format
 msgid "WCPOS: refund #%1$d for %2$s did not go through %3$s but its reservation could not be removed; check the payment before retrying."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1517
-#: includes/Payments/Contract/Ledger.php:1707
+#: includes/Payments/Contract/Ledger.php:1567
+#: includes/Payments/Contract/Ledger.php:1757
 #: includes/Payments/Contract/Settlement.php:51
 msgid "Payment id must be a UUID."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1538
-#: includes/Payments/Contract/Ledger.php:1772
+#: includes/Payments/Contract/Ledger.php:1588
+#: includes/Payments/Contract/Ledger.php:1822
 msgid "Payment id conflicts with an existing payment."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1580
+#: includes/Payments/Contract/Ledger.php:1630
 msgid "Refund status is invalid."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1710
-#: includes/Payments/Contract/Ledger.php:1714
+#: includes/Payments/Contract/Ledger.php:1760
+#: includes/Payments/Contract/Ledger.php:1764
 msgid "Payment amount must be positive."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1719
+#: includes/Payments/Contract/Ledger.php:1769
 msgid "Payment currency must match the order."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1795
+#: includes/Payments/Contract/Ledger.php:1845
 msgid "Provider-confirmed amount or currency does not match the payment."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:1901
+#: includes/Payments/Contract/Ledger.php:1951
 msgid "The order is not covered by its payments."
 msgstr ""
 
 #. translators: %s: payment row uuid.
-#: includes/Payments/Contract/Ledger.php:2061
+#: includes/Payments/Contract/Ledger.php:2111
 #, php-format
 msgid "WCPOS payment %s voided."
 msgstr ""
 
 #. translators: 1: payment row uuid, 2: void reason given by the cashier.
-#: includes/Payments/Contract/Ledger.php:2063
+#: includes/Payments/Contract/Ledger.php:2113
 #, php-format
 msgid "WCPOS payment %1$s voided: %2$s"
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:2104
+#: includes/Payments/Contract/Ledger.php:2154
 msgid "Tender correction is not available while a fiscal module is active."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:2141
+#: includes/Payments/Contract/Ledger.php:2191
 msgid "This payment cannot be corrected."
 msgstr ""
 
 #. translators: 1: payment row uuid, 2: old payment method title, 3: new payment method title, 4: amount.
-#: includes/Payments/Contract/Ledger.php:2206
+#: includes/Payments/Contract/Ledger.php:2256
 #, php-format
 msgid "WCPOS payment %1$s corrected: %2$s to %3$s (%4$s)"
 msgstr ""
 
 #. translators: 1: payment row uuid, 2: old payment method title, 3: new payment method title, 4: amount, 5: reference the cashier gave.
-#: includes/Payments/Contract/Ledger.php:2208
+#: includes/Payments/Contract/Ledger.php:2258
 #, php-format
 msgid "WCPOS payment %1$s corrected: %2$s to %3$s (%4$s), reference %5$s"
 msgstr ""
 
 #. translators: %s: what the deferred work was for.
-#: includes/Payments/Contract/Ledger.php:2995
+#: includes/Payments/Contract/Ledger.php:3045
 #, php-format
 msgid "WCPOS: %s did not complete; reconcile manually."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:3415
+#: includes/Payments/Contract/Ledger.php:3465
 msgid "Payment not found."
 msgstr ""
 
-#: includes/Payments/Contract/Ledger.php:3425
+#: includes/Payments/Contract/Ledger.php:3475
 msgid "Payment transition is invalid."
 msgstr ""
 
@@ -1739,7 +1739,7 @@ msgstr ""
 msgid "A payment command needs the order revision it was built against."
 msgstr ""
 
-#: includes/Payments/Contract/Order_Lock.php:140
+#: includes/Payments/Contract/Order_Lock.php:142
 msgid "Another payment operation is running on this order."
 msgstr ""
 
