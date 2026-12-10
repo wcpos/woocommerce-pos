@@ -496,6 +496,27 @@ class Test_Registers_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 123, $response->get_data()['store_id'] );
 	}
 
+	/** A create filter that refuses writes no register and answers its own code and status. */
+	public function test_create_filter_refusal_writes_nothing_and_answers_the_error(): void {
+		// Arrange.
+		$repository = $this->use_multi_register_repository();
+		$before = $repository->rows;
+		$filter = static function () {
+			return new \WP_Error( 'wcpos_test_refused', 'Refused.', array( 'status' => 409 ) );
+		};
+		add_filter( 'wcpos_register_upsert_fields', $filter );
+		try {
+			// Act.
+			$response = $this->post_register( array( 'name' => 'Front' ) );
+		} finally {
+			remove_filter( 'wcpos_register_upsert_fields', $filter );
+		}
+		// Assert.
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'wcpos_test_refused', $response->get_data()['code'] );
+		$this->assertSame( $before, $repository->rows );
+	}
+
 	/** Patch requires a manager and changes only the name and float of Free's register. */
 	public function test_patch_requires_manager_and_ignores_status_and_store(): void {
 		$id = $this->create_register()['id'];
@@ -615,6 +636,43 @@ class Test_Registers_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertNotFalse( $update );
 		$this->assertGreaterThan( $lock, $update );
 		$this->assertTrue( $filter_saw_lock );
+	}
+
+	/** An update filter that refuses changes no field, answers its own code and status, and frees the lock. */
+	public function test_patch_update_filter_refusal_writes_nothing_and_answers_the_error(): void {
+		// Arrange.
+		$store = new Register_Store();
+		$row = $this->create_register( array( 'name' => 'Front' ) );
+		$request = $this->wp_rest_patch_request( '/wcpos/v2/registers/' . $row['id'] );
+		$request->set_method( 'PATCH' );
+		$request->set_body_params(
+			array(
+				'name' => 'Back',
+				'default_float' => '12.50',
+			)
+		);
+		$filter = static function () {
+			return new \WP_Error( 'wcpos_test_refused', 'Refused.', array( 'status' => 409 ) );
+		};
+		add_filter( 'wcpos_register_update_fields', $filter );
+		try {
+			// Act.
+			$response = $this->server->dispatch( $request );
+		} finally {
+			remove_filter( 'wcpos_register_update_fields', $filter );
+		}
+		// Assert.
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'wcpos_test_refused', $response->get_data()['code'] );
+		$this->assertSame( $row, $store->get( $row['id'] ) );
+		$contender = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$name = 'wcpos_register_' . $row['id'];
+		try {
+			$this->assertSame( '1', (string) $contender->get_var( $contender->prepare( 'SELECT GET_LOCK( %s, 0 )', $name ) ) );
+		} finally {
+			$contender->get_var( $contender->prepare( 'SELECT RELEASE_LOCK( %s )', $name ) );
+			$contender->close();
+		}
 	}
 
 	/** Unknown register returns 404. */

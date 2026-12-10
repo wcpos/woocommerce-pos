@@ -84,14 +84,18 @@ final class Register_Store {
 	 *
 	 * @param array                 $fields Validated fields.
 	 * @param \WP_REST_Request|null $request REST create context for the Pro fields filter.
+	 * @return array|\WP_Error The created row, or the filter's refusal with nothing written.
 	 * @throws \RuntimeException When storage fails or refuses another register.
 	 */
-	public function create( array $fields, ?\WP_REST_Request $request = null ): array {
+	public function create( array $fields, ?\WP_REST_Request $request = null ) {
 		$id           = wp_generate_uuid4();
 		$fields['id'] = $id;
 		if ( null !== $request ) {
-			/** Filter initial registration fields; Pro may set store_id. */
+			/** Filter initial registration fields; Pro may set store_id, or refuse with a WP_Error. */
 			$fields = apply_filters( 'wcpos_register_upsert_fields', $fields, $request );
+			if ( is_wp_error( $fields ) ) {
+				return $fields;
+			}
 			$fields = apply_filters_deprecated( 'woocommerce_pos_register_upsert_fields', array( $fields, $request ), '2.0.0', 'wcpos_register_upsert_fields' );
 		}
 		$fields['id'] = $id;
