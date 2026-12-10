@@ -1443,6 +1443,30 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 		$this->assert_put_back( $response, $order_id, Selling_Guard::DISCOUNTS, '0.016807', 'q 2 at 0.016805' );
 	}
 
+	/** Unmoved P 0.01 at 19%, q 1 to 100: 0.840320 lies between (i) 0.8403 and (ii) 0.840336, so the side is (ii)'s. */
+	public function test_r2b_a_miss_between_the_candidates_is_judged_against_the_open_one(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$unit = $this->net( 'DE', '0.01', 1 );
+		$this->assertSame( array( '0.008403', '0.840336' ), array( $unit, $this->net( 'DE', '0.01', 100 ) ) );
+		$this->assertSame( '0.8403', $this->decimal( $this->scaled( $unit, 1, 100 ) ), '(i)' );
+
+		// A: under (ii), so a discount; DISCOUNTS is held.
+		$this->deny( array( Selling_Guard::PRICES, Selling_Guard::TAXES ) );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '0.01', 1 );
+		$this->step( $order_id, $item_id, $product, 100, '0.840320', $this->billing( 'DE' ), 'A: q 100 at 0.840320' );
+		$this->assertSame( '0.840320', $this->item( $order_id )->get_subtotal(), 'A: accepted as pushed' );
+
+		// B: the same push without DISCOUNTS.
+		$this->deny( array( Selling_Guard::DISCOUNTS, Selling_Guard::TAXES ) );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '0.01', 1 );
+		$response                             = $this->push( $order_id, array( $this->line( $item_id, $product, 100, '0.840320' ) ), $this->billing( 'DE' ) );
+
+		// Assert: refused DISCOUNTS and put back to (ii).
+		$this->assert_put_back( $response, $order_id, Selling_Guard::DISCOUNTS, '0.840336', 'B: q 100 at 0.840320' );
+	}
+
 	public function test_r2b_put_back_without_a_reference_writes_the_rounded_anchored_value(): void {
 		// Arrange: a no-reference line at q 3, subtotal 10.
 		$this->rates();
