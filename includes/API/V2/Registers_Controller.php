@@ -102,7 +102,8 @@ class Registers_Controller extends WP_REST_Controller {
 			return $fields;
 		}
 		try {
-			return new WP_REST_Response( ( new Register_Store() )->create( $fields, $request ), 201 );
+			$row = ( new Register_Store() )->create( $fields, $request );
+			return is_wp_error( $row ) ? $row : new WP_REST_Response( $row, 201 );
 		} catch ( \RuntimeException $error ) {
 			return $this->write_error();
 		}
@@ -222,8 +223,11 @@ class Registers_Controller extends WP_REST_Controller {
 					if ( ! $row || ! Store_Reach::for_request( $request )->admits( $row['store_id'] ) ) {
 						return $this->not_found();
 					}
-					/** Filter admin fields; Pro may authorize store reassignment. */
+					/** Filter admin fields; Pro may authorize store reassignment, or refuse with a WP_Error. */
 					$fields = apply_filters( 'wcpos_register_update_fields', $fields, $row, $request );
+					if ( is_wp_error( $fields ) ) {
+						return $fields;
+					}
 					$fields = apply_filters_deprecated( 'woocommerce_pos_register_update_fields', array( $fields, $row, $request ), '2.0.0', 'wcpos_register_update_fields' );
 					return new WP_REST_Response( $store->update( $id, $fields ) );
 				},
