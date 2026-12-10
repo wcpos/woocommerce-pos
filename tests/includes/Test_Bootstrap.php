@@ -36,7 +36,7 @@ class Test_Bootstrap extends WP_UnitTestCase {
 		}
 		foreach ( self::ENV_NAMES as $name ) {
 			putenv( $name );
-			unset( $_ENV[ $name ] );
+			unset( $_ENV[ $name ], $_SERVER[ $name ] );
 		}
 		parent::tearDown();
 	}
@@ -69,11 +69,11 @@ class Test_Bootstrap extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The .env parser skips comments and lines without `=`, and never overrides a variable already set.
+	 * The .env parser skips comments and lines without `=`, and never overrides a name already in $_SERVER or $_ENV.
 	 */
 	public function test_load_env_skips_comments_and_bare_lines_and_keeps_existing_values(): void {
 		// Arrange.
-		putenv( 'WCPOS_TEST_ENV_EXISTING=from-process' );
+		$_SERVER['WCPOS_TEST_ENV_EXISTING'] = 'from-server';
 		$_ENV['WCPOS_TEST_ENV_IN_ENV'] = 'from-env-array';
 		$this->env_file                = (string) wp_tempnam( 'wcpos-env' );
 		file_put_contents( // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- test fixture.
@@ -101,7 +101,7 @@ class Test_Bootstrap extends WP_UnitTestCase {
 		// Assert.
 		$this->assertSame( 'a=b', getenv( 'WCPOS_TEST_ENV_NEW' ) );
 		$this->assertSame( 'a=b', $_ENV['WCPOS_TEST_ENV_NEW'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- asserting what the parser wrote.
-		$this->assertSame( 'from-process', getenv( 'WCPOS_TEST_ENV_EXISTING' ) );
+		$this->assertFalse( getenv( 'WCPOS_TEST_ENV_EXISTING' ) );
 		$this->assertArrayNotHasKey( 'WCPOS_TEST_ENV_EXISTING', $_ENV );
 		$this->assertSame( 'from-env-array', $_ENV['WCPOS_TEST_ENV_IN_ENV'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- asserting what the parser wrote.
 		$this->assertFalse( getenv( 'WCPOS_TEST_ENV_IN_ENV' ) );

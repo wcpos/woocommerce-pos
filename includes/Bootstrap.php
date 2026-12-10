@@ -155,7 +155,7 @@ final class Bootstrap {
 	}
 
 	/**
-	 * Load .env flags for development. Skips comments and lines without `=`; never overrides a set variable.
+	 * Load .env flags for development. Skips comments and lines without `=`; never overrides a name already in $_SERVER or $_ENV.
 	 *
 	 * @param string $file The path to the .env file.
 	 */
@@ -179,11 +179,7 @@ final class Bootstrap {
 			$name               = trim( $name );
 			$value              = trim( $value );
 
-			if (
-				! \array_key_exists( $name, $_SERVER )
-				&& ! \array_key_exists( $name, $_ENV )
-				&& false === \getenv( $name )
-			) {
+			if ( ! \array_key_exists( $name, $_SERVER ) && ! \array_key_exists( $name, $_ENV ) ) {
 				putenv( \sprintf( '%s=%s', $name, $value ) );
 				$_ENV[ $name ] = $value;
 			}
