@@ -1093,6 +1093,23 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '0.000028', $this->net( 'FR', '0.03', 0.001 ) );
 	}
 
+	public function test_port_writes_a_negative_amount_as_the_apps_string(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+
+		// Act and assert: JavaScript String(n) for a return line, P 9.99 at 19% incl.
+		$this->assertSame( '-8.394958', $this->net( 'DE', '9.99', -1 ) );
+		$this->assertSame( '-16.789916', $this->net( 'DE', '9.99', -2 ) );
+
+		// Arrange: excl.
+		$this->config( false );
+
+		// Act and assert: excl, and a negative result that rounds to zero is '0', never '-0'.
+		$this->assertSame( '-9.99', $this->net( 'DE', '9.99', -1 ) );
+		$this->assertSame( '0', $this->net( 'DE', '0.000001', -0.1 ) );
+	}
+
 	// ---- Round 2 (R1, N1): a stored line without a reference is judged against its stored money. ----
 
 	/**
@@ -1265,6 +1282,7 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 
 		// Assert: refused DISCOUNTS and put back to port( 9.99, -2 ), not a 422.
 		$this->assert_put_back( $response, $order_id, Selling_Guard::DISCOUNTS, $port, 'cut' );
+		$this->assertSame( '-16.789916', $this->item( $order_id )->get_subtotal(), 'the put-back subtotal is the app\'s string' );
 	}
 
 	public function test_r2b_return_line_minus_2_to_minus_1_at_the_port_is_accepted(): void {

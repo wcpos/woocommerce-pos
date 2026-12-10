@@ -36,7 +36,9 @@ final class Line_Port {
 		// calculateTaxes (inclusive): the amount through addNumberPrecision / removeNumberPrecision, each rate rounded at dp + rp, the sum too.
 		$taxes = $state->prices_include_tax() ? self::inclusive( self::round_half_up( $amount * 10 ** $dp, $rp - $dp ) / 10 ** $dp, $rates ) : array();
 		$tax   = self::round_half_up( array_sum( array_map( static fn( $one ) => self::round_half_up( $one, $dp + $rp ), $taxes ) ), $dp + $rp );
-		return self::shortest( self::round_half_up( $amount - $tax, $rp ) ); // cart-line.ts L348-349, L395-396: String(roundHalfUp(…, rp)).
+		$result = self::round_half_up( $amount - $tax, $rp );
+		// cart-line.ts L348-349, L395-396: String(roundHalfUp(…, rp)); a negative (return) line keeps its sign, a zero is '0'.
+		return ( $result < 0 ? '-' : '' ) . self::shortest( abs( $result ) );
 	}
 
 	/**
