@@ -145,4 +145,68 @@ class Test_Frontend extends WP_UnitTestCase {
 			}
 		}
 	}
+
+	/**
+	 * A session that cannot be minted still renders the page, with empty credentials and no token.
+	 */
+	public function test_get_template_mint_failure_renders_empty_credentials_without_tokens(): void {
+		// Arrange: an administrator with no bearer; a refresh token expired at signing fails validation.
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Preserve the exact test environment for cleanup.
+		$https            = $_SERVER['HTTPS'] ?? null;
+		$_SERVER['HTTPS'] = 'on';
+		$expired          = static function ( $token ) {
+			$token        = (array) $token;
+			$token['exp'] = time() - HOUR_IN_SECONDS;
+
+			return $token;
+		};
+		$no_http          = static function () {
+			return array(
+				'headers'  => array(),
+				'body'     => '',
+				'response' => array(
+					'code'    => 200,
+					'message' => 'OK',
+				),
+				'cookies'  => array(),
+			);
+		};
+		$stop             = static function () {
+			throw new \RuntimeException( 'wcpos_footer reached' );
+		};
+		add_filter( 'wcpos_jwt_refresh_token_before_sign', $expired );
+		add_filter( 'pre_http_request', $no_http );
+		add_action( 'wcpos_footer', $stop, 99 );
+		$level = ob_get_level();
+		ob_start();
+
+		// Act.
+		try {
+			( new Frontend() )->get_template();
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'wcpos_footer reached', $e->getMessage() );
+		} finally {
+			while ( ob_get_level() > $level + 1 ) {
+				ob_end_flush();
+			}
+			$output = (string) ob_get_clean();
+			remove_action( 'wcpos_footer', $stop, 99 );
+			remove_filter( 'pre_http_request', $no_http );
+			remove_filter( 'wcpos_jwt_refresh_token_before_sign', $expired );
+			wp_set_current_user( 0 );
+			if ( null === $https ) {
+				unset( $_SERVER['HTTPS'] );
+			} else {
+				$_SERVER['HTTPS'] = $https;
+			}
+		}
+
+		// Assert.
+		$this->assertStringContainsString( 'var initialProps = ', $output );
+		$this->assertStringContainsString( '"wp_credentials":[]', $output );
+		foreach ( array( 'access_token', 'refresh_token', 'eyJ' ) as $secret ) {
+			$this->assertStringNotContainsString( $secret, $output );
+		}
+	}
 }

@@ -16,6 +16,7 @@ use WCPOS\WooCommercePOS\Services\Auth as AuthService;
 use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Pin_Session_Ceiling;
 use WCPOS\WooCommercePOS\Services\Session_Registry;
+use WCPOS\WooCommercePOS\Templates\Frontend;
 use WP_Application_Passwords;
 use WP_Error;
 use WP_REST_Request;
@@ -655,6 +656,50 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $parent, $refresh->jti );
 	}
 
+	/** R3: a PIN bearer asking for another user's data gets that user's own fresh, unmarked session. */
+	public function test_pin_ceiling_web_frontend_other_user_gets_own_unmarked_session(): void {
+		// Arrange: A = $this->admin by PIN, B = $this->caller (the till cashier).
+		$auth   = AuthService::instance();
+		$parent = $auth->validate_token( $this->pin_session( $this->admin )['refresh_token'], 'refresh' )->jti;
+		$auth->authenticate_request();
+		unset( $_COOKIE['wcpos_web_session_jti'] );
+		$entry = $auth->sessions()->entry( $this->admin->ID, $parent );
+
+		// Act.
+		$data = $auth->get_user_data( $this->caller, true );
+
+		// Assert.
+		$this->assertNotEmpty( $data );
+		$refresh = $auth->validate_token( $data['refresh_token'], 'refresh' );
+		$this->assertNotWPError( $refresh );
+		$this->assertNotSame( $parent, $refresh->jti );
+		$this->assertNotSame( 'pin', $refresh->amr ?? null );
+		$this->assertNotSame( 'pin', $auth->sessions()->entry( $this->caller->ID, $refresh->jti )['auth'] ?? null );
+		$this->assertTrue( $auth->sessions()->is_live( $this->admin->ID, $parent ) );
+		$this->assertSame( $entry, $auth->sessions()->entry( $this->admin->ID, $parent ) );
+	}
+
+	/** P1c on the page: the /pos page of a PIN bearer whose parent is revoked renders no token. */
+	public function test_pin_ceiling_pos_page_with_revoked_parent_renders_no_tokens(): void {
+		// Arrange.
+		$auth   = AuthService::instance();
+		$parent = $auth->validate_token( $this->pin_session( $this->admin )['refresh_token'], 'refresh' )->jti;
+		$auth->authenticate_request();
+		$auth->sessions()->revoke( $this->admin->ID, $parent );
+		$count = \count( $auth->sessions()->entries( $this->admin->ID ) );
+
+		// Act.
+		$output = $this->render_pos_page();
+
+		// Assert.
+		$this->assertStringContainsString( 'var initialProps = ', $output );
+		$this->assertStringContainsString( '"wp_credentials":[]', $output );
+		foreach ( array( 'access_token', 'refresh_token', 'eyJ' ) as $secret ) {
+			$this->assertStringNotContainsString( $secret, $output );
+		}
+		$this->assertCount( $count, $auth->sessions()->entries( $this->admin->ID ) );
+	}
+
 	/** P2: the refresh reuse path keeps the mark and never extends the expiry. */
 	public function test_pin_ceiling_refresh_reuse_keeps_mark_and_expiry(): void {
 		$auth    = AuthService::instance();
@@ -776,6 +821,44 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $access_token; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
 		$this->reauthenticate();
 		$this->assertSame( $user_id, get_current_user_id() );
+	}
+
+	/**
+	 * Render the real /pos page for the current user up to the end of its footer; the template
+	 * ends in exit, so a footer callback after the inline props stops it.
+	 *
+	 * @return string The rendered output.
+	 */
+	private function render_pos_page(): string {
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Preserve the exact test environment for cleanup.
+		$https            = $_SERVER['HTTPS'] ?? null;
+		$_SERVER['HTTPS'] = 'on';
+		$stop             = static function () {
+			throw new RuntimeException( 'wcpos_footer reached' );
+		};
+		add_action( 'wcpos_footer', $stop, 99 );
+		$level = ob_get_level();
+		ob_start();
+
+		try {
+			( new Frontend() )->get_template();
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( 'wcpos_footer reached', $e->getMessage() );
+		} finally {
+			while ( ob_get_level() > $level + 1 ) {
+				ob_end_flush();
+			}
+			$output = (string) ob_get_clean();
+			remove_action( 'wcpos_footer', $stop, 99 );
+			wp_set_current_user( 0 );
+			if ( null === $https ) {
+				unset( $_SERVER['HTTPS'] );
+			} else {
+				$_SERVER['HTTPS'] = $https;
+			}
+		}
+
+		return $output;
 	}
 
 	/** A new request with no credentials. */
