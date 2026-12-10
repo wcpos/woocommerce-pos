@@ -3452,10 +3452,16 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 		// A retry after a crash that persisted the order but not (all of) its audit meta hits the
 		// born-twice guard; it must re-stamp so the recovered order still carries the audit trail.
 		$store = new Fake_Mutation_Store();
-		$store->resolve = 900; // order already exists → born-twice path (no POST)
 		$cashier_id = self::factory()->user->create();
 		wp_set_current_user( $cashier_id );
-		$this->setRestResponse( array( 'id' => 900 ), 200 );
+		// The repair touches only the caller's own POS order, so the existing order is a real one.
+		$order = new \WC_Order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->update_meta_data( '_pos_user', (string) $cashier_id );
+		$order->save();
+		$order_id = $order->get_id();
+		$store->resolve = $order_id; // order already exists → born-twice path (no POST)
+		$this->setRestResponse( array( 'id' => $order_id ), 200 );
 
 		$this->push(
 			$store,
@@ -3477,7 +3483,7 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 		);
 
 		$this->assertCount( 1, $store->auditMeta );
-		$this->assertSame( 900, $store->auditMeta[0]['id'] );
+		$this->assertSame( $order_id, $store->auditMeta[0]['id'] );
 		$this->assertSame( 'woocommerce-pos', $store->auditMeta[0]['created_via'] );
 		$this->assertSame( (string) $cashier_id, $store->auditMeta[0]['meta']['_pos_user'] );
 		$this->assertArrayNotHasKey( '_woocommerce_pos_version', $store->auditMeta[0]['meta'] );
@@ -3923,13 +3929,21 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 	public function test_order_poison_retry_does_not_guess_accepting_version(): void {
 		$store = new Fake_Mutation_Store();
 		$store->persistUuidOk = false;
-		$this->setRestResponse( array( 'id' => 4242 ), 201 );
+		// Recovery repairs only the caller's own POS order, so the created order is a real one.
+		$cashier_id = self::factory()->user->create();
+		wp_set_current_user( $cashier_id );
+		$order = new \WC_Order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->update_meta_data( '_pos_user', (string) $cashier_id );
+		$order->save();
+		$order_id = $order->get_id();
+		$this->setRestResponse( array( 'id' => $order_id ), 201 );
 
 		$result = $this->push( $store, array( 'collection' => 'orders' ) );
 		$this->assertSame( 'woo_rxdb_sync_identity_persistence_failed', $result->get_error_code() );
 
 		$store->persistUuidOk = true;
-		$this->setRestResponse( array( 'id' => 4242 ), 200 );
+		$this->setRestResponse( array( 'id' => $order_id ), 200 );
 		$retry = $this->push( $store, array( 'collection' => 'orders' ) );
 
 		$this->assertSame( 201, $retry->get_status() );
