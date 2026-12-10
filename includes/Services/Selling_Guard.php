@@ -101,7 +101,9 @@ final class Selling_Guard {
 	public static function judge_prices( ?\WC_Order $stored, array $forward, bool $paid, Tax_State $state, int $create_store = 0 ) {
 		$refused = array();
 		$store   = self::store_id( $stored, $create_store );
-		$coupons = ! empty( $forward['coupon_lines'] ) || ( null !== $stored && array() !== $stored->get_coupons() );
+		$recalc  = self::recalc( $stored, $forward );
+		// A stored coupon and no coupon_lines: a total within one unit of the stored one on an unchanged line is kept as stored.
+		$penny   = null !== $stored && array() !== $stored->get_coupons() && array() === ( $forward['coupon_lines'] ?? array() );
 		$lines   = current_user_can( self::PRICES ) && current_user_can( self::DISCOUNTS ) ? array() : (array) ( $forward['line_items'] ?? array() );
 		foreach ( $lines as $i => $line ) {
 			$view = self::line_view( $stored, $line, $store, $state );
@@ -109,7 +111,12 @@ final class Selling_Guard {
 			if ( null === $view || $view['pid'] <= 0 || ( null === $view['item'] && null === $ref ) ) {
 				continue;
 			}
-			$needs    = self::price_needs( $view, $line, $ref, false, $coupons );
+			if ( $penny && null !== $view['item'] && is_numeric( $line['total'] ?? null ) && 1 === count( array_unique( self::quantities( $view, $line ), SORT_REGULAR ) )
+				&& abs( (float) $line['total'] - (float) $view['item']->get_total() ) <= 10 ** -$state->dp() + 1e-9 ) {
+				$forward['line_items'][ $i ]['total'] = (string) $view['item']->get_total();
+				$line                                 = array_diff_key( $forward['line_items'][ $i ], array( 'total' => true ) );
+			}
+			$needs    = self::price_needs( $view, $line, $ref, false, $recalc );
 			$missing  = array_filter( array_keys( $needs ), static fn( $cap ) => ! current_user_can( $cap ) );
 			$refused += array_fill_keys( $missing, true );
 			$error    = $missing && ! $paid ? self::net_changed( $line, array_intersect_key( $needs, array_flip( $missing ) ) ) : null;
@@ -491,32 +498,37 @@ final class Selling_Guard {
 		if ( null !== $model && ( $model['floor'] || $model['refuse'] ) ) {
 			return array_fill_keys( array( self::PRICES, self::DISCOUNTS ), $model['floor'] ? 'floor' : 'w1' );
 		}
-		list( $both, $pin ) = array( array( self::PRICES, self::DISCOUNTS ), array() );
+		list( $both, $pin, $passed ) = array( array( self::PRICES, self::DISCOUNTS ), array(), false );
 		foreach ( null === $model ? array() : ( $coupons && ! $model['strict'] ? array( 'subtotal' ) : array( 'subtotal', 'total' ) ) as $field ) {
 			list( $want, $unit, $anchored, $open ) = $model[ $field ];
 			// A field the push omits on a quantity edit keeps its stored value (wc/v3 sets only what is sent): judged as that, refuse-only.
 			$held  = ! isset( $line[ $field ] ) && isset( $model['held'][ $field ] );
 			$value = $held ? $model['held'][ $field ] : ( $line[ $field ] ?? null );
-			if ( null === $value ) {
+			// A pushed total equal to its pushed subtotal, which passed, on a stored line is never a discount.
+			if ( null === $value || ( 'total' === $field && $passed && null !== $view['item'] && ! $model['strict'] && isset( $line['subtotal'] ) && ! $held
+				&& self::same( $value, $line['subtotal'], $model['rp'] ) ) ) {
 				continue;
 			}
-			$mark  = $held || $model['strict'] || ( $anchored && null !== $ref && ! $any ) ? 'w1' : true;
+			$fit   = null === $unit || self::same( (float) $value / $model['qty'], $unit, $model['rp'] );
+			$mark  = $held || $model['strict'] || ( $anchored && null !== $ref ) ? 'w1' : true;
 			$off   = (float) $value - ( $open ?? $want );
 			$add   = array();
 			$first = false;
 			if ( $model['strict'] ) {
 				$add = self::same( $value, $want, $model['rp'] ) ? array() : $both; // Quantity 0: no money.
 			} elseif ( null !== $open && self::same( $value, $open, $model['rp'] ) ) {
-				continue; // The unmoved candidate (ii).
-			} elseif ( $model['pick'] && self::same( $value, $want, $model['rp'] ) ) {
-				// The anchored candidate (i), always open: a fractional quantity at it must still keep the stored per-unit net.
-				$add   = null === $unit || self::same( (float) $value / $model['qty'], $unit, $model['rp'] ) ? array() : $both;
+				$add = array(); // The unmoved candidate (ii).
+			} elseif ( $model['pick'] && self::same( $value, $want, $model['rp'] ) && ( $fit || null === $open ) ) {
+				// The anchored candidate (i), always open: a fractional quantity at it must still keep the stored per-unit net; when
+				// it does not and (ii) is open, a miss against (ii) (below).
+				$add   = $fit ? array() : $both;
 				$first = true;
 			} elseif ( abs( $off ) * 10 ** $model['rp'] > $model['tol'] + ( $model['tol'] ? 1e-6 : 0 ) ) {
 				// A miss is judged against (ii) when it is open, and put back to it; else against (i).
 				$add  = array( $off > 0 || $any ? self::PRICES : self::DISCOUNTS );
 				$mark = $held || null === $open ? $mark : true;
 			}
+			$passed = ! $add;
 			foreach ( $add as $cap ) {
 				// An omitted field's need stays a 422 whatever the other field adds.
 				$pin[ $cap ]   = $held || ! empty( $pin[ $cap ] );
@@ -545,7 +557,7 @@ final class Selling_Guard {
 		$state = $view['state'];
 		$rp    = max( $state->dp() + 2, 6 );
 		$item  = $view['item'];
-		$qty   = self::num( $line['quantity'] ?? null ) ?? '1';
+		$qty   = self::qty( $line['quantity'] ?? null );
 		$model = array_combine( array( 'rp', 'tol', 'pick', 'floor', 'qty', 'strict', 'refuse', 'held' ), array( $rp, 1.0, false, false, (float) $qty, false, false, array() ) );
 		if ( null !== $item ) {
 			list( $q_s, $q_p ) = self::quantities( $view, $line );
@@ -649,6 +661,17 @@ final class Selling_Guard {
 	private static function num( $value ): ?string {
 		$plain = self::plain( $value, true );
 		return null === $plain ? null : wc_format_decimal( $plain, false, true );
+	}
+
+	/**
+	 * A pushed line quantity as a signed plain decimal string (a return line is negative); '1' when missing or not plain(), -0 as 0.
+	 *
+	 * @param mixed $value The pushed quantity.
+	 */
+	private static function qty( $value ): string {
+		$plain = self::plain( $value, true, true );
+		$qty   = null === $plain ? '1' : wc_format_decimal( $plain, false, true );
+		return 0.0 === (float) $qty ? '0' : $qty;
 	}
 
 	/**
@@ -779,7 +802,7 @@ final class Selling_Guard {
 		if ( $view['rebound'] ) {
 			unset( $line['id'] );
 		}
-		list( $stored_qty, $qty ) = null !== $view['item'] ? self::quantities( $view, $line ) : array( null, self::num( $line['quantity'] ?? null ) ?? '1' );
+		list( $stored_qty, $qty ) = null !== $view['item'] ? self::quantities( $view, $line ) : array( null, self::qty( $line['quantity'] ?? null ) );
 		if ( null !== $view['item'] && ( $qty === $stored_qty || null === $ref ) ) {
 			// At another quantity with no reference to price it at, line_model()'s anchored candidate: the stored per-unit net × the quantity.
 			$rp = max( $view['state']->dp() + 2, 6 );
@@ -828,7 +851,8 @@ final class Selling_Guard {
 	}
 
 	/**
-	 * Whether a pushed line is a removal marker: removing a line needs no permission.
+	 * Whether a pushed line is a removal marker: removing a line needs no permission. An int 0 quantity is one only while
+	 * the quantity schema stays `integer` (wc/v3 removes the line); relaxed to `number` it is a float 0.0 and the line is kept.
 	 *
 	 * @param string $key  The forward's line collection.
 	 * @param array  $line Pushed line.
@@ -839,7 +863,7 @@ final class Selling_Guard {
 			'fee_lines'      => 'name',
 			'shipping_lines' => 'method_id',
 		)[ $key ];
-		return ( array_key_exists( $field, $line ) && null === $line[ $field ] ) || ( 'line_items' === $key && 0 === ( $line['quantity'] ?? null ) );
+		return ( array_key_exists( $field, $line ) && null === $line[ $field ] ) || ( 'line_items' === $key && 0 === ( $line['quantity'] ?? null ) && ! Decimal_Quantities::relaxes_this_request() );
 	}
 
 	/**
@@ -911,20 +935,7 @@ final class Selling_Guard {
 			);
 		}
 
-		// Stored set keys, stored codes, and each stored quick discount's code and intent by code.
-		$stored_keys  = array();
-		$stored_codes = array();
-		$stored_quick = array();
-		foreach ( $stored ? $stored->get_coupons() : array() as $item ) {
-			$intent   = Quick_Discount::intent_from_item( $item );
-			$code_key = Quick_Discount::set_key( $item->get_code(), null );
-
-			$stored_keys[]             = Quick_Discount::set_key( $item->get_code(), $intent );
-			$stored_codes[ $code_key ] = true;
-			if ( null !== $intent ) {
-				$stored_quick[ $code_key ] = array( $item->get_code(), $intent );
-			}
-		}
+		list( $stored_keys, $stored_codes, $stored_quick ) = self::stored_coupons( $stored );
 
 		$refused = array();
 		foreach ( $forward['coupon_lines'] as $i => $line ) {
@@ -1000,6 +1011,52 @@ final class Selling_Guard {
 			'forward' => $forward,
 			'refused' => $entries,
 		);
+	}
+
+	/**
+	 * Stored set keys, stored codes, and each stored quick discount's code and intent by code.
+	 *
+	 * @param \WC_Order|null $stored The stored order.
+	 */
+	private static function stored_coupons( ?\WC_Order $stored ): array {
+		$out = array( array(), array(), array() );
+		foreach ( $stored ? $stored->get_coupons() : array() as $item ) {
+			$intent   = Quick_Discount::intent_from_item( $item );
+			$code_key = Quick_Discount::set_key( $item->get_code(), null );
+
+			$out[0][]             = Quick_Discount::set_key( $item->get_code(), $intent );
+			$out[1][ $code_key ] = true;
+			if ( null !== $intent ) {
+				$out[2][ $code_key ] = array( $item->get_code(), $intent );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Whether WooCommerce recalculates the line totals for coupons (then only a line's subtotal is judged): the push carries
+	 * coupon_lines and every entry resolves, by a stored coupon item's id, by a store coupon's code, or as a quick discount
+	 * judge_coupons() passes (the cashier gives discounts, or it is a stored one).
+	 *
+	 * @param \WC_Order|null $stored  The stored order.
+	 * @param array          $forward The forward payload.
+	 */
+	private static function recalc( ?\WC_Order $stored, array $forward ): bool {
+		$lines = $forward['coupon_lines'] ?? null;
+		$ids   = array_map( static fn( $item ) => $item->get_id(), $stored ? array_values( $stored->get_coupons() ) : array() );
+		$keys  = self::stored_coupons( $stored )[0];
+		foreach ( is_array( $lines ) ? $lines : array() as $line ) {
+			$id     = is_array( $line ) ? ( $line['id'] ?? null ) : null;
+			$code   = is_array( $line ) ? ( $line['code'] ?? null ) : null;
+			$named  = is_string( $code ) && '' !== trim( $code );
+			$intent = $named ? Quick_Discount::intent_from_line( $line ) : null;
+			if ( ! ( ( is_int( $id ) || ( is_string( $id ) && ctype_digit( $id ) ) ) && in_array( (int) $id, $ids, true ) )
+				&& ! ( $named && wc_get_coupon_id_by_code( $code ) > 0 )
+				&& ! ( is_array( $intent ) && ( current_user_can( self::DISCOUNTS ) || in_array( Quick_Discount::set_key( $code, $intent ), $keys, true ) ) ) ) {
+				return false;
+			}
+		}
+		return is_array( $lines ) && array() !== $lines;
 	}
 
 	/**
