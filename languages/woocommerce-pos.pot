@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-09T20:52:13+00:00\n"
+"POT-Creation-Date: 2026-12-10T01:45:41+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -161,7 +161,7 @@ msgid "Search for a cashier&hellip;"
 msgstr ""
 
 #: includes/Admin/Orders/Single_Order.php:117
-#: includes/API/V2/Writers/Order_Writer.php:980
+#: includes/API/V2/Writers/Order_Writer.php:994
 msgid "POS cashier or store change was not applied because its change record could not be written. Try again."
 msgstr ""
 
@@ -1241,12 +1241,12 @@ msgid "The session request could not be completed."
 msgstr ""
 
 #. translators: 1: line name, 2: units.
-#: includes/API/V2/Writers/Order_Writer.php:599
+#: includes/API/V2/Writers/Order_Writer.php:613
 #, php-format
 msgid "WCPOS: stock for %1$s could not be adjusted by %2$s; reconcile the product's stock manually."
 msgstr ""
 
-#: includes/API/V2/Writers/Order_Writer.php:911
+#: includes/API/V2/Writers/Order_Writer.php:925
 msgid "POS sale day change was not applied because its change record could not be written. Try again."
 msgstr ""
 
