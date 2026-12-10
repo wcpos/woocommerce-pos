@@ -2827,4 +2827,154 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 		$this->assert_422( $response, 'wcpos_invalid_money', 'float subtotal' );
 		$this->assertStringContainsString( 'line_items[0].subtotal', $response->get_data()['message'] );
 	}
+
+	// ---- Round 2g: an omitted quantity on a stored line is judged at the stored quantity (H1). ----
+
+	/**
+	 * A stored DE line of 9.99 (prices include tax unless 'excl') pushed with the money of one unit at a pos_data price of
+	 * 9.99000001 (9.99 for 'no nudge') and its quantity omitted (kept for the '… present' shapes), every money permission
+	 * and CUSTOM_LINES denied. Returns the response and the order id.
+	 */
+	private function r2g_push( string $shape ): array {
+		$price = 'no nudge' === $shape ? '9.99' : '9.99000001';
+		if ( 0 === strpos( $shape, 'custom' ) ) {
+			list( $order_id, $item_id ) = $this->custom_sale( 'DE' );
+			$item                       = $this->item( $order_id );
+			$item->set_quantity( 3 );
+			$item->set_subtotal( '25.184874' );
+			$item->set_total( '25.184874' );
+			$item->save();
+			$order = wc_get_order( $order_id );
+			$order->calculate_totals();
+			$order->save();
+			$line                          = $this->custom_line( $item_id, 3, $this->net( 'DE', $price, 1 ) );
+			$line['meta_data'][0]['value'] = $this->pos( $price, '9.99' );
+		} else {
+			if ( 'decimal' === $shape ) {
+				$this->decimal_qty();
+			}
+			$this->rates();
+			$this->config( 'excl' !== $shape );
+			$q = array(
+				'return'  => -3,
+				'decimal' => 2.5,
+			)[ $shape ] ?? 3;
+			if ( 'coupon' === $shape ) {
+				$this->coupon( 'r2g' );
+				list( $order_id, $item_id, $product ) = $this->coupon_sale( 'DE', '9.99', $q, 'r2g' );
+			} else {
+				list( $order_id, $item_id, $product ) = 'return' === $shape ? $this->born_return( 'DE', '9.99', $q ) : $this->born( 'DE', '9.99', $q );
+			}
+			$line = $this->line( $item_id, $product, $q, $this->net( 'DE', $price, 1 ), $price );
+		}
+		if ( false === strpos( $shape, 'present' ) ) {
+			unset( $line['quantity'] );
+		}
+		$this->deny( array_merge( self::MONEY, array( Selling_Guard::CUSTOM_LINES ) ) );
+
+		return array( $this->push_rebased( $order_id, array( $line ), $this->billing( 'DE' ) ), $order_id );
+	}
+
+	/**
+	 * @dataProvider provide_r2g_one_unit_money
+	 */
+	public function test_r2g_one_unit_money_on_a_stored_line_is_refused_and_the_line_kept( string $shape, string $permission, array $kept ): void {
+		// Arrange and act.
+		list( $response, $order_id ) = $this->r2g_push( $shape );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), $shape . ' ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( $permission ), $this->refused( $response ), $shape );
+		$this->assertSame( $kept, $this->money_of( $order_id ), $shape );
+	}
+
+	public function provide_r2g_one_unit_money(): array {
+		$kept = array( '3', '25.184874', '25.184874' );
+
+		return array(
+			'H1 incl, quantity omitted'               => array( 'incl', Selling_Guard::DISCOUNTS, $kept ),
+			'H1 excl, quantity omitted'               => array( 'excl', Selling_Guard::DISCOUNTS, array( '3', '29.97', '29.97' ) ),
+			'H1 return line q -3, quantity omitted'   => array( 'return', Selling_Guard::PRICES, array( '-3', '-25.184874', '-25.184874' ) ),
+			'H1 decimal q 2.5, quantity omitted'      => array( 'decimal', Selling_Guard::DISCOUNTS, array( '2.5', '20.987395', '20.987395' ) ),
+			'H1 couponed sale, quantity omitted'      => array( 'coupon', Selling_Guard::DISCOUNTS, array( '3', '25.184874', '22.663866' ) ),
+			'H1 custom line, quantity omitted'        => array( 'custom', Selling_Guard::CUSTOM_LINES, $kept ),
+			'control: custom line, quantity present'  => array( 'custom present', Selling_Guard::CUSTOM_LINES, $kept ),
+			'control: no nudge, quantity omitted'     => array( 'no nudge', Selling_Guard::DISCOUNTS, $kept ),
+			'control: nudge, quantity present'        => array( 'quantity present', Selling_Guard::DISCOUNTS, $kept ),
+		);
+	}
+
+	public function test_r2g_prices_holder_raise_with_one_unit_money_and_quantity_omitted_is_not_saved_at_one_unit(): void {
+		// Arrange: a cashier holding PRICES only raises the price to 10.99 with the money of one unit.
+		$this->rates();
+		$this->config( true );
+		$this->deny( array( Selling_Guard::DISCOUNTS, Selling_Guard::TAXES ) );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 3 );
+		$one                                  = $this->net( 'DE', '10.99', 1 );
+		$line                                 = $this->line( $item_id, $product, 3, $one, '10.99' );
+		unset( $line['quantity'] );
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+		// Assert: judged at port(10.99, 3), so the money of one unit is a discount, refused, and the stored money kept.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( array( '3', '25.184874', '25.184874' ), $this->money_of( $order_id ) );
+		$this->assertNotSame( $this->decimal( $one ), $this->money_of( $order_id )[1], 'not the money of one unit' );
+	}
+
+	public function test_r2g_sub_minor_nudge_with_three_unit_money_and_quantity_omitted_is_saved(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( array_merge( self::MONEY, array( Selling_Guard::CUSTOM_LINES ) ) );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 3 );
+		$three                                = $this->net( 'DE', '9.99000001', 3 );
+		$line                                 = $this->line( $item_id, $product, 3, $three, '9.99000001' );
+		unset( $line['quantity'] );
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array( '3', $this->decimal( $three ), $this->decimal( $three ) ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2g_null_quantity_on_a_stored_line_is_a_422(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( array_merge( self::MONEY, array( Selling_Guard::CUSTOM_LINES ) ) );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 3 );
+		$line                                 = $this->line( $item_id, $product, 3, $this->net( 'DE', '9.99000001', 1 ), '9.99000001' );
+		$line['quantity']                     = null;
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+		// Assert.
+		$this->assert_422( $response, 'wcpos_invalid_money', 'quantity null' );
+		$this->assertSame( array( '3', '25.184874', '25.184874' ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2g_new_line_with_quantity_omitted_is_saved_at_one_unit(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( array_merge( self::MONEY, array( Selling_Guard::CUSTOM_LINES ) ) );
+		$one  = $this->net( 'DE', '9.99', 1 );
+		$line = $this->line( 0, $this->product( '9.99' ), 1, $one );
+		unset( $line['quantity'] );
+
+		// Act.
+		$response = $this->create( 'DE', array( $line ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array( '1', $this->decimal( $one ), $this->decimal( $one ) ), $this->money_of( $this->order_id( $response ) ) );
+	}
 }

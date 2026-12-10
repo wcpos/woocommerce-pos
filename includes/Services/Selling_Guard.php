@@ -557,7 +557,8 @@ final class Selling_Guard {
 		$state = $view['state'];
 		$rp    = max( $state->dp() + 2, 6 );
 		$item  = $view['item'];
-		$qty   = self::qty( $line['quantity'] ?? null );
+		// An omitted quantity on a stored line is the stored one, as quantities() reads it (wc/v3 keeps it); on a new line WooCommerce's 1.
+		$qty   = self::qty( $line['quantity'] ?? ( null !== $item ? $item->get_quantity() : null ) );
 		$model = array_combine( array( 'rp', 'tol', 'pick', 'floor', 'qty', 'strict', 'refuse', 'held' ), array( $rp, 1.0, false, false, (float) $qty, false, false, array() ) );
 		if ( null !== $item ) {
 			list( $q_s, $q_p ) = self::quantities( $view, $line );
