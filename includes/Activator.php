@@ -775,6 +775,8 @@ class Activator {
 	 * Run each due update plan in registration order, under the lock version_check() holds. A plan's
 	 * latch is stamped only after its last pending file ran; any Throwable is logged and leaves the
 	 * plan due for the next request, and never reaches Free's own upgrade failure handling.
+	 *
+	 * @throws \RuntimeException Caught below: a plan's update file is not readable.
 	 */
 	private static function run_update_plans(): void {
 		foreach ( self::$update_plans as $latch_option => $plan ) {
@@ -784,6 +786,10 @@ class Activator {
 					continue;
 				}
 				foreach ( self::pending_db_updates( $plan['updates'], $old, $plan['version'] ) as $updater ) {
+					// A missing file would only warn on include (and fatal on require): keep the plan due instead.
+					if ( ! is_readable( $updater ) ) {
+						throw new \RuntimeException( 'Update file not readable: ' . esc_html( basename( $updater ) ) );
+					}
 					include $updater;
 				}
 				update_option( $latch_option, $plan['version'] );

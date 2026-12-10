@@ -881,6 +881,37 @@ class Test_Activator extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A registered file that is missing leaves the plan due and is logged, instead of an include
+	 * warning followed by a stamp that would skip the migration for good.
+	 *
+	 * @covers ::register_update_plan
+	 * @covers ::version_check
+	 */
+	public function test_update_plan_with_a_missing_file_stays_unstamped_and_logs(): void {
+		update_option( self::DB_VERSION_OPTION, '2.0.0' );
+		update_option( self::PLAN_LATCH_OPTION, '1.0.0' );
+		Activator::register_update_plan(
+			self::PLAN_LATCH_OPTION,
+			'2.0.0',
+			array(
+				'1.5.0' => $this->plan_file( '1.5.0' ),
+				'2.0.0' => get_temp_dir() . 'wcpos-test-plan-missing.php',
+			)
+		);
+		$this->run_version_check();
+
+		$logged = $this->capture_log(
+			static function (): void {
+				do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+			}
+		);
+
+		$this->assertSame( '1.0.0', get_option( self::PLAN_LATCH_OPTION ) );
+		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
+		$this->assertCount( 1, array_filter( $logged, static fn( string $m ): bool => false !== strpos( $m, 'Update file not readable: wcpos-test-plan-missing.php' ) ) );
+	}
+
+	/**
 	 * When Free's own upgrade throws, no plan runs: a plan may need what Free's upgrade builds.
 	 *
 	 * @covers ::register_update_plan
@@ -946,10 +977,62 @@ class Test_Activator extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Run Activator::version_check() on a fresh instance.
+	 * When only a plan is due, none of Free's own upgrade steps has an effect: no version bump, no
+	 * font pack refresh or role-caps sync queued on init, no hook left behind (sync observers
+	 * included), and the only option writes are the plan's latch and the lock release.
+	 *
+	 * @covers ::version_check
 	 */
-	private function run_version_check(): void {
-		$activator     = new Activator();
+	public function test_due_update_plan_alone_has_no_free_upgrade_side_effects(): void {
+		update_option( self::DB_VERSION_OPTION, \WCPOS\WooCommercePOS\VERSION );
+		// Free's db_upgrade() would seed this again, so a run of it shows as an option write.
+		delete_option( \WCPOS\WooCommercePOS\Services\Receipt_Snapshot_Cleanup::OPTION );
+		update_option( self::PLAN_LATCH_OPTION, '1.0.0' );
+		Activator::register_update_plan( self::PLAN_LATCH_OPTION, '2.0.0', array( '2.0.0' => $this->plan_file( '2.0.0' ) ) );
+		$role_caps = array( get_option( self::ROLE_CAPS_FINGERPRINT_OPTION ), get_option( self::ROLE_CAPS_SYNCED_OPTION ) );
+		$hooks     = static function (): array {
+			global $wp_filter;
+			$counts = array();
+			foreach ( $wp_filter as $hook => $callbacks ) {
+				if ( 'woocommerce_init' !== $hook ) {
+					$counts[ $hook ] = count( $callbacks->callbacks, COUNT_RECURSIVE );
+				}
+			}
+			return array_filter( $counts );
+		};
+		// Constructed first: the constructor's own hooks are not what this test pins.
+		$activator    = new Activator();
+		$hooks_before = $hooks();
+
+		$events = array();
+		$record = static function ( string $option ) use ( &$events ): void {
+			$events[] = current_action() . ':' . $option;
+		};
+		add_action( 'added_option', $record );
+		add_action( 'updated_option', $record );
+		add_action( 'deleted_option', $record );
+		try {
+			$this->run_version_check( $activator );
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+		} finally {
+			remove_action( 'added_option', $record );
+			remove_action( 'updated_option', $record );
+			remove_action( 'deleted_option', $record );
+		}
+
+		$this->assertSame( array( 'updated_option:' . self::PLAN_LATCH_OPTION, 'deleted_option:' . self::DB_UPGRADE_LOCK_OPTION ), $events );
+		$this->assertSame( $hooks_before, $hooks() );
+		$this->assertSame( \WCPOS\WooCommercePOS\VERSION, get_option( self::DB_VERSION_OPTION ) );
+		$this->assertSame( $role_caps, array( get_option( self::ROLE_CAPS_FINGERPRINT_OPTION ), get_option( self::ROLE_CAPS_SYNCED_OPTION ) ) );
+	}
+
+	/**
+	 * Run Activator::version_check() on $activator, or on a fresh instance.
+	 *
+	 * @param Activator|null $activator Instance to run it on.
+	 */
+	private function run_version_check( ?Activator $activator = null ): void {
+		$activator     = $activator ?? new Activator();
 		$version_check = ( new ReflectionClass( $activator ) )->getMethod( 'version_check' );
 		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
