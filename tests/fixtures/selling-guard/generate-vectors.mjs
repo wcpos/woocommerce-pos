@@ -5,6 +5,10 @@
  * wcpos/monorepo 2eab27d5. Selling_Guard's port of that maths must match every vector
  * (Test_Selling_Guard_Two_Phase::test_port_matches_app_vectors).
  *
+ * Grid: incl/excl × dp 0, 2, 3, 4 × quantities 1, 3, 7, -1, -3, -7, 0.125, 0.015, 0.001, 1.005,
+ * -0.125, -0.015, -2.5 (return lines and decimal quantities) × prices 9.99, 1.00, 13.90, 0.01,
+ * 9.70, 2.48, 26.12, 8.85, 19.40, 1.0049 × every rate set, plus a tax-none and an exempt case.
+ *
  * Steps (no monorepo checkout is modified; it is read with git archive only):
  *   1. git -C <monorepo> archive 2eab27d5 packages/order-math packages/utils | tar -x -C <src>
  *   2. mkdir <deps> && cd <deps> && npm init -y && npm install esbuild lodash
@@ -132,9 +136,9 @@ function run({ incl, dp, quantity, price, rateSet, taxStatus, exempt }) {
 
 const vectors = [];
 for (const incl of [true, false]) {
-	for (const dp of [0, 2, 3]) {
-		for (const quantity of [1, 3, 7]) {
-			for (const price of ['9.99', '1.00', '13.90', '0.01']) {
+	for (const dp of [0, 2, 3, 4]) {
+		for (const quantity of [1, 3, 7, -1, -3, -7, 0.125, 0.015, 0.001, 1.005, -0.125, -0.015, -2.5]) {
+			for (const price of ['9.99', '1.00', '13.90', '0.01', '9.70', '2.48', '26.12', '8.85', '19.40', '1.0049']) {
 				for (const rateSet of Object.keys(RATE_SETS)) {
 					vectors.push(run({ incl, dp, quantity, price, rateSet, taxStatus: 'taxable', exempt: false }));
 				}

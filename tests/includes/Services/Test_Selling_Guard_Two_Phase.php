@@ -1789,10 +1789,11 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 	}
 
 	/**
-	 * On a sale with a coupon only the subtotal is judged (the total holds the coupon's share), so an omitted total is not
-	 * judged: 1 to 100 with the subtotal at (ii) and no total is accepted.
+	 * Round 2f (F3a): stored coupons alone no longer make a push subtotal-only; only coupon_lines that all resolve do. So on
+	 * a sale with a stored coupon and no coupon_lines the omitted total is judged as the stored value it keeps: 1 to 100
+	 * with the subtotal at (ii) and no total is a 422, the line as stored.
 	 */
-	public function test_r2e_omitted_total_on_a_sale_with_a_coupon_is_not_judged(): void {
+	public function test_r2e_omitted_total_on_a_sale_with_a_stored_coupon_is_judged_as_stored(): void {
 		// Arrange.
 		$this->rates();
 		$this->config( true );
@@ -1816,10 +1817,9 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 		// Act.
 		$response = $this->push( $order_id, array( $this->omit( $this->line( $item_id, $product, 100, $money ), array( 'total' ) ) ), $this->billing( 'DE' ) );
 
-		// Assert.
-		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
-		$this->assertSame( array(), $this->refused( $response ) );
-		$this->assertSame( array( '100', $this->decimal( $money ) ), array( $this->decimal( $this->item( $order_id )->get_quantity() ), $this->decimal( $this->item( $order_id )->get_subtotal() ) ) );
+		// Assert: a 422, the line as stored.
+		$this->assert_422( $response, 'wcpos_line_net_changed', 'q 1 to 100, total omitted' );
+		$this->assertSame( array( '1', $this->decimal( $net ) ), array( $this->decimal( $this->item( $order_id )->get_quantity() ), $this->decimal( $this->item( $order_id )->get_subtotal() ) ) );
 	}
 
 	public function test_r2e_cashier_with_prices_and_discounts_is_untouched_by_omitted_money(): void {
@@ -1835,6 +1835,763 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 		// Assert: accepted; wc/v3 keeps the stored money at q 100.
 		$this->assert_saved( $response, $order_id, $net, 'q 1 to 100' );
 		$this->assertSame( '100', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+	}
+
+	// ---- Round 2f: new return lines, custom lines, the unit check, coupon mode, F4. ----
+
+	/** The sale's Tax_State at $country, as net() builds it, for a direct judge_prices() call. */
+	private function state( string $country ): Tax_State {
+		$location = array(
+			'country'  => $country,
+			'state'    => '',
+			'postcode' => '',
+			'city'     => '',
+		);
+
+		return new Tax_State( $location, 'billing', false, wc_prices_include_tax(), wc_get_price_decimals() );
+	}
+
+	/** A published store coupon of $amount percent; returns its post id. */
+	private function coupon( string $code, string $amount = '10' ): int {
+		$coupon = \Automattic\WooCommerce\RestApi\UnitTests\Helpers\CouponHelper::create_coupon(
+			$code,
+			'publish',
+			array(
+				'discount_type' => 'percent',
+				'coupon_amount' => $amount,
+			)
+		);
+
+		return $coupon->get_id();
+	}
+
+	/** born() with the store coupon $code applied: returns the order id, item id, product, net and the discounted stored total. */
+	private function coupon_sale( string $country, string $price, $qty, string $code ): array {
+		list( $order_id, $item_id, $product, $net ) = $this->born( $country, $price, $qty );
+		$order                                      = wc_get_order( $order_id );
+		$this->assertTrue( $order->apply_coupon( $code ) );
+		$order->save();
+		$total = (string) $this->item( $order_id )->get_total();
+		$this->assertNotSame( $this->decimal( $net ), $this->decimal( $total ), 'precondition: the coupon discounts the line' );
+
+		return array( $order_id, $item_id, $product, $net, $total );
+	}
+
+	/** The stored coupon item's id. */
+	private function coupon_item_id( int $order_id ): int {
+		$coupons = array_values( wc_get_order( $order_id )->get_coupons() );
+		$this->assertCount( 1, $coupons );
+
+		return $coupons[0]->get_id();
+	}
+
+	/** The line's [quantity, subtotal, total] as decimals. */
+	private function money_of( int $order_id ): array {
+		$item = $this->item( $order_id );
+
+		return array( $this->decimal( $item->get_quantity() ), $this->decimal( $item->get_subtotal() ), $this->decimal( $item->get_total() ) );
+	}
+
+	/** The stored per-unit $money × $q at the app's precision, the anchored candidate (i). */
+	private function anchored( $money, $from, $to ): string {
+		$rp = max( wc_get_price_decimals() + 2, 6 );
+
+		return $this->six( Line_Port::round_half_up( Line_Port::round_half_up( (float) $money / $from, $rp ) * $to, $rp ) );
+	}
+
+	/** An open POS sale with one custom item (product 0) of 9.99 at $country, its pos_data reference set: order id, item id, net. */
+	private function custom_sale( string $country ): array {
+		$this->rates();
+		$this->config( true );
+		$net   = $this->net( $country, '9.99', 1 );
+		$order = wc_create_order();
+		$order->set_billing_country( $country );
+		$order->set_shipping_country( $country );
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->update_meta_data( '_woocommerce_pos_tax_based_on', 'billing' );
+		$item = new \WC_Order_Item_Product();
+		$item->set_name( 'Custom' );
+		$item->set_quantity( 1 );
+		$item->set_subtotal( $net );
+		$item->set_total( $net );
+		$item->add_meta_data( '_woocommerce_pos_data', $this->pos( '9.99', '9.99' ) );
+		$order->add_item( $item );
+		$order->calculate_totals();
+		$order->set_status( 'pos-open' );
+		$this->rec = wp_generate_uuid4();
+		$order->update_meta_data( '_woocommerce_pos_uuid', $this->rec );
+		$order->save();
+
+		return array( $order->get_id(), $item->get_id(), $net );
+	}
+
+	/** The custom item at $q with $money, as the app pushes it. */
+	private function custom_line( int $item_id, $q, $money ): array {
+		return array(
+			'id'         => $item_id,
+			'product_id' => 0,
+			'name'       => 'Custom',
+			'quantity'   => $q,
+			'subtotal'   => $money,
+			'total'      => $money,
+			'meta_data'  => array(
+				array(
+					'key'   => '_woocommerce_pos_data',
+					'value' => $this->pos( '9.99', '9.99' ),
+				),
+			),
+		);
+	}
+
+	/** A push of a quick discount of 10 percent, as the app writes its first push. */
+	private function quick(): array {
+		return array(
+			'code'      => 'pos-discount',
+			'meta_data' => array(
+				array(
+					'key'   => '_wcpos_quick_discount',
+					'value' => array(
+						'discount_type' => 'percent',
+						'amount'        => '10',
+					),
+				),
+			),
+		);
+	}
+
+	public function test_r2f_new_return_line_on_a_create_at_the_honest_port_is_saved_negative(): void {
+		// Arrange: a cashier holding PRICES only.
+		$this->rates();
+		$this->config( true );
+		$this->deny( array( Selling_Guard::DISCOUNTS, Selling_Guard::TAXES ) );
+		$product = $this->product( '9.99' );
+		$net     = $this->net( 'DE', '9.99', -1 );
+		$this->assertLessThan( 0, (float) $net, 'precondition: a negative port' );
+
+		// Act.
+		$response = $this->create( 'DE', array( $this->line( 0, $product, -1, $net ) ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array( '-1', $this->decimal( $net ), $this->decimal( $net ) ), $this->money_of( $this->order_id( $response ) ) );
+	}
+
+	public function test_r2f_new_return_line_on_an_update_at_the_honest_port_is_saved_negative(): void {
+		// Arrange: a cashier holding PRICES only, a sale of one line.
+		$this->rates();
+		$this->config( true );
+		$this->deny( array( Selling_Guard::DISCOUNTS, Selling_Guard::TAXES ) );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+		$return                                     = $this->product( '9.99' );
+		$money                                      = $this->net( 'DE', '9.99', -1 );
+
+		// Act: the stored line kept, a q -1 line added.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, $net ), $this->line( 0, $return, -1, $money ) ), $this->billing( 'DE' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$added = array_values( array_filter( $this->items( $order_id ), static fn( $item ) => $item->get_product_id() === $return->get_id() ) );
+		$this->assertCount( 1, $added );
+		$this->assertSame( array( '-1', $this->decimal( $money ), $this->decimal( $money ) ), array( $this->decimal( $added[0]->get_quantity() ), $this->decimal( $added[0]->get_subtotal() ), $this->decimal( $added[0]->get_total() ) ) );
+	}
+
+	public function test_r2f_new_return_line_cut_by_a_cent_is_put_back_to_the_signed_port(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$product = $this->product( '9.99' );
+		$port    = $this->net( 'DE', '9.99', -3 );
+
+		// Act: q -3 at 0.01 below the honest value.
+		$response = $this->create( 'DE', array( $this->line( 0, $product, -3, $this->six( (float) $port - 0.01 ) ) ) );
+
+		// Assert: refused DISCOUNTS, put back to port( 9.99, -3 ), negative.
+		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( array( '-3', $this->decimal( $port ), $this->decimal( $port ) ), $this->money_of( $this->order_id( $response ) ) );
+	}
+
+	public function test_r2f_stored_return_line_repriced_by_a_prices_holder_at_the_port_is_accepted(): void {
+		// Arrange: a return line at q -2; the cashier holds PRICES only.
+		$this->rates();
+		$this->config( true );
+		list( $order_id, $item_id, $product ) = $this->born_return( 'DE', '9.99', -2 );
+		$this->deny( array( Selling_Guard::DISCOUNTS, Selling_Guard::TAXES ) );
+		$money = $this->net( 'DE', '10.99', -2 );
+
+		// Act: pos_data price raised to 10.99, money at port( 10.99, -2 ).
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, -2, $money, '10.99' ) ), $this->billing( 'DE' ) );
+
+		// Assert.
+		$this->assert_saved( $response, $order_id, $money, 'q -2 at 10.99' );
+	}
+
+	public function test_r2f_moved_custom_line_missing_both_candidates_is_a_422(): void {
+		// Arrange: a custom item born at FR, moved to DE; no custom-line or money permission.
+		list( $order_id, $item_id, $net ) = $this->custom_sale( 'FR' );
+		$this->deny( array_merge( self::MONEY, array( Selling_Guard::CUSTOM_LINES ) ) );
+		$this->assert_saved( $this->push_rebased( $order_id, array( $this->custom_line( $item_id, 1, $net ) ), $this->billing( 'DE' ) ), $order_id, $net, 'move' );
+
+		// Act: q 3 at 1.00.
+		$response = $this->push( $order_id, array( $this->custom_line( $item_id, 3, '1.00' ) ), $this->billing( 'DE' ) );
+
+		// Assert: a 422, the line as stored.
+		$this->assert_422( $response, 'wcpos_line_net_changed', 'q 3 at 1.00' );
+		$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $net ) ), $this->money_of( $order_id ) );
+
+		// Act and assert: q 2 at (i) is accepted.
+		$first = $this->anchored( $net, 1, 2 );
+		$this->assertSame( '18.672898', $first );
+		$this->assert_saved( $this->push( $order_id, array( $this->custom_line( $item_id, 2, $first ) ), $this->billing( 'DE' ) ), $order_id, $first, 'q 2 at (i)' );
+	}
+
+	public function test_r2f_unmoved_custom_line_miss_is_put_back_to_the_open_candidate(): void {
+		// Arrange: a custom item at FR throughout.
+		list( $order_id, $item_id ) = $this->custom_sale( 'FR' );
+		$this->deny( array_merge( self::MONEY, array( Selling_Guard::CUSTOM_LINES ) ) );
+
+		// Act: q 1 to 3 at 1.00.
+		$response = $this->push( $order_id, array( $this->custom_line( $item_id, 3, '1.00' ) ), $this->billing( 'FR' ) );
+
+		// Assert: refused CUSTOM_LINES, put back to (ii) port( 9.99, 3 ) at FR.
+		$this->assert_put_back( $response, $order_id, Selling_Guard::CUSTOM_LINES, $this->net( 'FR', '9.99', 3 ), 'q 3 at 1.00' );
+		$this->assertSame( '3', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+	}
+
+	public function test_r2f_push_at_the_anchored_candidate_failing_the_unit_check_with_the_open_one_is_put_back(): void {
+		// Arrange: decimal quantities, P 8.69 born at FR.
+		$this->decimal_qty();
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'FR', '8.69', 1 );
+		$first                                      = $this->anchored( $net, 1, 0.001 );
+		$open                                       = $this->six( $this->net( 'FR', '8.69', 0.001 ) );
+		$this->assertNotSame( $first, $open, 'precondition: (i) and (ii) differ' );
+		$cap = (float) $first < (float) $open ? Selling_Guard::DISCOUNTS : Selling_Guard::PRICES;
+
+		// Act: q 1 to 0.001 at (i).
+		$response = $this->push_rebased( $order_id, array( $this->line( $item_id, $product, 0.001, $first ) ), $this->billing( 'FR' ) );
+
+		// Assert: the direction only, put back to (ii).
+		$this->assert_put_back( $response, $order_id, $cap, $open, 'q 0.001 at (i)' );
+		$this->assertSame( '0.001', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+
+		// Act and assert: the same push at (ii) is accepted.
+		list( $order_id, $item_id, $product ) = $this->born( 'FR', '8.69', 1 );
+		$this->assert_saved( $this->push_rebased( $order_id, array( $this->line( $item_id, $product, 0.001, $open ) ), $this->billing( 'FR' ) ), $order_id, $open, 'q 0.001 at (ii)' );
+	}
+
+	public function test_r2f_coupon_entries_that_do_not_resolve_leave_the_total_judged(): void {
+		// Arrange: no stored coupons; the cashier applies coupons but gives no discounts.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		wp_get_current_user()->add_cap( Selling_Guard::COUPONS, true );
+		$store_coupon = $this->coupon( 'r2fstore' );
+
+		foreach ( array(
+			'an unknown item id'                  => array(
+				'id'   => 999999,
+				'code' => null,
+			),
+			'a store coupon id, not a sale item' => array(
+				'id'   => $store_coupon,
+				'code' => null,
+			),
+		) as $label => $entry ) {
+			list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+			$line                                       = $this->line( $item_id, $product, 1, $net );
+			$line['total']                              = '5.000000';
+			$forward                                    = array(
+				'line_items'   => array( $line ),
+				'coupon_lines' => array( $entry ),
+			);
+
+			// Act: judge_prices() directly, then the push.
+			$judged   = Selling_Guard::judge_prices( wc_get_order( $order_id ), $forward, false, $this->state( 'DE' ) );
+			$response = $this->push( $order_id, array( $line ), array( 'coupon_lines' => array( $entry ) ) + $this->billing( 'DE' ) );
+
+			// Assert: the total is judged, refused DISCOUNTS and put back.
+			$this->assertSame( array( Selling_Guard::DISCOUNTS ), array_column( $judged['refused'], 'permission' ), $label );
+			$this->assert_put_back( $response, $order_id, Selling_Guard::DISCOUNTS, $net, $label );
+		}
+
+		// Act: a code no store coupon has.
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+		$line                                       = $this->line( $item_id, $product, 1, $net );
+		$line['total']                              = '5.000000';
+		$response                                   = $this->push( $order_id, array( $line ), array( 'coupon_lines' => array( array( 'code' => 'no-such-code' ) ) ) + $this->billing( 'DE' ) );
+
+		// Assert: wc/v3 refuses the code; the total stays as stored.
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] ?? null );
+		$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $net ) ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2f_a_store_coupon_added_by_code_is_recalculated_by_woocommerce(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		wp_get_current_user()->add_cap( Selling_Guard::COUPONS, true );
+		$this->coupon( 'r2fbycode' );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+		$line                                       = $this->line( $item_id, $product, 1, $net );
+		$line['total']                              = '1.000000';
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ), array( 'coupon_lines' => array( array( 'code' => 'r2fbycode' ) ) ) + $this->billing( 'DE' ) );
+
+		// Assert: accepted; the saved total is WooCommerce's own, not the pushed 1.000000.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertCount( 1, wc_get_order( $order_id )->get_coupons() );
+		list( , $subtotal, $total ) = $this->money_of( $order_id );
+		$this->assertSame( $this->decimal( $net ), $subtotal );
+		$this->assertNotSame( '1', $total );
+		$order = wc_get_order( $order_id );
+		$order->recalculate_coupons();
+		$this->assertSame( $total, $this->money_of( $order_id )[2], 'saved as WooCommerce recalculates it' );
+	}
+
+	public function test_r2f_stored_coupon_without_coupon_lines_cut_total_is_put_back(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$this->coupon( 'r2fcut' );
+		list( $order_id, $item_id, $product, $net, $total ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2fcut' );
+		$line                                               = $this->line( $item_id, $product, 1, $net );
+		$line['total']                                      = $this->six( (float) $total - 1 );
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+		// Assert: refused DISCOUNTS, the stored total kept.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $total ) ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2f_an_unknown_coupon_id_never_saves_the_cut_total(): void {
+		// Arrange: a fresh sale; the cashier applies coupons but gives no discounts.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		wp_get_current_user()->add_cap( Selling_Guard::COUPONS, true );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+		$line                                       = $this->line( $item_id, $product, 1, $net );
+		$line['total']                              = '5.000000';
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ), array( 'coupon_lines' => array( array( 'id' => 999999 ) ) ) + $this->billing( 'DE' ) );
+
+		// Assert: wc/v3 answers 400; whatever it answers, the stored total is unchanged.
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $net ) ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2f_removing_the_stored_coupon_by_id_is_recalculated_by_woocommerce(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$this->coupon( 'r2fremove' );
+		list( $order_id, $item_id, $product, $net ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2fremove' );
+		$entry                                      = array(
+			'id'   => $this->coupon_item_id( $order_id ),
+			'code' => null,
+		);
+
+		// Act: the app's removal shape, every total re-priced up to its subtotal.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 1, $net ) ), array( 'coupon_lines' => array( $entry ) ) + $this->billing( 'DE' ) );
+
+		// Assert: accepted, the coupon gone, the line undiscounted.
+		$this->assert_saved( $response, $order_id, $net, 'removal' );
+		$this->assertSame( array(), wc_get_order( $order_id )->get_coupons() );
+	}
+
+	public function test_r2f_quick_discount_first_push_needs_discounts(): void {
+		// Arrange: a DISCOUNTS holder.
+		$this->rates();
+		$this->config( true );
+		$this->deny( array( Selling_Guard::PRICES, Selling_Guard::TAXES ) );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+		$line                                       = $this->line( $item_id, $product, 1, $net );
+		$line['total']                              = $this->six( (float) $net * 0.9 );
+
+		// Act and assert: accepted, the quick discount stored.
+		$response = $this->push( $order_id, array( $line ), array( 'coupon_lines' => array( $this->quick() ) ) + $this->billing( 'DE' ) );
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertCount( 1, wc_get_order( $order_id )->get_coupons() );
+
+		// Arrange: a cashier without DISCOUNTS.
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+		$line                                       = $this->line( $item_id, $product, 1, $net );
+		$line['total']                              = $this->six( (float) $net * 0.9 );
+		$forward                                    = array(
+			'line_items'   => array( $line ),
+			'coupon_lines' => array( $this->quick() ),
+		);
+
+		// Act: judge_prices() on the raw forward, the quick discount still in it.
+		$judged = Selling_Guard::judge_prices( wc_get_order( $order_id ), $forward, false, $this->state( 'DE' ) );
+
+		// Assert: the quick discount does not resolve, so the total is judged: refused DISCOUNTS, put back.
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), array_column( $judged['refused'], 'permission' ) );
+		$this->assertSame( (string) $this->item( $order_id )->get_total(), $judged['forward']['line_items'][0]['total'] );
+
+		// Act: the same push.
+		$response = $this->push( $order_id, array( $line ), array( 'coupon_lines' => array( $this->quick() ) ) + $this->billing( 'DE' ) );
+
+		// Assert: refused DISCOUNTS; no coupon, the line undiscounted.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::DISCOUNTS ), $this->refused( $response ) );
+		$this->assertSame( array(), wc_get_order( $order_id )->get_coupons() );
+		$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $net ) ), $this->money_of( $order_id ) );
+	}
+
+	/** @dataProvider provide_unit */
+	public function test_r2f_a_total_one_unit_off_on_an_unchanged_couponed_line_is_kept_as_stored( int $dp, float $unit ): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true, $dp );
+		$this->deny( self::MONEY );
+		$this->coupon( 'r2fpenny' );
+		foreach ( array( 1, -1 ) as $sign ) {
+			list( $order_id, $item_id, $product, $net, $total ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2fpenny' );
+			$line                                               = $this->line( $item_id, $product, 1, $net );
+			$line['total']                                      = $this->six( (float) $total + $sign * $unit );
+
+			// Act: judge_prices() directly, then the push.
+			$judged   = Selling_Guard::judge_prices( wc_get_order( $order_id ), array( 'line_items' => array( $line ) ), false, $this->state( 'DE' ) );
+			$response = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+			// Assert: nothing refused; the forward's total is rewritten to the stored string, and that is what is saved.
+			$this->assertSame( array(), $judged['refused'], (string) $sign );
+			$this->assertSame( $total, $judged['forward']['line_items'][0]['total'], (string) $sign );
+			$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+			$this->assertSame( array(), $this->refused( $response ), (string) $sign );
+			$this->assertSame( $total, (string) $this->item( $order_id )->get_total(), (string) $sign );
+		}
+	}
+
+	public function provide_unit(): array {
+		return array(
+			'dp 2, 0.01'  => array( 2, 0.01 ),
+			'dp 3, 0.001' => array( 3, 0.001 ),
+		);
+	}
+
+	public function test_r2f_a_total_two_units_off_on_an_unchanged_couponed_line_is_put_back(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$this->coupon( 'r2ftwo' );
+		foreach ( array(
+			Selling_Guard::DISCOUNTS => -0.02,
+			Selling_Guard::PRICES    => 0.02,
+		) as $cap => $off ) {
+			list( $order_id, $item_id, $product, $net, $total ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2ftwo' );
+			$line                                               = $this->line( $item_id, $product, 1, $net );
+			$line['total']                                      = $this->six( (float) $total + $off );
+
+			// Act.
+			$response = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+			// Assert: refused the direction, the stored total kept.
+			$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+			$this->assertSame( array( $cap ), $this->refused( $response ) );
+			$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $total ) ), $this->money_of( $order_id ) );
+		}
+	}
+
+	/**
+	 * The one-unit tolerance holds only at an unchanged quantity. q 1 to 2 with the total at (i) + 0.01 is judged by the
+	 * standing rule: the stored total is discounted, so (ii) is closed for it, and a miss of (i) on an anchored line is a
+	 * `w1`: a 422, the line as stored. At q 1 to 1.001, where (i) is within one unit of the stored total, (i) is accepted.
+	 */
+	public function test_r2f_a_total_one_unit_off_with_a_quantity_change_is_judged_by_the_standing_rule(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$this->coupon( 'r2fqty' );
+		list( $order_id, $item_id, $product, $net, $total ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2fqty' );
+		$line                                               = $this->line( $item_id, $product, 2, $this->net( 'DE', '9.99', 2 ) );
+		$line['total']                                      = $this->six( (float) $this->anchored( $total, 1, 2 ) + 0.01 );
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+		// Assert: a 422, the line as stored.
+		$this->assert_422( $response, 'wcpos_line_net_changed', 'q 2, total (i) + 0.01' );
+		$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $total ) ), $this->money_of( $order_id ) );
+
+		// Arrange: decimal quantities, q 1 to 1.001, the total at (i), within one unit of the stored total.
+		$this->decimal_qty();
+		list( $order_id, $item_id, $product, $net, $total ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2fqty' );
+		$line                                               = $this->line( $item_id, $product, 1.001, $this->net( 'DE', '9.99', 1.001 ) );
+		$line['total']                                      = $this->anchored( $total, 1, 1.001 );
+		$this->assertLessThanOrEqual( 0.01, abs( (float) $line['total'] - (float) $total ), 'precondition: within one unit of the stored total' );
+
+		// Act.
+		$response = $this->push_rebased( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+		// Assert: accepted at the new quantity.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( '1.001', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+	}
+
+	/** coupon_lines carrying the stored coupon by id resolve: subtotal-only mode, the total is not judged. */
+	public function test_r2f_a_total_one_unit_off_with_the_stored_coupon_in_coupon_lines_is_not_judged(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$this->coupon( 'r2fcarried' );
+		list( $order_id, $item_id, $product, $net, $total ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2fcarried' );
+		$line                                               = $this->line( $item_id, $product, 1, $net );
+		$line['total']                                      = $this->six( (float) $total + 0.01 );
+		$entry                                              = array(
+			'id'   => $this->coupon_item_id( $order_id ),
+			'code' => 'r2fcarried',
+		);
+
+		// Act: judge_prices() directly, then the push.
+		$forward  = array(
+			'line_items'   => array( $line ),
+			'coupon_lines' => array( $entry ),
+		);
+		$judged   = Selling_Guard::judge_prices( wc_get_order( $order_id ), $forward, false, $this->state( 'DE' ) );
+		$response = $this->push( $order_id, array( $line ), array( 'coupon_lines' => array( $entry ) ) + $this->billing( 'DE' ) );
+
+		// Assert: the total is not judged and goes forward as pushed; WooCommerce then re-applies the coupon, so the saved total is its own.
+		$this->assertSame( array(), $judged['refused'] );
+		$this->assertSame( $line['total'], $judged['forward']['line_items'][0]['total'] );
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $total ) ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2f_couponed_requantify_with_the_total_equal_to_a_passing_subtotal_is_accepted(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$this->coupon( 'r2fequal' );
+		list( $order_id, $item_id, $product ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2fequal' );
+		$port                                 = $this->net( 'DE', '9.99', 2 );
+
+		// Act: q 1 to 2, subtotal = total = (ii).
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 2, $port ) ), $this->billing( 'DE' ) );
+
+		// Assert: accepted; the subtotal as pushed, the total as WooCommerce re-applies the coupon to it.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		list( $q, $subtotal, $total ) = $this->money_of( $order_id );
+		$this->assertSame( array( '2', $this->decimal( $port ) ), array( $q, $subtotal ) );
+		$order = wc_get_order( $order_id );
+		$order->recalculate_coupons();
+		$this->assertSame( $total, $this->money_of( $order_id )[2] );
+	}
+
+	/**
+	 * The total-equals-subtotal rule has no tolerance: a total one unit below the subtotal is judged by the standing rule.
+	 * Its (i) is the discounted stored unit × 2, which it is above, on an anchored line: a PRICES `w1`, a 422.
+	 */
+	public function test_r2f_couponed_requantify_with_the_total_a_unit_below_the_subtotal_is_judged(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$this->coupon( 'r2fbelow' );
+		list( $order_id, $item_id, $product, $net, $total ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2fbelow' );
+		$line                                               = $this->line( $item_id, $product, 2, $this->net( 'DE', '9.99', 2 ) );
+		$line['total']                                      = $this->six( (float) $line['subtotal'] - 0.01 );
+
+		// Act.
+		$response = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+		// Assert: a 422, the line as stored.
+		$this->assert_422( $response, 'wcpos_line_net_changed', 'total a unit below' );
+		$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $total ) ), $this->money_of( $order_id ) );
+	}
+
+	/**
+	 * A failing subtotal leaves the total judged: the subtotal 0.01 below (ii) is a DISCOUNTS miss, and the total equal to
+	 * it is above its (i), the discounted stored unit × 2, on an anchored line: a PRICES `w1`, so the push is a 422.
+	 */
+	public function test_r2f_couponed_requantify_with_a_failing_subtotal_does_not_exempt_the_total(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$this->coupon( 'r2ffail' );
+		list( $order_id, $item_id, $product, $net, $total ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2ffail' );
+		$money                                              = $this->six( (float) $this->net( 'DE', '9.99', 2 ) - 0.01 );
+
+		// Act.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 2, $money ) ), $this->billing( 'DE' ) );
+
+		// Assert: refused, the line as stored.
+		$this->assert_422( $response, 'wcpos_line_net_changed', 'subtotal a unit below' );
+		$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $total ) ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2f_retaxed_couponed_line_at_the_apps_anchor_is_accepted(): void {
+		// Arrange: born at FR with a stored coupon, moved to DE.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$this->coupon( 'r2fanchor' );
+		list( $order_id, $item_id, $product, $net, $total ) = $this->coupon_sale( 'FR', '9.99', 1, 'r2fanchor' );
+		$line                                               = $this->line( $item_id, $product, 1, $net );
+		$line['total']                                      = $total;
+		$response                                           = $this->push_rebased( $order_id, array( $line ), $this->billing( 'DE' ) );
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ), 'move' );
+		$this->assertNotSame( $this->six( $net ), $this->six( $this->net( 'DE', '9.99', 1 ) ), 'precondition: (ii) closed' );
+		$total = (string) $this->item( $order_id )->get_total();
+		$line  = $this->line( $item_id, $product, 2, $this->anchored( $net, 1, 2 ) );
+
+		// Act: q 1 to 2, subtotal (i), total the app's anchorTo r( r( S_total / 1 ) × 2 ).
+		$line['total'] = $this->anchored( $total, 1, 2 );
+		$response      = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+
+		// Assert: accepted; the subtotal as pushed, the total as WooCommerce re-applies the coupon to it.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		list( $q, $subtotal, $saved ) = $this->money_of( $order_id );
+		$this->assertSame( array( '2', $this->decimal( $line['subtotal'] ) ), array( $q, $subtotal ) );
+		$order = wc_get_order( $order_id );
+		$order->recalculate_coupons();
+		$this->assertSame( $saved, $this->money_of( $order_id )[2] );
+	}
+
+	public function test_r2f_cashier_with_prices_and_discounts_is_untouched_by_the_coupon_rules(): void {
+		// Arrange: only TAXES denied; coupons allowed.
+		$this->rates();
+		$this->config( true );
+		$this->deny( array( Selling_Guard::TAXES ) );
+		wp_get_current_user()->add_cap( Selling_Guard::COUPONS, true );
+		$this->coupon( 'r2fholder' );
+
+		// Act and assert: an unknown coupon id with the total cut to 5.000000 (row 8), saved as pushed.
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 1 );
+		$line                                       = $this->line( $item_id, $product, 1, $net );
+		$line['total']                              = '5.000000';
+		$response                                   = $this->push(
+			$order_id,
+			array( $line ),
+			array(
+				'coupon_lines' => array(
+					array(
+						'id'   => 999999,
+						'code' => null,
+					),
+				),
+			) + $this->billing( 'DE' )
+		);
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array( '1', $this->decimal( $net ), '5' ), $this->money_of( $order_id ) );
+
+		// Act and assert: a stored coupon, no coupon_lines, the total cut by 1.00 (row 10) or 0.02 either way (row 15).
+		foreach ( array( -1, -0.02, 0.02 ) as $off ) {
+			list( $order_id, $item_id, $product, $net, $total ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2fholder' );
+			$line                                               = $this->line( $item_id, $product, 1, $net );
+			$line['total']                                      = $this->six( (float) $total + $off );
+			$response                                           = $this->push( $order_id, array( $line ), $this->billing( 'DE' ) );
+			$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+			$this->assertSame( array(), $this->refused( $response ), (string) $off );
+			// WooCommerce re-applies the stored coupon after the write, so the saved total is its own.
+			$this->assertSame( array( '1', $this->decimal( $net ), $this->decimal( $total ) ), $this->money_of( $order_id ), (string) $off );
+		}
+
+		// Act and assert: q 1 to 2 with subtotal = total 0.01 below (ii) (row 20).
+		list( $order_id, $item_id, $product ) = $this->coupon_sale( 'DE', '9.99', 1, 'r2fholder' );
+		$money                                = $this->six( (float) $this->net( 'DE', '9.99', 2 ) - 0.01 );
+		$response                             = $this->push( $order_id, array( $this->line( $item_id, $product, 2, $money ) ), $this->billing( 'DE' ) );
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array( '2', $this->decimal( $money ) ), array_slice( $this->money_of( $order_id ), 0, 2 ) );
+	}
+
+	public function test_r2f_integer_0_with_money_under_decimal_quantities_is_a_422(): void {
+		// Arrange.
+		$this->decimal_qty();
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product, $net ) = $this->born( 'DE', '9.99', 3 );
+
+		// Act: quantity int 0 at 99.99.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 0, '99.99' ) ), $this->billing( 'DE' ) );
+
+		// Assert: a 422, the line as stored.
+		$this->assert_422( $response, 'wcpos_line_net_changed', 'int 0 at 99.99' );
+		$this->assertSame( array( '3', $this->decimal( $net ), $this->decimal( $net ) ), $this->money_of( $order_id ) );
+	}
+
+	public function test_r2f_integer_0_at_no_money_under_decimal_quantities_keeps_the_line_at_0(): void {
+		// Arrange.
+		$this->decimal_qty();
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 3 );
+
+		// Act: quantity int 0 at 0/0.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 0, '0' ) ), $this->billing( 'DE' ) );
+
+		// Assert: kept at q 0, no money.
+		$this->assert_saved( $response, $order_id, '0', 'int 0 at 0' );
+		$this->assertSame( '0', $this->decimal( $this->item( $order_id )->get_quantity() ) );
+	}
+
+	public function test_r2f_integer_0_without_decimal_quantities_removes_the_line(): void {
+		// Arrange.
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		list( $order_id, $item_id, $product ) = $this->born( 'DE', '9.99', 3 );
+
+		// Act: quantity int 0 at 99.99.
+		$response = $this->push( $order_id, array( $this->line( $item_id, $product, 0, '99.99' ) ), $this->billing( 'DE' ) );
+
+		// Assert: WooCommerce's removal.
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), $this->refused( $response ) );
+		$this->assertSame( array(), $this->items( $order_id ) );
+	}
+
+	public function test_r2f_new_line_at_integer_0_with_money_under_decimal_quantities_is_refused(): void {
+		// Arrange.
+		$this->decimal_qty();
+		$this->rates();
+		$this->config( true );
+		$this->deny( self::MONEY );
+		$product = $this->product( '9.99' );
+
+		// Act: a new line at quantity int 0 and 99.99.
+		$response = $this->create( 'DE', array( $this->line( 0, $product, 0, '99.99' ) ) );
+
+		// Assert: refused PRICES; no line carries 99.99.
+		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( Selling_Guard::PRICES ), $this->refused( $response ) );
+		foreach ( $this->items( $this->order_id( $response ) ) as $item ) {
+			$this->assertNotSame( '99.99', $this->decimal( $item->get_subtotal() ) );
+			$this->assertNotSame( '99.99', $this->decimal( $item->get_total() ) );
+		}
 	}
 
 	// ---- Acceptance 5: money inputs are plain decimals. ----
