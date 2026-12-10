@@ -7,9 +7,9 @@
 
 namespace WCPOS\WooCommercePOS\Tests;
 
+use ReflectionMethod;
+use WCPOS\WooCommercePOS\Bootstrap;
 use WP_UnitTestCase;
-use function WCPOS\WooCommercePOS\woocommerce_pos_current_request_is_uncacheable;
-use function WCPOS\WooCommercePOS\woocommerce_pos_is_uncacheable_request;
 
 /**
  * Test the paths that must bypass page caching.
@@ -62,7 +62,11 @@ class Test_Uncacheable_Request extends WP_UnitTestCase {
 		add_filter( 'option_home', array( $this, 'encoded_home_url' ) );
 
 		// Act.
-		$actual = woocommerce_pos_current_request_is_uncacheable();
+		$method = new ReflectionMethod( Bootstrap::class, 'current_request_is_uncacheable' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
+		$actual = $method->invoke( null );
 
 		// Assert.
 		$this->assertTrue( $actual );
@@ -81,7 +85,7 @@ class Test_Uncacheable_Request extends WP_UnitTestCase {
 		// Arrange: the data provider supplies the request URI and home path.
 
 		// Act.
-		$actual = woocommerce_pos_is_uncacheable_request( $request_uri, $home_path );
+		$actual = Bootstrap::is_uncacheable_request( $request_uri, $home_path );
 
 		// Assert.
 		if ( $expected ) {
