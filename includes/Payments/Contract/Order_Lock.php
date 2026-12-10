@@ -9,7 +9,9 @@ namespace WCPOS\WooCommercePOS\Payments\Contract;
 
 \defined( 'ABSPATH' ) || die;
 
+use WC_Order;
 use WCPOS\WooCommercePOS\Logger;
+use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 use WP_Error;
 
 /** MySQL mutual exclusion, with a best-effort 300-second option lease fallback. */
@@ -149,6 +151,25 @@ final class Order_Lock {
 		} finally {
 			$this->release( $order_id );
 		}
+	}
+
+	/**
+	 * Run a callback under the order's lock against a fresh read of its meta, so it sees what another
+	 * writer stored after the order object was loaded. A nested call re-reads without a second acquire.
+	 *
+	 * @param WC_Order $order Order; its meta is re-read under the lock.
+	 * @param callable $fn    Locked operation; it receives the order.
+	 * @return mixed|WP_Error The callback's answer, or wcpos_payment_locked (409) when the lock is held elsewhere.
+	 */
+	public function with_fresh_order( WC_Order $order, callable $fn ) {
+		return $this->with_lock(
+			$order->get_id(),
+			static function () use ( $order, $fn ) {
+				Order_Meta_Store::forget_datastore_cache( $order->get_id() );
+				$order->read_meta_data( true );
+				return $fn( $order );
+			}
+		);
 	}
 
 	/**
