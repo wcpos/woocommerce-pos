@@ -4,7 +4,7 @@ Tags: ecommerce, point-of-sale, pos, inventory, woocommerce
 Requires at least: 5.6
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.0.10
+Stable tag: 2.0.11
 License: GPL-3.0
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
 
@@ -299,6 +299,14 @@ Full details are in the [privacy policy](https://wcpos.com/privacy).
 
 Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/releases).
 
+= 2.0.11 - 2026/12/10 =
+
+A sale a till sends again no longer writes its cashier onto an order that is not that cashier's POS sale, and the refunded-order tax check catches two more cases.
+
+* A sale a till sends again no longer writes its cashier and till onto another order, such as a web order or another cashier's sale.
+* The check that stops a refunded order from being re-taxed, added in 2.0.6, now also refuses two kinds of change that got past it.
+* Developers: the start-up functions in woocommerce-pos.php (`wcpos_load_env` and three others) are removed; the `Bootstrap` class replaces them.
+
 = 2.0.10 - 2026/12/09 =
 
 A till refund that is not given back in cash no longer leaves the cash count short, and a card or cash refund made in WP Admin now says no money was sent.
@@ -335,18 +343,6 @@ Extensions can now stop a payment before the till takes it, and a stopped card p
 * Later updates from the card provider about a failed payment are now kept with that payment instead of being dropped.
 * New: extensions can stop a payment before the till takes it; a stopped card payment stays stopped on every till until it is cancelled.
 
-= 2.0.6 - 2026/11/27 =
-
-Paying for orders, the POS login and manager approvals are better protected, and WCPOS is now tested with WordPress 7.2.
-
-* Security: paying for an order, checking it out or changing its email needs the right to edit it; if you limited cashiers' order rights, test payments.
-* Security: manager approvals lock after five wrong passwords, like the POS login; failed sign-ins can no longer fill the store's database.
-* WCPOS now cancels a card hold when its order is deleted or the hold runs out in the trash; a return moved to another product now moves its stock.
-* A till no longer re-taxes a refunded order when its address changes, which left the refunded tax wrong; that change is now refused.
-* New: a store copied from another store's database can give its users new POS identities in WooCommerce > Status > Tools, so cashiers sign in to both.
-* New: with an app that offers it, a paid sale's tender (cash that was really card) or the day it counts on can be corrected, with an order note.
-* Also fixes WP Admin, register and Cloud Print security, POS Only products in the shop, phone screens, sync memory and SQLite; full list on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.0.6).
-
 = 2.0.0 - 2026/11/09 =
 
 WCPOS 2.0 gives the POS its own checkout, with cash, split payments and card readers (Pro) at the till, and the till keeps taking cash when the connection drops.
@@ -369,5 +365,5 @@ For testers coming from the 2.0 beta 3: a sale, refund or payment change saved w
 
 == Upgrade Notice ==
 
-= 2.0.10 =
+= 2.0.11 =
 Coming from 1.11? WCPOS 2.0 is a major update with a new interface: update when you have time, not during a busy shift. Sync every till first: unsent 1.11 sales do not carry over. The app must be on 2.0 too, and 2.0 needs WooCommerce 9.0 or later. https://docs.wcpos.com/getting-started/whats-new
