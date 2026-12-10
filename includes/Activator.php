@@ -828,10 +828,10 @@ class Activator {
 			'2.0.0'        => 'updates/update-2.0.0.php',
 		);
 		foreach ( self::pending_db_updates( $db_updates, (string) $old, (string) $current ) as $updater ) {
-			// Resolved as include resolves it (include_path, then this file's directory). A missing
-			// file would only warn and the bumped latch would skip it for good: throw so it is restored.
-			$path = stream_resolve_include_path( $updater );
-			if ( false === $path || ! is_readable( $path ) ) {
+			// A missing file would only warn on include and the bumped latch would skip it for good:
+			// throw so it is restored. Absolute, so neither include_path nor the cwd can stand in.
+			$path = __DIR__ . '/' . $updater;
+			if ( ! is_readable( $path ) ) {
 				throw new \RuntimeException( 'Update file not readable: ' . esc_html( basename( $updater ) ) );
 			}
 			include $path;

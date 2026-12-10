@@ -733,15 +733,26 @@ class Test_Activator extends WP_UnitTestCase {
 	/**
 	 * A pending update file of Free's own that is missing (an interrupted plugin update) is logged
 	 * and puts the version latch back, so the upgrade stays due, instead of an include warning
-	 * followed by a bumped latch that skips the migration for good. No later file runs, and the
-	 * lock is released.
+	 * followed by a bumped latch that skips the migration for good. No later file runs, the lock is
+	 * released, and a same-named file under the working directory does not stand in for it.
 	 *
 	 * @covers ::version_check
 	 * @covers ::db_upgrade
 	 */
 	public function test_missing_update_file_restores_latch_logs_and_runs_no_later_file(): void {
-		$result = $this->upgrade_from_1_8_13( true );
+		$decoy_dir = getcwd() . '/updates';
+		$made_dir  = ! is_dir( $decoy_dir ) && mkdir( $decoy_dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- test fixture.
+		file_put_contents( $decoy_dir . '/update-1.9.0.php', "<?php\n\$GLOBALS['wcpos_test_decoy_ran'] = true;\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- test fixture.
+		try {
+			$result = $this->upgrade_from_1_8_13( true );
+		} finally {
+			wp_delete_file( $decoy_dir . '/update-1.9.0.php' );
+			if ( $made_dir ) {
+				rmdir( $decoy_dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- test fixture cleanup.
+			}
+		}
 
+		$this->assertArrayNotHasKey( 'wcpos_test_decoy_ran', $GLOBALS );
 		$this->assertSame( '1.8.13', get_option( self::DB_VERSION_OPTION ) );
 		$this->assertFalse( get_option( self::DB_UPGRADE_LOCK_OPTION, false ) );
 		// update-1.10.0.php seeds this option; it must not run past the missing update-1.9.0.php.
