@@ -198,7 +198,7 @@ class Test_Receipt_Preview_Fixture_Loader extends WP_UnitTestCase {
 	 */
 	public function test_empty_array_override_replaces_associative_section(): void {
 		$merge = new \ReflectionMethod( Receipt_Preview_Fixture_Loader::class, 'deep_merge' );
-		$merge->setAccessible( true );
+		wcpos_tests_reflection_access( $merge );
 
 		$data = $merge->invoke(
 			null,

@@ -500,6 +500,31 @@ class Test_Catalog_Proxy_Products_Fast_Path extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * A product the `wcpos_product_digest_scope_sql` predicate excludes is absent from the fast path.
+	 */
+	public function test_fast_path_excludes_products_outside_the_digest_scope(): void {
+		$kept     = $this->product();
+		$excluded = $this->product();
+		update_post_meta( $excluded->get_id(), '_wcpos_scope%marker', '1' );
+		$scope = static function ( $scope, $id_expr ) {
+			global $wpdb;
+
+			// The fast path runs unprepared, so this `%` must reach MySQL single: a doubled `%%` matches no key.
+			return "{$id_expr} NOT IN (SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_wcpos_scope%marker')";
+		};
+		add_filter( 'wcpos_product_digest_scope_sql', $scope, 10, 2 );
+
+		try {
+			$served = self::ids( $this->fast()->get_data() );
+		} finally {
+			remove_filter( 'wcpos_product_digest_scope_sql', $scope, 10 );
+		}
+
+		$this->assertNotContains( $excluded->get_id(), $served );
+		$this->assertContains( $kept->get_id(), $served );
+	}
+
+	/**
 	 * Any request that is not exactly the fast-path shape reaches wc/v3.
 	 */
 	public function test_hydrated_requests_never_take_the_fast_path(): void {

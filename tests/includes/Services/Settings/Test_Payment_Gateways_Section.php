@@ -435,6 +435,7 @@ class Test_Payment_Gateways_Section extends WP_UnitTestCase {
 		$gateway     = new class() extends WC_Payment_Gateway {
 			/** No form fields. */
 			public function __construct() {
+				$this->description = '';
 				$this->id = 'wcpos_hot_path_gateway';
 			}
 
@@ -485,6 +486,7 @@ class Test_Payment_Gateways_Section extends WP_UnitTestCase {
 			 * @param array $props Property name => value.
 			 */
 			public function __construct( array $props ) {
+				$this->description = '';
 				foreach ( $props as $name => $value ) {
 					$this->$name = $value;
 				}

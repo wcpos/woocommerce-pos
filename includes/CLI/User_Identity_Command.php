@@ -9,7 +9,9 @@ namespace WCPOS\WooCommercePOS\CLI;
 
 use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 
-/** Manages WCPOS account identities. */
+/**
+ * Manages WCPOS account identities.
+ */
 class User_Identity_Command {
 	/**
 	 * Clears user UUIDs so they are minted again on next use.

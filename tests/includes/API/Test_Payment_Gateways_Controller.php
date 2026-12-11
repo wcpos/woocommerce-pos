@@ -135,22 +135,22 @@ class Test_Payment_Gateways_Controller extends WCPOS_REST_Unit_Test_Case {
 
 		$this->assertSame( 200, $response->get_status() );
 
-		$cash = array_shift(
+		$cash = array_values(
 			wp_list_filter(
 				$data,
 				array(
 					'id' => 'pos_cash',
 				)
 			)
-		);
-		$bacs = array_shift(
+		)[0];
+		$bacs = array_values(
 			wp_list_filter(
 				$data,
 				array(
 					'id' => 'bacs',
 				)
 			)
-		);
+		)[0];
 
 		$this->assertNotEmpty( $cash );
 		$this->assertNotEmpty( $bacs );
@@ -166,8 +166,8 @@ class Test_Payment_Gateways_Controller extends WCPOS_REST_Unit_Test_Case {
 		$response = $this->server->dispatch( $request );
 		$data     = $response->get_data();
 
-		$cash = array_shift( wp_list_filter( $data, array( 'id' => 'pos_cash' ) ) );
-		$bacs = array_shift( wp_list_filter( $data, array( 'id' => 'bacs' ) ) );
+		$cash = array_values( wp_list_filter( $data, array( 'id' => 'pos_cash' ) ) )[0];
+		$bacs = array_values( wp_list_filter( $data, array( 'id' => 'bacs' ) ) )[0];
 
 		$this->assertSame( 'wcpos', $cash['provider'] );
 		$this->assertSame( 'manual', $cash['pos_type'] );

@@ -114,7 +114,7 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 	/** Forget the ceiling's memoized capabilities so each test reads the registry afresh. */
 	private function reset_ceiling_memo(): void {
 		$memo = new ReflectionProperty( Pin_Session_Ceiling::class, 'capabilities' );
-		$memo->setAccessible( true );
+		wcpos_tests_reflection_access( $memo );
 		$memo->setValue( null, null );
 	}
 
@@ -706,7 +706,7 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 		$jti     = $auth->validate_token( $this->pin_session( $this->admin )['refresh_token'], 'refresh' )->jti;
 		$expires = (int) $auth->sessions()->entry( $this->admin->ID, $jti )['expires'];
 		$issue   = new ReflectionMethod( AuthService::class, 'issue_refresh_token' );
-		$issue->setAccessible( true );
+		wcpos_tests_reflection_access( $issue );
 
 		$token   = $issue->invoke( $auth, $this->admin, $jti, time() + 30 * DAY_IN_SECONDS );
 		$reissue = $auth->validate_token( $token, 'refresh' );

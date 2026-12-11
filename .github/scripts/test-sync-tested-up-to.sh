@@ -48,10 +48,26 @@ cat > "$TMP_DIR/woocommerce-pos.php" <<'EOF'
  */
 EOF
 
+cat > "$TMP_DIR/.wp-env.json" <<'EOF'
+{
+  "core": null,
+  "plugins": [
+    "https://downloads.wordpress.org/plugin/woocommerce.10.4.3.zip",
+    "."
+  ]
+}
+EOF
+
 # ---------------------------------------------------------------------------
 # Run the sync
 # ---------------------------------------------------------------------------
 (cd "$TMP_DIR" && "$SYNC_SCRIPT" matrix.json)
+
+# Local wp-env WooCommerce is the matrix minimum, not the stable
+grep -Fq '"https://downloads.wordpress.org/plugin/woocommerce.10.9.4.zip",' "$TMP_DIR/.wp-env.json" \
+  || fail ".wp-env.json WooCommerce not synced to the matrix minimum: $(grep woocommerce "$TMP_DIR/.wp-env.json")"
+grep -Fqx '    "."' "$TMP_DIR/.wp-env.json" \
+  || fail ".wp-env.json plugin entries other than WooCommerce were modified"
 
 # WP "Tested up to" is major.minor only (7.2.1 -> 7.2), alignment preserved
 grep -Fqx 'Tested up to: 7.2' "$TMP_DIR/readme.txt" \
@@ -125,6 +141,32 @@ grep -Fqx ' * WC tested up to:   11.1.0' "$HEAL_DIR/woocommerce-pos.php" \
   || fail "non-numeric WC value was not healed: $(grep 'WC tested' "$HEAL_DIR/woocommerce-pos.php")"
 
 # ---------------------------------------------------------------------------
+# A header already above the pinned stable (trailing space included) is never
+# lowered; a lower one is raised
+# ---------------------------------------------------------------------------
+AHEAD_DIR="$TMP_DIR/ahead"
+mkdir "$AHEAD_DIR"
+cp "$TMP_DIR/matrix.json" "$AHEAD_DIR/matrix.json"
+cat > "$AHEAD_DIR/readme.txt" <<'FIXTURE'
+=== Fixture ===
+Tested up to: 7.10 
+FIXTURE
+cat > "$AHEAD_DIR/woocommerce-pos.php" <<'FIXTURE'
+<?php
+/**
+ * Tested up to:      7.10
+ * WC tested up to:   10.8.0
+ */
+FIXTURE
+(cd "$AHEAD_DIR" && "$SYNC_SCRIPT" matrix.json)
+grep -Fqx 'Tested up to: 7.10 ' "$AHEAD_DIR/readme.txt" \
+  || fail "readme.txt Tested up to above the stable was lowered: $(grep 'Tested up to' "$AHEAD_DIR/readme.txt")"
+grep -Fqx ' * Tested up to:      7.10' "$AHEAD_DIR/woocommerce-pos.php" \
+  || fail "plugin Tested up to above the stable was lowered: $(grep 'Tested up to' "$AHEAD_DIR/woocommerce-pos.php")"
+grep -Fqx ' * WC tested up to:   11.1.0' "$AHEAD_DIR/woocommerce-pos.php" \
+  || fail "plugin WC tested up to below the stable was not raised: $(grep 'WC tested' "$AHEAD_DIR/woocommerce-pos.php")"
+
+# ---------------------------------------------------------------------------
 # A targeted file missing the header line must fail loudly, not no-op
 # ---------------------------------------------------------------------------
 MISSING_DIR="$TMP_DIR/missing"
@@ -138,6 +180,15 @@ cat > "$MISSING_DIR/woocommerce-pos.php" <<'EOF'
 EOF
 if (cd "$MISSING_DIR" && "$SYNC_SCRIPT" matrix.json 2>/dev/null); then
   fail "sync script silently accepted a plugin file with no tested-up-to header"
+fi
+
+# A .wp-env.json without a WooCommerce release zip must fail loudly, not no-op
+WPENV_DIR="$TMP_DIR/wpenv"
+mkdir "$WPENV_DIR"
+cp "$TMP_DIR/matrix.json" "$WPENV_DIR/matrix.json"
+echo '{ "plugins": [ "." ] }' > "$WPENV_DIR/.wp-env.json"
+if (cd "$WPENV_DIR" && "$SYNC_SCRIPT" matrix.json 2>/dev/null); then
+  fail "sync script silently accepted a .wp-env.json with no WooCommerce zip"
 fi
 
 # ---------------------------------------------------------------------------

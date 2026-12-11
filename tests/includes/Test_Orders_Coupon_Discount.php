@@ -1288,7 +1288,7 @@ class Test_Orders_Coupon_Discount extends WC_Unit_Test_Case {
 		// cleanup_temp_caches should have fired and removed temp entries.
 		$reflection = new \ReflectionClass( Orders::class );
 		$prop       = $reflection->getProperty( 'temp_product_categories' );
-		$prop->setAccessible( true );
+		wcpos_tests_reflection_access( $prop );
 
 		$this->assertEmpty( $prop->getValue(), 'Temporary product categories should be cleared after coupon validation' );
 	}

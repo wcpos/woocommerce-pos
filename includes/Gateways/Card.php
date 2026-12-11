@@ -115,9 +115,7 @@ class Card extends Abstract_POS_Gateway {
 	}
 
 	/**
-	 * Process a refund.
-	 *
-	 * Card refunds are handled manually, so just return true.
+	 * Record the refund and, outside WCPOS, note that no money was sent.
 	 *
 	 * @param int        $order_id Order ID.
 	 * @param float|null $amount   Refund amount.
@@ -126,6 +124,7 @@ class Card extends Abstract_POS_Gateway {
 	 * @return bool
 	 */
 	public function process_refund( $order_id, $amount = null, $reason = '' ) {
+		$this->add_recorded_refund_note( $order_id, $amount );
 		return true;
 	}
 

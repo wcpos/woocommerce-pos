@@ -27,7 +27,7 @@ class Test_Reports_Registry extends \WC_Unit_Test_Case {
 	/** No production reset API is needed for a request-lifetime cache. */
 	private function reset_registry(): void {
 		$property = new \ReflectionProperty( Reports_Registry::class, 'reports' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		$property->setValue( null, null );
 	}
 

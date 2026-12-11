@@ -467,7 +467,7 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 		$this->disable_pin( $this->target->ID );
 		$form   = new Auth_Template();
 		$method = new ReflectionMethod( Auth_Template::class, 'authenticate_direct' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		$user = $method->invoke( $form, $this->target->user_login, 'right-Password-1!' );
 
@@ -492,7 +492,7 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 		$this->ten_wrong_pins_from_one_peer();
 		$form   = new Auth_Template();
 		$method = new ReflectionMethod( Auth_Template::class, 'authenticate_direct' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		$user = $method->invoke( $form, $this->target->user_login, 'right-Password-1!' );
 

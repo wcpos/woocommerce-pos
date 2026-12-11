@@ -96,7 +96,7 @@ class Test_Activator_Direct_Grant_Multisite extends WP_UnitTestCase {
 		update_option( 'woocommerce_pos_db_version', '1.10.0' );
 		update_option( 'woocommerce_pos_db_upgrade_lock.lock', time(), false );
 		$version_check = ( new \ReflectionClass( $activator ) )->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		// Assert.
@@ -137,7 +137,7 @@ class Test_Activator_Direct_Grant_Multisite extends WP_UnitTestCase {
 		update_option( 'woocommerce_pos_db_version', '1.10.0' );
 		update_option( 'woocommerce_pos_db_upgrade_lock.lock', time(), false );
 		$version_check = ( new \ReflectionClass( $activator ) )->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		// Assert.
