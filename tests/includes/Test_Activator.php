@@ -326,7 +326,7 @@ class Test_Activator extends WP_UnitTestCase {
 		update_option( self::DB_VERSION_OPTION, '1.10.0' );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 
 		$version_check->invoke( $activator );
 		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
@@ -356,7 +356,7 @@ class Test_Activator extends WP_UnitTestCase {
 		update_option( self::DB_VERSION_OPTION, '1.10.0' );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
 		$this->assertTrue( get_role( 'cashier' )->has_cap( 'wcpos_test_new_cap' ) );
@@ -388,7 +388,7 @@ class Test_Activator extends WP_UnitTestCase {
 		update_option( self::DB_VERSION_OPTION, '1.10.0' );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 
 		$version_check->invoke( $activator );
 		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
@@ -409,7 +409,7 @@ class Test_Activator extends WP_UnitTestCase {
 		update_option( self::DB_VERSION_OPTION, '1.10.0' );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 
 		$version_check->invoke( $activator );
 		do_action( 'init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress lifecycle hook under test.
@@ -635,7 +635,7 @@ class Test_Activator extends WP_UnitTestCase {
 		update_option( self::DB_VERSION_OPTION, \WCPOS\WooCommercePOS\VERSION );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$reject = static function ( $value, $old_value ) {
 			return $old_value;
 		};
@@ -1212,7 +1212,7 @@ class Test_Activator extends WP_UnitTestCase {
 	private function invoke_version_check( Activator $activator ): void {
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 	}
 
@@ -1316,7 +1316,7 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertContains( array( 'cashier', 'edit_product_terms' ), $expected );
 		$reflection    = new ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 
 		// Act.
 		$version_check->invoke( $activator );

@@ -2598,7 +2598,7 @@ class Test_Selling_Guard_Two_Phase extends Sync_REST_Store_Test_Case {
 
 	private static function call( string $method, ...$args ) {
 		$reflection = new \ReflectionMethod( Selling_Guard::class, $method );
-		$reflection->setAccessible( true );
+		wcpos_tests_reflection_access( $reflection );
 
 		return $reflection->invoke( null, ...$args );
 	}
