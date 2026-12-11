@@ -198,7 +198,7 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 		$store->set_test_locale( 'nl_NL' );
 
 		$available_languages = new \ReflectionProperty( $wp_locale_switcher, 'available_languages' );
-		$available_languages->setAccessible( true );
+		wcpos_tests_reflection_access( $available_languages );
 		$original_languages = $available_languages->getValue( $wp_locale_switcher );
 		$available_languages->setValue( $wp_locale_switcher, array_merge( $original_languages, array( 'nl_NL' ) ) );
 

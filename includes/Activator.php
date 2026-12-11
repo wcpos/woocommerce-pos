@@ -19,11 +19,7 @@ use WCPOS\WooCommercePOS\Sync\Api as Sync_Api;
 use WCPOS\WooCommercePOS\Sync\Health as Sync_Health;
 use WCPOS\WooCommercePOS\Sync\Integrity_Digest;
 use WCPOS\WooCommercePOS\Sync\Mutation_Store;
-use WCPOS\WooCommercePOS\Services\Option_Register_Repository;
-use WCPOS\WooCommercePOS\Services\Register_Store;
 use WCPOS\WooCommercePOS\Services\Register_Session_Store;
-use WCPOS\WooCommercePOS\Services\Cash_Movement_Store;
-use WCPOS\WooCommercePOS\Services\Closure_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Sync\Sync_Journal;
 use const DOING_AJAX;
@@ -60,6 +56,30 @@ class Activator {
 	 * Lock TTL in seconds.
 	 */
 	private const DB_UPGRADE_LOCK_TTL = 600;
+
+	/**
+	 * Update plans other plugins registered, keyed by latch option, in registration order.
+	 *
+	 * @var array<string, array{version: string, updates: array<string, string>}>
+	 */
+	private static $update_plans = array();
+
+	/**
+	 * Run another plugin's versioned update files inside this plugin's upgrade: under the same
+	 * lock, at woocommerce_init, after this plugin's own upgrade and only when that did not throw.
+	 * The latch is stamped only once every pending file ran; a throw is logged and leaves it due.
+	 * Call at plugin-file load.
+	 *
+	 * @param string                $latch_option Option holding the version the plan last reached.
+	 * @param string                $version      Version the plan upgrades to.
+	 * @param array<string, string> $updates      Version => absolute update file, ascending.
+	 */
+	public static function register_update_plan( string $latch_option, string $version, array $updates ): void {
+		self::$update_plans[ $latch_option ] = array(
+			'version' => $version,
+			'updates' => $updates,
+		);
+	}
 
 	/**
 	 * Constructor.
@@ -272,7 +292,7 @@ class Activator {
 	/**
 	 * Install the sync store and latch its aggregate schema version after verification.
 	 *
-	 * @throws \RuntimeException On fiscal carry, approval snapshot, closure, movement or register fold upgrade failure.
+	 * @throws \RuntimeException On till table install or fiscal table upgrade failure.
 	 */
 	public function install_sync_schema(): void {
 		$previous_schema = get_option( Sync_Api::SCHEMA_OPTION, null );
@@ -282,41 +302,12 @@ class Activator {
 		( new Integrity_Digest() )->install();
 		( new Mutation_Store() )->install();
 		$this->install_till_tables();
-
-		if ( null === $previous_schema || version_compare( (string) $previous_schema, '7', '<' ) ) {
-			$this->upgrade_business_days();
-		}
-
-		if ( null === $previous_schema || version_compare( (string) $previous_schema, '8', '<' ) ) {
-			$this->add_column_if_missing( ( new Fiscal_Record_Store() )->table_name(), 'carried_by_closure_id', 'CHAR(36) NULL', 'Fiscal carry column' );
-		}
-
-		if ( null === $previous_schema || version_compare( (string) $previous_schema, '9', '<' ) ) {
-			foreach ( array( 'approved_counted', 'approved_expected' ) as $name ) {
-				$this->add_column_if_missing( ( new Register_Session_Store() )->table_name(), $name, 'LONGTEXT NULL', 'Approval snapshot column' );
+		// A failed CREATE is only logged, and the health check covers the sync tables alone: an
+		// upgrade withholds the latch (and keeps the 1.10 tables) until both till tables exist.
+		foreach ( array( new Register_Session_Store(), new Fiscal_Record_Store() ) as $store ) {
+			if ( Sync_Api::SCHEMA_VERSION !== $previous_schema && ! Sync_Health::table_exists( $store->table_name() ) ) {
+				throw new \RuntimeException( 'Till table install failed.' );
 			}
-		}
-
-		if ( null === $previous_schema || version_compare( (string) $previous_schema, '10', '<' ) ) {
-			$this->fold_closures_into_sessions();
-		}
-
-		if ( null === $previous_schema || version_compare( (string) $previous_schema, '11', '<' ) ) {
-			$this->fold_movements_into_sessions();
-		}
-
-		if ( ( null === $previous_schema || version_compare( (string) $previous_schema, '12', '<' ) ) && ! $this->fold_registers_into_option() ) {
-			return;
-		}
-
-		if ( null === $previous_schema || version_compare( (string) $previous_schema, '13', '<' ) ) {
-			$this->add_column_if_missing( ( new Register_Session_Store() )->table_name(), 'counting_by', 'BIGINT NULL', 'Counting cashier column' );
-		}
-
-		if ( null === $previous_schema || version_compare( (string) $previous_schema, '14', '<' ) ) {
-			$table = ( new Register_Session_Store() )->table_name();
-			$this->add_column_if_missing( $table, 'float_source', 'VARCHAR(16) NULL', 'Float source column' );
-			$this->add_column_if_missing( $table, 'carried_from_closure_id', 'CHAR(36) NULL', 'Carried closure column' );
 		}
 
 		if ( ! Sync_Health::is_healthy() ) {
@@ -359,45 +350,7 @@ class Activator {
 		// autoload_request_latches() on upgrade.
 		update_option( Sync_Api::SCHEMA_OPTION, Sync_Api::SCHEMA_VERSION, true );
 
-		// Old code can recreate a legacy table up to the latch write, so probe after it and restore
-		// the old latch: the next run copies it. A recreation after this probe is the accepted
-		// dev-only gap recorded on the PR (old code still serving requests seconds after a deploy).
 		global $wpdb;
-		$folds = array();
-		if ( null === $previous_schema || version_compare( (string) $previous_schema, '10', '<' ) ) {
-			$folds['Closure fold'] = $wpdb->prefix . Closure_Store::LEGACY_TABLE;
-		}
-		if ( null === $previous_schema || version_compare( (string) $previous_schema, '11', '<' ) ) {
-			$folds['Movement fold'] = $wpdb->prefix . Cash_Movement_Store::LEGACY_TABLE;
-		}
-		if ( null === $previous_schema || version_compare( (string) $previous_schema, '12', '<' ) ) {
-			$folds['Register fold'] = $wpdb->prefix . Register_Store::LEGACY_TABLE;
-		}
-		foreach ( $folds as $label => $legacy ) {
-			try {
-				$recreated = self::legacy_table_exists( $legacy, $label );
-			} catch ( \Throwable $error ) { // An \Error from a query hook is no proof of absence either.
-				$recreated = $error;
-			}
-			if ( false === $recreated ) {
-				continue;
-			}
-			// Read back rather than trust the return (false also means unchanged); retry once.
-			for ( $attempt = 0; $attempt < 2 && get_option( Sync_Api::SCHEMA_OPTION, null ) !== $previous_schema; ++$attempt ) {
-				null === $previous_schema ? delete_option( Sync_Api::SCHEMA_OPTION ) : update_option( Sync_Api::SCHEMA_OPTION, $previous_schema, true );
-			}
-			if ( get_option( Sync_Api::SCHEMA_OPTION, null ) !== $previous_schema ) {
-				Logger::error(
-					"{$label} latch rollback failed",
-					array(
-						'previous' => $previous_schema,
-						'legacy_table' => $legacy,
-					)
-				);
-			}
-			throw true === $recreated ? new \RuntimeException( esc_html( "{$label} found a recreated legacy table." ) ) : $recreated;
-		}
-
 		if ( null !== $previous_schema && version_compare( (string) $previous_schema, Sync_Api::SCHEMA_VERSION, '<' ) ) {
 			$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wcpos_sync_change_log" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table name.
 			$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wcpos_sync_order_index" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table name.
@@ -406,670 +359,6 @@ class Activator {
 			// forever. Literal hook name — the constant was removed with the class.
 			wp_clear_scheduled_hook( 'wcpos_change_log_purge' );
 		}
-	}
-
-	/** Add business-day columns and fill missing stamps before latching schema 7.
-	 *
-	 * This is a backfill approximation using the SITE timezone at upgrade time,
-	 * not the original device/store stamp. Existing stamps are never overwritten.
-	 *
-	 * @throws \RuntimeException On schema, read or write failure; leave the old latch in place.
-	 */
-	private function upgrade_business_days(): void {
-		global $wpdb;
-		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-		$store = new Register_Session_Store();
-		$table = $store->table_name();
-		dbDelta( $store->schema_sql( $table, $wpdb->get_charset_collate() ) );
-		do {
-			// Bounded batches; stamped rows leave the next batch automatically.
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table.
-			$rows = $wpdb->get_results( "SELECT id, opened_at_gmt FROM {$table} WHERE business_day IS NULL ORDER BY id LIMIT 100", ARRAY_A );
-			if ( '' !== $wpdb->last_error ) {
-				throw new \RuntimeException( 'Business day upgrade read failed.' );
-			}
-			foreach ( $rows as $row ) {
-				$day = ( new \DateTimeImmutable( $row['opened_at_gmt'], new \DateTimeZone( 'UTC' ) ) )->setTimezone( wp_timezone() )->format( 'Y-m-d' );
-				if ( false === $wpdb->update(
-					$table,
-					array( 'business_day' => $day ),
-					array(
-						'id' => $row['id'],
-						'business_day' => null,
-					)
-				) ) {
-					throw new \RuntimeException( 'Business day upgrade write failed.' );
-				}
-			}
-			$size = count( $rows );
-		} while ( 100 === $size );
-	}
-
-	/** Schema 10: a closure is its closed session row. Add the closure columns and indexes,
-	 * copy any legacy closures (dev builds of `next` only) and drop their table.
-	 *
-	 * The latch has no transaction and retries until this completes, so every statement
-	 * is guarded and a partial copy resumes where it stopped. The verified table is
-	 * renamed before a second copy and the drop, so a closure committed meanwhile by a
-	 * request still on pre-fold code is copied too, and a later one fails and is retried.
-	 *
-	 * @throws \RuntimeException On schema, read, copy or verification failure; leave the old latch in place.
-	 */
-	private function fold_closures_into_sessions(): void {
-		global $wpdb;
-		$sessions = ( new Register_Session_Store() )->table_name();
-		foreach ( array(
-			'number' => 'BIGINT NULL',
-			'printed_number' => 'BIGINT NULL',
-			'print_count' => 'INT NOT NULL DEFAULT 0',
-			'last_printed_at_gmt' => 'DATETIME NULL',
-			'closure' => 'LONGTEXT NULL',
-		) as $name => $definition ) {
-			$this->add_column_if_missing( $sessions, $name, $definition, 'Closure column' );
-		}
-		foreach ( array(
-			'register_number' => 'UNIQUE KEY register_number (register_id, number)',
-			'closure_id' => 'UNIQUE KEY closure_id (closure_id)',
-			'store_closed' => 'KEY store_closed (store_id, closed_at_gmt)',
-		) as $name => $definition ) {
-			$this->add_index_if_missing( $sessions, $name, $definition, 'Closure index' );
-		}
-		$legacy = $wpdb->prefix . Closure_Store::LEGACY_TABLE;
-		$folded = $legacy . '_folded';
-		// An interrupted run left the renamed table: finish it before touching the legacy name.
-		if ( self::legacy_table_exists( $folded, 'Closure fold' ) ) {
-			$this->finish_folded_closures( $folded, $sessions );
-		}
-		if ( ! self::legacy_table_exists( $legacy, 'Closure fold' ) ) {
-			return;
-		}
-		$this->copy_legacy_closures( $legacy, $sessions );
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table names.
-		if ( false === $wpdb->query( "RENAME TABLE {$legacy} TO {$folded}" ) ) {
-			throw new \RuntimeException( 'Closure fold rename failed.' );
-		}
-		$this->finish_folded_closures( $folded, $sessions );
-	}
-
-	/** Whether a legacy table exists; a failed probe is never taken for absence.
-	 *
-	 * @param string $table Legacy table.
-	 * @param string $label Fold named in the failure message.
-	 * @throws \RuntimeException When the probe fails.
-	 */
-	private static function legacy_table_exists( string $table, string $label ): bool {
-		$exists = Sync_Health::table_exists( $table );
-		if ( self::query_failed() ) {
-			throw new \RuntimeException( esc_html( "{$label} probe failed." ) );
-		}
-		return $exists;
-	}
-
-	/** Copy the renamed table's stragglers, keep any later print bookkeeping, then drop it.
-	 *
-	 * @param string $folded Renamed legacy table.
-	 * @param string $sessions Sessions table.
-	 * @throws \RuntimeException On copy, reconcile or drop failure.
-	 */
-	private function finish_folded_closures( string $folded, string $sessions ): void {
-		global $wpdb;
-		$this->copy_legacy_closures( $folded, $sessions );
-		// The copy left each legacy row holding only the prints recorded since. A maximum would
-		// drop one of a pre-fold print on that row and a new-code print on the session row, so
-		// add the delta and zero it in the same statement: a re-run after a failed drop adds nothing.
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned and known legacy tables.
-		$wpdb->query( "UPDATE {$sessions} s INNER JOIN {$folded} c ON s.closure_id = c.id SET s.print_count = s.print_count + c.print_count, c.print_count = 0, s.last_printed_at_gmt = COALESCE(GREATEST(s.last_printed_at_gmt, c.last_printed_at_gmt), s.last_printed_at_gmt, c.last_printed_at_gmt)" );
-		if ( self::query_failed() ) {
-			throw new \RuntimeException( 'Closure fold print reconcile failed.' );
-		}
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table name.
-		if ( false === $wpdb->query( "DROP TABLE IF EXISTS {$folded}" ) ) {
-			throw new \RuntimeException( 'Closure fold drop failed.' );
-		}
-	}
-
-	/** Copy each legacy closure not yet on its session row, then verify every one row by row.
-	 *
-	 * @param string $legacy Legacy closures table.
-	 * @param string $sessions Sessions table.
-	 * @throws \RuntimeException On mismatched data, read, write or verification failure.
-	 */
-	private function copy_legacy_closures( string $legacy, string $sessions ): void {
-		global $wpdb;
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned and known legacy tables, fixed predicates.
-		$orphans = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$legacy} c LEFT JOIN {$sessions} s ON s.id = c.session_id WHERE s.id IS NULL" );
-		$mismatches = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$legacy} c INNER JOIN {$sessions} s ON s.id = c.session_id WHERE ( s.closure_id IS NOT NULL AND s.closure_id <> c.id ) OR c.register_id <> s.register_id" );
-		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		if ( self::query_failed() ) {
-			throw new \RuntimeException( 'Closure fold read failed.' );
-		}
-		if ( $orphans || $mismatches ) {
-			// Dev data a human must repair; the latch retries on every upgrade pass until then.
-			Logger::error(
-				'Closure fold refused: legacy closures do not match their sessions',
-				array(
-					'orphans' => $orphans,
-					'mismatches' => $mismatches,
-				)
-			);
-			throw new \RuntimeException( 'Closure fold found orphaned or mismatched closures.' );
-		}
-		do {
-			// Copied rows leave the next batch automatically.
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned and known legacy tables.
-			$rows = $wpdb->get_results( "SELECT c.*, s.opened_at_gmt AS session_opened_at_gmt, s.closed_at_gmt AS session_closed_at_gmt FROM {$legacy} c INNER JOIN {$sessions} s ON s.id = c.session_id WHERE s.number IS NULL ORDER BY c.number LIMIT 100", ARRAY_A );
-			if ( self::query_failed() ) {
-				throw new \RuntimeException( 'Closure fold read failed.' );
-			}
-			foreach ( $rows as $row ) {
-				// A number another session of the register holds proves the row was minted against a
-				// restarted sequence (a recreated table), so its perpetual totals cannot be trusted.
-				// A human repairs the dev data (drop or renumber that table); the latch retries.
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; values are prepared.
-				$taken = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$sessions} WHERE register_id = %s AND number = %d AND id <> %s", $row['register_id'], $row['number'], $row['session_id'] ) );
-				if ( self::query_failed() ) {
-					throw new \RuntimeException( 'Closure fold read failed.' );
-				}
-				if ( $taken ) {
-					Logger::error(
-						'Closure fold refused: legacy closure number already folded',
-						array(
-							'closure_id' => $row['id'],
-							'register_id' => $row['register_id'],
-							'number' => (int) $row['number'],
-							'session_id' => $row['session_id'],
-						)
-					);
-					throw new \RuntimeException( 'Closure fold found a recreated legacy closure.' );
-				}
-				foreach ( array( 'expected', 'till_expected', 'counted', 'variance', 'breakdowns', 'findings' ) as $key ) {
-					$row[ $key ] = null === $row[ $key ] ? null : json_decode( $row[ $key ], true );
-				}
-				// The row reads the session's timestamps; the till's differing claims stay in the document.
-				foreach ( array( 'opened_at_gmt', 'closed_at_gmt' ) as $key ) {
-					$row[ 'till_' . $key ] = $row[ $key ] === $row[ 'session_' . $key ] ? null : $row[ $key ];
-				}
-				$document = wp_json_encode( Closure_Store::document( Closure_Store::normalize( $row ) ) );
-				// The copied prints leave the legacy row in the write's transaction, so a concurrent
-				// pre-fold increment stays behind as the delta finish_folded_closures() adds.
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned and known legacy table; values are prepared.
-				$subtract = $wpdb->prepare( "UPDATE {$legacy} SET print_count = print_count - %d WHERE id = %s", $row['print_count'], $row['id'] );
-				if ( false === $document || false === $wpdb->query( 'START TRANSACTION' ) ) {
-					throw new \RuntimeException( 'Closure fold write failed.' );
-				}
-				$copied = static fn(): bool => 1 === $wpdb->update(
-					$sessions,
-					array(
-						'closure_id' => $row['id'],
-						'number' => $row['number'],
-						'printed_number' => $row['printed_number'],
-						'print_count' => $row['print_count'],
-						'last_printed_at_gmt' => $row['last_printed_at_gmt'],
-						'closure' => $document,
-					),
-					array(
-						'id' => $row['session_id'],
-						'number' => null,
-					)
-				) && false !== $wpdb->query( $subtract ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Prepared above.
-				if ( ! self::committed( $copied ) ) {
-					throw new \RuntimeException( 'Closure fold write failed.' );
-				}
-			}
-			$size = count( $rows );
-		} while ( 100 === $size );
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned and known legacy tables.
-		$legacy_count = $wpdb->get_var( "SELECT COUNT(*) FROM {$legacy}" );
-		$folded_count = $wpdb->get_var( "SELECT COUNT(*) FROM {$legacy} c INNER JOIN {$sessions} s ON s.id = c.session_id AND s.closure_id = c.id AND s.number = c.number" );
-		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		if ( self::query_failed() || null === $legacy_count || $legacy_count !== $folded_count ) {
-			throw new \RuntimeException( 'Closure fold verification failed.' );
-		}
-	}
-
-	/** Schema 11: a session row carries its movements as one JSON array. Add the column, copy any
-	 * legacy movements (dev builds of `next` only) and drop their table.
-	 *
-	 * As the closure fold: every statement is guarded, a partial copy resumes where it stopped,
-	 * and the verified table is renamed before a second copy and the drop. Data that does not
-	 * match its sessions is refused, never repaired: a human fixes it and the latch retries.
-	 *
-	 * @throws \RuntimeException On schema, read, copy or verification failure; leave the old latch in place.
-	 */
-	private function fold_movements_into_sessions(): void {
-		global $wpdb;
-		$sessions = ( new Register_Session_Store() )->table_name();
-		$this->add_column_if_missing( $sessions, 'movements', 'LONGTEXT NULL', 'Movement column' );
-		$legacy = $wpdb->prefix . Cash_Movement_Store::LEGACY_TABLE;
-		$folded = $legacy . '_folded';
-		// An interrupted run left the renamed table: finish it before touching the legacy name.
-		if ( self::legacy_table_exists( $folded, 'Movement fold' ) ) {
-			$this->finish_folded_movements( $folded, $sessions );
-		}
-		if ( ! self::legacy_table_exists( $legacy, 'Movement fold' ) ) {
-			return;
-		}
-		$this->copy_legacy_movements( $legacy, $sessions );
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table names.
-		if ( false === $wpdb->query( "RENAME TABLE {$legacy} TO {$folded}" ) ) {
-			throw new \RuntimeException( 'Movement fold rename failed.' );
-		}
-		$this->finish_folded_movements( $folded, $sessions );
-	}
-
-	/** Copy the renamed table's stragglers, verify, then drop it.
-	 *
-	 * @param string $folded Renamed legacy table.
-	 * @param string $sessions Sessions table.
-	 * @throws \RuntimeException On copy, verification or drop failure.
-	 */
-	private function finish_folded_movements( string $folded, string $sessions ): void {
-		global $wpdb;
-		$this->copy_legacy_movements( $folded, $sessions );
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table name.
-		if ( false === $wpdb->query( "DROP TABLE IF EXISTS {$folded}" ) ) {
-			throw new \RuntimeException( 'Movement fold drop failed.' );
-		}
-	}
-
-	/** Copy each session's legacy movements into its NULL array, then verify every row.
-	 *
-	 * @param string $legacy Legacy movements table.
-	 * @param string $sessions Sessions table.
-	 * @throws \RuntimeException On mismatched data, read, write or verification failure.
-	 */
-	private function copy_legacy_movements( string $legacy, string $sessions ): void {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned and known legacy tables, fixed predicates.
-		$orphans = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$legacy} m LEFT JOIN {$sessions} s ON s.id = m.session_id WHERE s.id IS NULL" );
-		if ( self::query_failed() ) {
-			throw new \RuntimeException( 'Movement fold read failed.' );
-		}
-		if ( $orphans ) {
-			// Dev data a human must repair; the latch retries on every upgrade pass until then.
-			Logger::error(
-				'Movement fold refused: legacy movements have no session',
-				array(
-					'orphans' => $orphans,
-					'legacy_table' => $legacy,
-				)
-			);
-			throw new \RuntimeException( 'Movement fold found orphaned movements.' );
-		}
-		// A session already folded holds every copied row; any other legacy row for it was written
-		// after its copy (a table recreated by old code) and is refused before any write.
-		$this->matched_legacy_movements( $legacy, $sessions, true );
-		do {
-			// Copied sessions leave the next batch automatically.
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned and known legacy tables.
-			$batch = $wpdb->get_results( "SELECT DISTINCT m.session_id, s.register_id FROM {$legacy} m INNER JOIN {$sessions} s ON s.id = m.session_id WHERE s.movements IS NULL LIMIT 100", ARRAY_A );
-			if ( self::query_failed() ) {
-				throw new \RuntimeException( 'Movement fold read failed.' );
-			}
-			foreach ( $batch as $session ) {
-				$this->copy_session_movements( $legacy, $sessions, $session['session_id'], $session['register_id'] );
-			}
-			$size = count( $batch );
-		} while ( 100 === $size );
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table.
-		$legacy_count = $wpdb->get_var( "SELECT COUNT(*) FROM {$legacy}" );
-		if ( self::query_failed() || null === $legacy_count || (int) $legacy_count !== $this->matched_legacy_movements( $legacy, $sessions, false ) ) {
-			throw new \RuntimeException( 'Movement fold verification failed.' );
-		}
-	}
-
-	/** Write one session's legacy movements as its array, under its register lock, in one transaction.
-	 *
-	 * @param string $legacy Legacy movements table.
-	 * @param string $sessions Sessions table.
-	 * @param string $session_id Session UUID.
-	 * @param string $register_id Register UUID.
-	 * @throws \RuntimeException On lock, read or write failure; the write is rolled back.
-	 */
-	private function copy_session_movements( string $legacy, string $sessions, string $session_id, string $register_id ): void {
-		global $wpdb;
-		$registers = new Register_Store();
-		if ( ! $registers->lock( $register_id ) ) {
-			throw new \RuntimeException( 'Movement fold lock failed.' );
-		}
-		try {
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table; the id is prepared.
-			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$legacy} WHERE session_id = %s ORDER BY created_at_gmt, id", $session_id ), ARRAY_A );
-			if ( self::query_failed() ) {
-				throw new \RuntimeException( 'Movement fold read failed.' );
-			}
-			$movements = wp_json_encode( Cash_Movement_Store::ordered( array_map( array( Cash_Movement_Store::class, 'entry' ), $rows ) ) );
-			if ( false === $movements || false === $wpdb->query( 'START TRANSACTION' ) ) {
-				throw new \RuntimeException( 'Movement fold write failed.' );
-			}
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; values are prepared.
-			if ( ! self::committed( static fn(): bool => 1 === $wpdb->query( $wpdb->prepare( "UPDATE {$sessions} SET movements = %s WHERE id = %s AND movements IS NULL", $movements, $session_id ) ) ) ) {
-				throw new \RuntimeException( 'Movement fold write failed.' );
-			}
-		} finally {
-			$registers->unlock( $register_id );
-		}
-	}
-
-	/** Count the legacy rows each folded session's array holds unchanged; any other row stops the fold.
-	 *
-	 * Before a copy, pre-fold code may have written to a session after it was copied: a legacy row
-	 * the array lacks is new data (uuids do not collide by accident) and is appended, and a stamp
-	 * gone from null to set is applied. An id on both sides with any other difference is refused.
-	 *
-	 * @param string $legacy Legacy movements table.
-	 * @param string $sessions Sessions table.
-	 * @param bool   $refuse Whether a mismatch is refused data (before the copy) or a failed verification.
-	 * @throws \RuntimeException On read failure or a legacy row the session's array does not hold.
-	 */
-	private function matched_legacy_movements( string $legacy, string $sessions, bool $refuse ): int {
-		global $wpdb;
-		$matched = 0;
-		$cursor = '';
-		do {
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned and known legacy tables; the cursor is prepared.
-			$batch = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT m.session_id FROM {$legacy} m INNER JOIN {$sessions} s ON s.id = m.session_id WHERE s.movements IS NOT NULL AND m.session_id > %s ORDER BY m.session_id LIMIT 100", $cursor ) );
-			if ( self::query_failed() ) {
-				throw new \RuntimeException( 'Movement fold read failed.' );
-			}
-			foreach ( $batch as $session_id ) {
-				// Each read is checked before the next: a later query clears the earlier one's error.
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table; the id is prepared.
-				$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$legacy} WHERE session_id = %s", $session_id ), ARRAY_A );
-				if ( self::query_failed() ) {
-					throw new \RuntimeException( 'Movement fold read failed.' );
-				}
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; the id is prepared.
-				$stored = $wpdb->get_var( $wpdb->prepare( "SELECT movements FROM {$sessions} WHERE id = %s", $session_id ) );
-				if ( self::query_failed() ) {
-					throw new \RuntimeException( 'Movement fold read failed.' );
-				}
-				$raw = (string) $stored;
-				$stored = json_decode( $raw, true );
-				$stored = is_array( $stored ) ? array_column( $stored, null, 'id' ) : array();
-				$entries = array_column( array_map( array( Cash_Movement_Store::class, 'entry' ), $rows ), null, 'id' );
-				$late = array();
-				foreach ( $entries as $entry ) {
-					if ( $refuse && ( $stored[ $entry['id'] ] ?? null ) !== $entry && self::is_late_movement( $entry, $stored ) ) {
-						$late[] = $entry;
-					} elseif ( ( $stored[ $entry['id'] ] ?? null ) !== $entry ) {
-						if ( ! $refuse ) {
-							throw new \RuntimeException( 'Movement fold verification failed.' );
-						}
-						Logger::error(
-							'Movement fold refused: session already folded',
-							array(
-								'session_id' => $session_id,
-								'movement_id' => $entry['id'],
-								'legacy_table' => $legacy,
-							)
-						);
-						throw new \RuntimeException( 'Movement fold found a movement for a session already folded.' );
-					}
-					++$matched;
-				}
-				if ( $late ) {
-					$this->apply_late_movements( $sessions, $session_id, $raw, $late );
-				}
-				$cursor = $session_id;
-			}
-			$size = count( $batch );
-		} while ( 100 === $size );
-		return $matched;
-	}
-
-	/** Whether a legacy row is pre-fold data written after its session was copied.
-	 *
-	 * Either a row the array lacks, of any type, or a row identical but for a stamp gone from null to set.
-	 *
-	 * @param array $entry Legacy row as an entry.
-	 * @param array $stored The session's array entries by id.
-	 */
-	private static function is_late_movement( array $entry, array $stored ): bool {
-		if ( ! isset( $stored[ $entry['id'] ] ) ) {
-			return true;
-		}
-		return null === $stored[ $entry['id'] ]['voided_by']
-			&& null !== $entry['voided_by']
-			&& array_merge( $entry, array( 'voided_by' => null ) ) === $stored[ $entry['id'] ];
-	}
-
-	/** Append late movements and apply late stamps to a folded session's array, under its register lock, in one transaction.
-	 *
-	 * @param string $sessions Sessions table.
-	 * @param string $session_id Session UUID.
-	 * @param string $raw The array as checked; the write requires it unchanged.
-	 * @param array  $late New entries and stamped targets.
-	 * @throws \RuntimeException On read, lock or write failure; the write is rolled back.
-	 */
-	private function apply_late_movements( string $sessions, string $session_id, string $raw, array $late ): void {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; the id is prepared.
-		$register_id = (string) $wpdb->get_var( $wpdb->prepare( "SELECT register_id FROM {$sessions} WHERE id = %s", $session_id ) );
-		if ( self::query_failed() ) {
-			throw new \RuntimeException( 'Movement fold read failed.' );
-		}
-		$registers = new Register_Store();
-		if ( ! $registers->lock( $register_id ) ) {
-			throw new \RuntimeException( 'Movement fold lock failed.' );
-		}
-		try {
-			$entries = array_column( (array) json_decode( $raw, true ), null, 'id' );
-			foreach ( $late as $entry ) {
-				$entries[ $entry['id'] ] = $entry;
-			}
-			$movements = wp_json_encode( Cash_Movement_Store::ordered( array_values( $entries ) ) );
-			if ( false === $movements || false === $wpdb->query( 'START TRANSACTION' ) ) {
-				throw new \RuntimeException( 'Movement fold write failed.' );
-			}
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; values are prepared.
-			if ( ! self::committed( static fn(): bool => 1 === $wpdb->query( $wpdb->prepare( "UPDATE {$sessions} SET movements = %s WHERE id = %s AND movements = %s", $movements, $session_id, $raw ) ) ) ) {
-				throw new \RuntimeException( 'Movement fold write failed.' );
-			}
-		} finally {
-			$registers->unlock( $register_id );
-		}
-		Logger::log(
-			'Movement fold applied late movements',
-			array(
-				'session_id' => $session_id,
-				'count' => count( $late ),
-				'movement_ids' => array_column( $late, 'id' ),
-			)
-		);
-	}
-
-	/** Schema 12: Free keeps one register in the `wcpos_register` option. Copy the register with the
-	 * most recent session (else the oldest created) under its UUID, keep every other row in the
-	 * option's `retired` map so history still names it, verify, then drop the table (dev builds of
-	 * `next` only; no release shipped it). An option already holding a register the table also
-	 * holds is kept. Runs under the default-register lock, outside any transaction (DDL commits).
-	 *
-	 * As the closure and movement folds: the table is renamed before the copy, so a pre-fold
-	 * request writing it fails against the missing table instead of landing after the snapshot,
-	 * and an interrupted run resumes from the renamed table.
-	 *
-	 * @return bool False when the option did not read back; the old latch stays.
-	 * @throws \RuntimeException On probe, lock, rename, read, write or drop failure; leave the old latch in place.
-	 */
-	private function fold_registers_into_option(): bool {
-		global $wpdb;
-		$legacy = $wpdb->prefix . Register_Store::LEGACY_TABLE;
-		$folded = $legacy . '_folded';
-		$pending_folded = self::legacy_table_exists( $folded, 'Register fold' );
-		if ( ! $pending_folded && ! self::legacy_table_exists( $legacy, 'Register fold' ) ) {
-			return true;
-		}
-		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 10 )', Register_Store::DEFAULT_LOCK ) ) ) {
-			throw new \RuntimeException( 'Register fold lock failed.' );
-		}
-		try {
-			// An interrupted run left the renamed table: finish it before touching the legacy name.
-			if ( $pending_folded && ! $this->copy_legacy_registers( $folded ) ) {
-				return false;
-			}
-			if ( ! self::legacy_table_exists( $legacy, 'Register fold' ) ) {
-				return true;
-			}
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table names.
-			if ( false === $wpdb->query( "RENAME TABLE {$legacy} TO {$folded}" ) ) {
-				throw new \RuntimeException( 'Register fold rename failed.' );
-			}
-			return $this->copy_legacy_registers( $folded );
-		} finally {
-			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', Register_Store::DEFAULT_LOCK ) );
-		}
-	}
-
-	/** Copy a renamed registers table into the option, verify the whole option, then drop the table.
-	 *
-	 * @param string $table Renamed legacy registers table.
-	 * @return bool False when the option did not read back; the table stays.
-	 * @throws \RuntimeException On read, write or drop failure.
-	 */
-	private function copy_legacy_registers( string $table ): bool {
-		global $wpdb;
-		$sessions = ( new Register_Session_Store() )->table_name();
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned and known legacy tables, fixed query.
-		$rows = $wpdb->get_results( "SELECT r.id, r.name, r.store_id, r.default_float, r.created_at_gmt, MAX(s.opened_at_gmt) AS last_opened FROM {$table} r LEFT JOIN {$sessions} s ON s.register_id = r.id GROUP BY r.id, r.name, r.store_id, r.default_float, r.created_at_gmt ORDER BY r.created_at_gmt, r.id", ARRAY_A );
-		if ( self::query_failed() ) {
-			throw new \RuntimeException( 'Register fold read failed.' );
-		}
-		if ( $rows ) {
-			Option_Register_Repository::forget_cached();
-			$option = get_option( Option_Register_Repository::OPTION, array() );
-			$option = is_array( $option ) ? $option : array();
-			$held = is_array( $option['register'] ?? null ) ? $option['register'] : null;
-			$candidates = $rows;
-			if ( null !== $held && ! in_array( $held['id'], array_column( $rows, 'id' ), true ) ) {
-				// A register already in the option competes on the same rule, so a re-run after a
-				// recreated table keeps it, and a lazily minted one nobody used loses to the table's.
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; the id is prepared.
-				$held['last_opened'] = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(opened_at_gmt) FROM {$sessions} WHERE register_id = %s", $held['id'] ) );
-				if ( self::query_failed() ) {
-					throw new \RuntimeException( 'Register fold read failed.' );
-				}
-				$candidates[] = $held;
-			}
-			// The most recent session wins, else the oldest register; the option's own register when the table holds it.
-			usort(
-				$candidates,
-				static function ( $a, $b ) {
-					return array( null === $a['last_opened'], $b['last_opened'], $a['created_at_gmt'] ) <=> array( null === $b['last_opened'], $a['last_opened'], $b['created_at_gmt'] );
-				}
-			);
-			$keep = null !== $held && in_array( $held['id'], array_column( $rows, 'id' ), true ) ? $held['id'] : $candidates[0]['id'];
-			$retired = is_array( $option['retired'] ?? null ) ? $option['retired'] : array();
-			if ( null !== $held && $held['id'] !== $keep ) {
-				$retired[ $held['id'] ] = $option['register'];
-			}
-			foreach ( $rows as $row ) {
-				unset( $row['last_opened'] );
-				$row['store_id'] = null === $row['store_id'] ? null : (int) $row['store_id'];
-				if ( $row['id'] !== $keep ) {
-					$retired[ $row['id'] ] = $row;
-				} elseif ( null === $held || $keep !== $held['id'] ) {
-					// The stored row keeps its store for Pro's adoption; Free reads it with none.
-					$option['register'] = $row;
-				}
-			}
-			$option['retired'] = $retired;
-			update_option( Option_Register_Repository::OPTION, $option, true );
-			Option_Register_Repository::forget_cached();
-			// Compare the whole value: a filtered or failed write that left a stale name or float must not pass.
-			if ( get_option( Option_Register_Repository::OPTION ) !== $option ) {
-				Logger::error(
-					'Register fold refused: the option did not read back',
-					array(
-						'kept' => $keep,
-						'legacy_table' => $table,
-					)
-				);
-				return false;
-			}
-		}
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table name.
-		if ( false === $wpdb->query( "DROP TABLE IF EXISTS {$table}" ) ) {
-			throw new \RuntimeException( 'Register fold drop failed.' );
-		}
-		return true;
-	}
-
-	/** Add a column unless it exists; DDL runs outside closure transactions.
-	 *
-	 * @param string $table Owned table.
-	 * @param string $column Fixed column name.
-	 * @param string $definition Fixed column definition.
-	 * @param string $label Error message prefix.
-	 * @throws \RuntimeException On read or DDL failure.
-	 */
-	private function add_column_if_missing( string $table, string $column, string $definition, string $label ): void {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table, fixed column name.
-		$existing = $wpdb->get_var( "SHOW COLUMNS FROM {$table} LIKE '{$column}'" );
-		if ( self::query_failed() ) {
-			throw new \RuntimeException( esc_html( "{$label} read failed." ) );
-		}
-		if ( null === $existing ) {
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table, fixed definition.
-			$wpdb->query( "ALTER TABLE {$table} ADD {$column} {$definition}" );
-			if ( self::query_failed() ) {
-				throw new \RuntimeException( esc_html( "{$label} upgrade failed." ) );
-			}
-		}
-	}
-
-	/** Add an index unless one of that name exists; DDL runs outside closure transactions.
-	 *
-	 * @param string $table Owned table.
-	 * @param string $name Key name.
-	 * @param string $definition Fixed key definition.
-	 * @param string $label Error message prefix.
-	 * @throws \RuntimeException On read or DDL failure.
-	 */
-	private function add_index_if_missing( string $table, string $name, string $definition, string $label ): void {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; the key name is prepared.
-		$existing = $wpdb->get_var( $wpdb->prepare( "SHOW INDEX FROM {$table} WHERE Key_name = %s", $name ) );
-		if ( self::query_failed() ) {
-			throw new \RuntimeException( esc_html( "{$label} read failed." ) );
-		}
-		if ( null === $existing ) {
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table, fixed definition.
-			$wpdb->query( "ALTER TABLE {$table} ADD {$definition}" );
-			if ( self::query_failed() ) {
-				throw new \RuntimeException( esc_html( "{$label} upgrade failed." ) );
-			}
-		}
-	}
-
-	/**
-	 * Whether the last database query failed, read fresh after any earlier check.
-	 *
-	 * @phpstan-impure
-	 */
-	private static function query_failed(): bool {
-		global $wpdb;
-		return '' !== $wpdb->last_error;
-	}
-
-	/**
-	 * Run an open transaction's writes and COMMIT; anything else rolls back, a Throwable included, so a
-	 * failed fold step never leaves the connection inside the transaction for the rest of the request.
-	 *
-	 * @param callable $writes fn(): bool, true when every write landed.
-	 */
-	private static function committed( callable $writes ): bool {
-		global $wpdb;
-		$committed = false;
-		try {
-			$committed = $writes() && false !== $wpdb->query( 'COMMIT' );
-		} finally {
-			if ( ! $committed ) {
-				$wpdb->query( 'ROLLBACK' );
-			}
-		}
-		return $committed;
 	}
 
 	/**
@@ -1165,7 +454,7 @@ class Activator {
 		$role_caps_fingerprint = $this->role_caps_fingerprint();
 		$role_caps_need_sync   = get_option( 'woocommerce_pos_role_caps_fingerprint' ) !== $role_caps_fingerprint
 			|| false === get_option( 'woocommerce_pos_role_caps_synced' );
-		if ( ! $plugin_needs_upgrade && ! $sync_needs_upgrade && ! $role_caps_need_sync ) {
+		if ( ! $plugin_needs_upgrade && ! $sync_needs_upgrade && ! $role_caps_need_sync && ! self::update_plan_due() ) {
 			return;
 		}
 
@@ -1184,13 +473,21 @@ class Activator {
 		$locked_role_caps_fingerprint = $this->role_caps_fingerprint();
 		$locked_role_caps_need_sync   = get_option( 'woocommerce_pos_role_caps_fingerprint' ) !== $locked_role_caps_fingerprint
 			|| false === get_option( 'woocommerce_pos_role_caps_synced' );
-		if ( ! $locked_plugin_needs_upgrade && ! $locked_sync_needs_upgrade && ! $locked_role_caps_need_sync ) {
+		$free_needs_upgrade = $locked_plugin_needs_upgrade || $locked_sync_needs_upgrade || $locked_role_caps_need_sync;
+		if ( ! $free_needs_upgrade && ! self::update_plan_due() ) {
 			$this->release_db_upgrade_lock();
 			return;
 		}
 
 		if ( $locked_plugin_needs_upgrade ) {
-			Font_Pack_Loader::schedule( true );
+			// Action Scheduler's store is ready only from init priority 1. Scheduling here at
+			// plugins_loaded would return 0 and lose the refresh.
+			add_action(
+				'init',
+				static function (): void {
+					Font_Pack_Loader::schedule( true );
+				}
+			);
 			Services\Settings::bump_versions();
 		}
 
@@ -1227,18 +524,22 @@ class Activator {
 		// into before_delete_post and assume WC()->order_factory is available.
 		add_action(
 			'woocommerce_init',
-			function () use ( $locked_old, $locked_plugin_needs_upgrade, $locked_sync_needs_upgrade, $release_lock ) {
+			function () use ( $locked_old, $locked_plugin_needs_upgrade, $locked_sync_needs_upgrade, $free_needs_upgrade, $release_lock ) {
 				try {
-					$this->db_upgrade( $locked_old, VERSION );
+					if ( $free_needs_upgrade ) {
+						$this->db_upgrade( $locked_old, VERSION );
 
-					// Report the upgrade only once the migration has actually
-					// completed — queueing it beside bump_versions() would claim a
-					// finished upgrade even when db_upgrade() threw or never ran.
-					// Still exactly-once: the version was bumped above, so the
-					// upgrade is not re-detected on the next request.
-					if ( $locked_plugin_needs_upgrade ) {
-						( new Lifecycle_Events() )->record_upgrade( $locked_old, VERSION );
+						// Report the upgrade only once the migration has actually
+						// completed — queueing it beside bump_versions() would claim a
+						// finished upgrade even when db_upgrade() threw or never ran.
+						// Still exactly-once: the version was bumped above, so the
+						// upgrade is not re-detected on the next request.
+						if ( $locked_plugin_needs_upgrade ) {
+							( new Lifecycle_Events() )->record_upgrade( $locked_old, VERSION );
+						}
 					}
+					// Reached only when Free's own upgrade did not throw; catches each plan's own throws.
+					self::run_update_plans();
 				} catch ( \Throwable $error ) {
 					// Any Throwable, not only RuntimeException: an \Error from a third-party hook inside a
 					// migration would otherwise fatal this request with the latch already bumped, so the
@@ -1604,10 +905,59 @@ class Activator {
 	}
 
 	/**
+	 * Whether any registered update plan's latch is below its version.
+	 */
+	private static function update_plan_due(): bool {
+		foreach ( self::$update_plans as $latch_option => $plan ) {
+			if ( version_compare( (string) get_option( $latch_option, '0' ), $plan['version'], '<' ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Run each due update plan in registration order, under the lock version_check() holds. A plan's
+	 * latch is stamped only after its last pending file ran; any Throwable is logged and leaves the
+	 * plan due for the next request, and never reaches Free's own upgrade failure handling.
+	 *
+	 * @throws \RuntimeException Caught below: a plan's update file is not readable.
+	 */
+	private static function run_update_plans(): void {
+		foreach ( self::$update_plans as $latch_option => $plan ) {
+			try {
+				$old = (string) get_option( $latch_option, '0' );
+				if ( ! version_compare( $old, $plan['version'], '<' ) ) {
+					continue;
+				}
+				foreach ( self::pending_db_updates( $plan['updates'], $old, $plan['version'] ) as $updater ) {
+					// A missing file would only warn on include (and fatal on require): keep the plan due instead.
+					if ( ! is_readable( $updater ) ) {
+						throw new \RuntimeException( 'Update file not readable: ' . esc_html( basename( $updater ) ) );
+					}
+					include $updater;
+				}
+				update_option( $latch_option, $plan['version'] );
+			} catch ( \Throwable $error ) {
+				Logger::error(
+					'WCPOS update plan ' . $latch_option . ' failed: ' . $error->getMessage(),
+					array(
+						'exception' => \get_class( $error ),
+						'file'      => str_replace( wp_normalize_path( ABSPATH ), '', wp_normalize_path( $error->getFile() ) ) . ':' . $error->getLine(),
+					)
+				);
+			}
+		}
+	}
+
+	/**
 	 * Upgrade database.
 	 *
 	 * @param string $old     Old version.
 	 * @param string $current Current version.
+	 *
+	 * @throws \RuntimeException An update file is not readable; version_check() restores the latch.
 	 */
 	private function db_upgrade( $old, $current ): void {
 		$db_updates = array(
@@ -1624,7 +974,13 @@ class Activator {
 			'2.0.0'        => 'updates/update-2.0.0.php',
 		);
 		foreach ( self::pending_db_updates( $db_updates, (string) $old, (string) $current ) as $updater ) {
-			include $updater;
+			// A missing file would only warn on include and the bumped latch would skip it for good:
+			// throw so it is restored. Absolute, so neither include_path nor the cwd can stand in.
+			$path = __DIR__ . '/' . $updater;
+			if ( ! is_readable( $path ) ) {
+				throw new \RuntimeException( 'Update file not readable: ' . esc_html( basename( $updater ) ) );
+			}
+			include $path;
 		}
 
 		// Bring untouched gallery copies up to the bundled markup. Runs here for immediacy on a

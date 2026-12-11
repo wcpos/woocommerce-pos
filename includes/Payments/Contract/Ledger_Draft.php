@@ -32,6 +32,13 @@ final class Ledger_Draft {
 	private $rows = array();
 
 	/**
+	 * Whether an empty, non-completing write should leave no ledger.
+	 *
+	 * @var bool
+	 */
+	private $unledger = false;
+
+	/**
 	 * Attempt patches to stage, by lowercase attempt id.
 	 *
 	 * @var array<string, array>
@@ -95,6 +102,16 @@ final class Ledger_Draft {
 	 */
 	public function drop( string $id ): void {
 		unset( $this->rows[ strtolower( $id ) ] );
+	}
+
+	/** The write stores no ledger if it ends with no rows and does not complete (a refused intent on an order that had none). */
+	public function unledger(): void {
+		$this->unledger = true;
+	}
+
+	/** Whether the change requested no ledger for an empty, non-completing write. */
+	public function unledgers(): bool {
+		return $this->unledger;
 	}
 
 	/**

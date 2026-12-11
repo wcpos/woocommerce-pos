@@ -1,0 +1,40 @@
+{
+	"payment": {
+		"statuses": [ "pending", "authorized", "captured", "failed", "voided" ],
+		"live_statuses": [ "pending", "authorized", "captured" ],
+		"counting_statuses": [ "captured" ],
+		"kinds": [ "cash", "card", "stored_value", "bank_transfer", "other" ],
+		"sources": [ "app", "webview", "woocommerce" ],
+		"core_capture_modes": [ "manual", "webview", "gateway" ]
+	},
+	"order": {
+		"in_progress": [ "pos-open", "pos-partial", "pending", "failed" ],
+		"pushable": [ "pos-open", "pending", "on-hold", "cancelled" ],
+		"never_settled": [ "pos-open", "pos-partial", "failed", "cancelled", "refunded", "checkout-draft", "trash" ]
+	},
+	"money_commands": {
+		"resendable_codes": [ "wcpos_payment_locked", "wcpos_revision_stale", "woo_rxdb_sync_record_locked" ]
+	},
+	"server_owned_order": {
+		"fields": [ "set_paid", "date_paid", "date_paid_gmt", "transaction_id", "payment_method", "payment_method_title" ],
+		"meta_keys": [
+			"_wcpos_payments",
+			"_wcpos_payment_method",
+			"_wcpos_payment_id",
+			"_wcpos_payment_live",
+			"_wcpos_payment_session",
+			"_wcpos_tip_payment_id",
+			"_wcpos_commands",
+			"_wcpos_completed_at",
+			"_wcpos_completions",
+			"_wcpos_fiscal_pending",
+			"_wcpos_gateway_attempts",
+			"_payment_method",
+			"_payment_method_title",
+			"_transaction_id",
+			"_date_paid",
+			"_paid_date",
+			"_wcpos_checkout_state"
+		]
+	}
+}

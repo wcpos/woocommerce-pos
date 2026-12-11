@@ -27,7 +27,7 @@ class Test_Template_Admin_Legacy_Cleanup extends WP_UnitTestCase {
 		$admin = new Admin();
 
 		$property = new \ReflectionProperty( $admin, 'screen_handlers' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		$handlers = $property->getValue( $admin );
 
 		$this->assertArrayHasKey( 'wcpos_template', $handlers, 'Template editor screen should still load the editor bridge.' );

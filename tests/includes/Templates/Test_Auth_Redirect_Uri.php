@@ -55,7 +55,7 @@ class Test_Auth_Redirect_Uri extends WP_UnitTestCase {
 		$class    = new ReflectionClass( Auth::class );
 		$instance = $class->newInstanceWithoutConstructor();
 		$method   = $class->getMethod( 'validate_redirect_uri' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		return (string) $method->invoke( $instance, $uri );
 	}

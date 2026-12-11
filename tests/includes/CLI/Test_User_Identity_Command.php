@@ -104,4 +104,15 @@ class Test_User_Identity_Command extends WP_UnitTestCase {
 		$this->assertSame( array(), $command->messages );
 		$this->assertSame( array( 'Accounts are shared across a multisite network, so this store cannot be given its own.' ), $command->errors );
 	}
+
+	/**
+	 * WP-CLI reads a command's description from a multi-line docblock; a one-line comment
+	 * prints its markers raw in `wp help wcpos`.
+	 */
+	public function test_class_docblock_is_multi_line_so_wp_help_shows_a_clean_description(): void {
+		$lines = explode( "\n", (string) ( new \ReflectionClass( User_Identity_Command::class ) )->getDocComment() );
+
+		$this->assertSame( '/**', trim( $lines[0] ) );
+		$this->assertSame( '* Manages WCPOS account identities.', trim( $lines[1] ?? '' ) );
+	}
 }

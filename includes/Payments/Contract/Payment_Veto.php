@@ -20,7 +20,7 @@ final class Payment_Veto {
 
 	/** Codes a refusal may never carry: the till's re-send list and core's own payment answers. Such a code becomes wcpos_payment_vetoed. */
 	public const RESERVED_CODES = array(
-		// The till re-sends these: monorepo packages/sync-core/src/woo/moneyCommandAnswer.ts RESENDABLE_MONEY_CODES (main a84fd1bf, 28 Nov 2026). Keep in step with that list.
+		// The till re-sends these: `money_commands.resendable_codes` in tests/includes/Payments/vocabulary/payments-vocabulary.json, which the app pins its list to.
 		'wcpos_payment_locked',
 		'wcpos_revision_stale',
 		'woo_rxdb_sync_record_locked',

@@ -87,7 +87,7 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		add_filter( 'upload_dir', $filter );
 		set_transient( 'wcpos_font_pack_failed_dejavu', 1, HOUR_IN_SECONDS );
 		$method = new \ReflectionMethod( Raster_Thermal_Emitter::class, 'font_path' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		try {
 			// Act.
 			$font      = $method->invoke( null, false );
@@ -119,7 +119,7 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		add_filter( 'upload_dir', $filter );
 		add_filter( 'wcpos_receipt_raster_font', $face );
 		$method = new \ReflectionMethod( Raster_Thermal_Emitter::class, 'font_path' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		try {
 			// Act.
 			$font = $method->invoke( null, false );
@@ -223,7 +223,7 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		foreach ( array( 48, 42 ) as $columns ) {
 			$image = $this->render_image( '<receipt paper-width="' . $columns . '"><text>Hi</text></receipt>' );
 			$this->assertSame( 576, imagesx( $image ), "columns={$columns}" );
-			imagedestroy( $image );
+			unset( $image );
 		}
 	}
 
@@ -234,7 +234,7 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		$image = $this->render_image( '<receipt paper-width="32"><text>Hi</text></receipt>' );
 
 		$this->assertSame( 384, imagesx( $image ) );
-		imagedestroy( $image );
+		unset( $image );
 	}
 
 	/**
@@ -251,7 +251,7 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 			// glyphs by overflowing: check the final cell still holds ink.
 			$this->assertGreaterThan( 0, $this->ink_pixels( $image ), "columns={$columns}" );
 			$this->assertSame( $columns >= 40 ? 576 : 384, $width, "columns={$columns}" );
-			imagedestroy( $image );
+			unset( $image );
 		}
 	}
 
@@ -265,8 +265,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		$this->assertGreaterThan( 0, $this->ink_pixels( $with_text ) );
 		$this->assertSame( 0, $this->ink_pixels( $blank ) );
 
-		imagedestroy( $with_text );
-		imagedestroy( $blank );
+		unset( $with_text );
+		unset( $blank );
 	}
 
 	/**
@@ -280,8 +280,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 
 		$this->assertSame( imagesy( $one ) * 5, imagesy( $five ) );
 
-		imagedestroy( $one );
-		imagedestroy( $five );
+		unset( $one );
+		unset( $five );
 	}
 
 	/**
@@ -293,8 +293,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 
 		$this->assertSame( imagesy( $normal ) * 2, imagesy( $tall ) );
 
-		imagedestroy( $normal );
-		imagedestroy( $tall );
+		unset( $normal );
+		unset( $tall );
 	}
 
 	/**
@@ -306,8 +306,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 
 		$this->assertGreaterThan( $this->first_ink_column( $left ), $this->first_ink_column( $centre ) );
 
-		imagedestroy( $left );
-		imagedestroy( $centre );
+		unset( $left );
+		unset( $centre );
 	}
 
 	/**
@@ -340,8 +340,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 
 		$this->assertGreaterThan( $this->ink_pixels( $plain ), $this->ink_pixels( $inverted ) );
 
-		imagedestroy( $plain );
-		imagedestroy( $inverted );
+		unset( $plain );
+		unset( $inverted );
 	}
 
 	/**
@@ -354,8 +354,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		$this->assertGreaterThan( imagesy( $without ), imagesy( $with ), 'The QR block should add height.' );
 		$this->assertGreaterThan( $this->ink_pixels( $without ), $this->ink_pixels( $with ) );
 
-		imagedestroy( $without );
-		imagedestroy( $with );
+		unset( $without );
+		unset( $with );
 	}
 
 	/**
@@ -367,8 +367,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 
 		$this->assertGreaterThan( imagesy( $without ), imagesy( $with ) );
 
-		imagedestroy( $without );
-		imagedestroy( $with );
+		unset( $without );
+		unset( $with );
 	}
 
 	/**
@@ -380,13 +380,13 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		ob_start();
 		imagepng( $logo );
 		$bytes = (string) ob_get_clean();
-		imagedestroy( $logo );
+		unset( $logo );
 
 		$src   = 'data:image/png;base64,' . base64_encode( $bytes );
 		$image = $this->render_image( '<receipt paper-width="48"><image src="' . $src . '" width="40"/></receipt>' );
 
 		$this->assertGreaterThan( 0, $this->ink_pixels( $image ) );
-		imagedestroy( $image );
+		unset( $image );
 	}
 
 	/**
@@ -396,7 +396,7 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		$image = $this->render_image( '<receipt paper-width="32"><image src="https://x.test/logo.png" width="40"/></receipt>' );
 
 		$this->assertSame( 0, $this->ink_pixels( $image ) );
-		imagedestroy( $image );
+		unset( $image );
 	}
 
 	/**
@@ -412,7 +412,7 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		ob_start();
 		imagepng( $logo );
 		$bytes = (string) ob_get_clean();
-		imagedestroy( $logo );
+		unset( $logo );
 
 		$image = $this->render_image(
 			'<receipt paper-width="48">'
@@ -436,7 +436,7 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		ksort( $seen );
 		$this->assertSame( array( '0,0,0', '255,255,255' ), array_keys( $seen ) );
 
-		imagedestroy( $image );
+		unset( $image );
 	}
 
 	/**
@@ -452,8 +452,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		// 70 characters over 32 columns is three physical lines.
 		$this->assertSame( imagesy( $one ) * 3, imagesy( $long ) );
 
-		imagedestroy( $one );
-		imagedestroy( $long );
+		unset( $one );
+		unset( $long );
 	}
 
 	/**
@@ -465,8 +465,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 
 		$this->assertSame( imagesy( $one ) * 2, imagesy( $two ) );
 
-		imagedestroy( $one );
-		imagedestroy( $two );
+		unset( $one );
+		unset( $two );
 	}
 
 	/**
@@ -487,9 +487,9 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		$this->assertGreaterThan( $plain_ink, $half_ink );
 		$this->assertLessThan( $bold_ink, $half_ink );
 
-		imagedestroy( $plain );
-		imagedestroy( $all_bold );
-		imagedestroy( $half_bold );
+		unset( $plain );
+		unset( $all_bold );
+		unset( $half_bold );
 	}
 
 	/**
@@ -507,8 +507,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		$this->assertSame( imagesy( $normal ) * 2, imagesy( $tall ) );
 		$this->assertSame( $this->ink_span( $normal ), $this->ink_span( $tall ), 'A height-only scale must not widen the run.' );
 
-		imagedestroy( $normal );
-		imagedestroy( $tall );
+		unset( $normal );
+		unset( $tall );
 	}
 
 	/**
@@ -524,8 +524,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		$this->assertSame( imagesy( $normal ), imagesy( $wide ) );
 		$this->assertGreaterThan( $this->ink_span( $normal ), $this->ink_span( $wide ) );
 
-		imagedestroy( $normal );
-		imagedestroy( $wide );
+		unset( $normal );
+		unset( $wide );
 	}
 
 	/**
@@ -562,14 +562,14 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		$logo = imagecreatetruecolor( 40, 20 );
 		imagefilledrectangle( $logo, 0, 0, 39, 19, imagecolorallocate( $logo, 0, 0, 0 ) );
 		imagepng( $logo, $file );
-		imagedestroy( $logo );
+		unset( $logo );
 
 		$url   = trailingslashit( $uploads['url'] ) . 'wcpos-raster-logo.png';
 		$image = $this->render_image( '<receipt paper-width="48"><image src="' . esc_attr( $url ) . '" width="40"/></receipt>' );
 
 		$this->assertGreaterThan( 0, $this->ink_pixels( $image ), 'A configured store logo must reach the raster.' );
 
-		imagedestroy( $image );
+		unset( $image );
 		wp_delete_file( $file );
 	}
 
@@ -587,8 +587,8 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		$this->assertGreaterThan( 0, $this->ink_pixels( $image ), 'The value must still be printed as text.' );
 		$this->assertSame( 0, $this->ink_pixels( $blank ) );
 
-		imagedestroy( $blank );
-		imagedestroy( $image );
+		unset( $blank );
+		unset( $image );
 	}
 
 	/**
@@ -645,6 +645,6 @@ class Raster_Thermal_Emitter_Test extends WP_UnitTestCase {
 		$image = $this->render_image( '<receipt paper-width="32"><text>WCPOS</text></receipt>' );
 
 		$this->assertGreaterThan( 0, $this->ink_pixels( $image ) );
-		imagedestroy( $image );
+		unset( $image );
 	}
 }

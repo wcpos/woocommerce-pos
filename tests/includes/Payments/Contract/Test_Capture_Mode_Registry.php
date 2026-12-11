@@ -19,7 +19,7 @@ class Test_Capture_Mode_Registry extends WP_UnitTestCase {
 	public function tearDown(): void {
 		$reflection = new ReflectionClass( Capture_Mode_Registry::class );
 		$property   = $reflection->getProperty( 'instance' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		$property->setValue( null, null );
 		parent::tearDown();
 	}

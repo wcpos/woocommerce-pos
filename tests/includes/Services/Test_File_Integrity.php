@@ -428,7 +428,7 @@ class Test_File_Integrity extends WP_UnitTestCase {
 		}
 		// Arrange.
 		$method = new \ReflectionMethod( File_Integrity::class, 'target' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		// Act.
 		$target = $method->invoke( null );

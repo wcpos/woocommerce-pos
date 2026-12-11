@@ -602,7 +602,7 @@ class Pdf_Renderer_Test extends \WP_UnitTestCase {
 	 */
 	private function invoke_private_method( string $method, array $args = array() ) {
 		$reflection = new \ReflectionMethod( $this->renderer, $method );
-		$reflection->setAccessible( true );
+		wcpos_tests_reflection_access( $reflection );
 
 		return $reflection->invokeArgs( $this->renderer, $args );
 	}

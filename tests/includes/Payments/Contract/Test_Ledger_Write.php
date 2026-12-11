@@ -2798,7 +2798,7 @@ class Test_Ledger_Write extends WP_UnitTestCase {
 	 */
 	private function held_count( int $id ): int {
 		$held = new \ReflectionProperty( Order_Lock::class, 'held' );
-		$held->setAccessible( true );
+		wcpos_tests_reflection_access( $held );
 		$locks = $held->getValue( Order_Lock::instance() );
 		return (int) ( $locks[ sprintf( 'wcpos_order_%d_%d', $id, get_current_blog_id() ) ]['count'] ?? 0 );
 	}

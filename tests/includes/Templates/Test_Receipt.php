@@ -246,7 +246,7 @@ class Test_Receipt extends WC_REST_Unit_Test_Case {
 		$number = ( new \WCPOS\WooCommercePOS\Services\Fiscal_Record_Store() )->find_sale( $order->get_id() )['payload']['fiscal']['receipt_number'];
 		$receipt = new Receipt( $order->get_id() );
 		$method = new \ReflectionMethod( Receipt::class, 'get_receipt_data' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		$data = $method->invoke( $receipt, $order, 'live' );
 		$output = $this->invoke_render_custom_template(
 			$receipt,
@@ -269,7 +269,7 @@ class Test_Receipt extends WC_REST_Unit_Test_Case {
 		$receipt = new Receipt( $order->get_id() );
 
 		$method = new \ReflectionMethod( Receipt::class, 'get_receipt_data' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		$data = $method->invoke( $receipt, $order, 'fiscal' );
 
@@ -291,7 +291,7 @@ class Test_Receipt extends WC_REST_Unit_Test_Case {
 	 */
 	private function invoke_render_custom_template( Receipt $receipt, array $template, $order, array $receipt_data ): string {
 		$method = new \ReflectionMethod( Receipt::class, 'render_custom_template' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		ob_start();
 		try {
@@ -388,7 +388,7 @@ class Test_Receipt extends WC_REST_Unit_Test_Case {
 	 */
 	private function invoke_get_custom_template( Receipt $receipt ): ?array {
 		$method = new \ReflectionMethod( Receipt::class, 'get_custom_template' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		return $method->invoke( $receipt );
 	}

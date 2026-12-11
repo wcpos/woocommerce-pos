@@ -18,12 +18,6 @@ use WCPOS\WooCommercePOS\Logger;
  * that array under the session's register lock.
  */
 final class Cash_Movement_Store {
-	/** The table movements lived in before sync schema 11; kept for the fold and its guards. */
-	public const LEGACY_TABLE = 'wcpos_cash_movements';
-
-	/** The sync schema whose latch proves the legacy table is folded. */
-	private const FOLDED_SCHEMA = '11';
-
 	/** Read one movement of a session.
 	 *
 	 * @param string $session_id Session UUID.
@@ -36,32 +30,13 @@ final class Cash_Movement_Store {
 
 	/** List all movements oldest first, including voids.
 	 *
-	 * Mid-fold a session's movements may still live in a legacy table, so those rows are
-	 * merged in, de-duplicated by id: no figure misses a movement during the window.
-	 *
 	 * @param string $session_id Session UUID.
-	 * @throws \RuntimeException On probe or read failure.
+	 * @throws \RuntimeException On read failure.
 	 */
 	public function list( string $session_id ): array {
-		global $wpdb;
 		$rows = array();
 		foreach ( self::entries( $session_id ) as $entry ) {
 			$rows[ $entry['id'] ] = self::row( $session_id, $entry );
-		}
-		foreach ( self::migrating_tables() as $table ) {
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known legacy table; the id is prepared.
-			$legacy = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE session_id = %s", $session_id ), ARRAY_A );
-			if ( '' !== $wpdb->last_error ) {
-				throw new \RuntimeException( 'Session movement read failed.' );
-			}
-			foreach ( $legacy as $entry ) {
-				$row = self::row( $session_id, self::entry( $entry ) );
-				// A stamp only goes from null to set, and pre-fold code can void a target after its
-				// session was copied: a stamped legacy row wins over the stale folded entry.
-				if ( ! isset( $rows[ $row['id'] ] ) || null !== $row['voided_by'] ) {
-					$rows[ $row['id'] ] = $row;
-				}
-			}
 		}
 		return self::ordered( array_values( $rows ) );
 	}
@@ -89,12 +64,6 @@ final class Cash_Movement_Store {
 			'session_id' => $fields['session_id'],
 			'user_id' => $fields['actor'],
 		);
-		if ( array() !== self::migrating_tables() ) {
-			// Step 11 has not copied every legacy movement yet: an append now could be lost
-			// to, or duplicated by, the copy. The outbox retries the 500.
-			Logger::warning( 'Cash movement refused: movement storage is migrating', $context );
-			throw new \RuntimeException( 'Movement storage is migrating.' );
-		}
 		$session = ( new Register_Session_Store() )->get( $fields['session_id'] );
 		if ( ! $session ) {
 			Logger::warning( 'Movement session missing.', $context );
@@ -406,13 +375,5 @@ final class Cash_Movement_Store {
 			}
 		}
 		return null;
-	}
-
-	/** Every legacy movements table still to be folded, or none once the latch reaches schema 11.
-	 *
-	 * @throws \RuntimeException When a probe fails; a caller must not assume absence.
-	 */
-	private static function migrating_tables(): array {
-		return Legacy_Tables::pending( self::LEGACY_TABLE, self::FOLDED_SCHEMA, 'Cash movement read refused: movement storage probe failed', 'Movement storage probe failed.' );
 	}
 }

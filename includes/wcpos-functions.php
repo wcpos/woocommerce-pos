@@ -622,8 +622,16 @@ if ( ! \function_exists( 'woocommerce_pos_request' ) ) {
 	/**
 	 * Legacy alias for wcpos_request().
 	 *
-	 * @deprecated 2.0.0 Use wcpos_request(). Kept for the Stripe, Mollie,
-	 *             Mercado Pago and Windcave terminal extensions.
+	 * @deprecated 2.0.0 Use wcpos_request(). Kept for released terminal
+	 *             extensions that still call it: SumUp 2.0.2 and earlier,
+	 *             Square 1.0.3 and earlier, and PayArc 1.0.0. Their main
+	 *             branches switch to wcpos_request() in
+	 *             wcpos/sumup-terminal-for-woocommerce#96,
+	 *             wcpos/square-terminal-for-woocommerce#66 and
+	 *             wcpos/payarc-terminal-for-woocommerce#54. After those, the
+	 *             only main branch that names it is PayPal Reader, as a
+	 *             fallback when wcpos_request() is missing (Free before 1.8.7),
+	 *             so removing the alias does not change it.
 	 *
 	 * @param mixed $type The request type.
 	 */

@@ -41,6 +41,9 @@ class Bootstrap {
 		// while.
 		\define( 'GUTENBERG_LOAD_VENDOR_SCRIPTS', false );
 
+		// The WordPress 7.1 test library's tests_add_filter() calls spl_object_hash(), deprecated in PHP 8.6; drop this mask when the WordPress pin reaches 7.2.
+		$error_level = error_reporting();
+		error_reporting( $error_level & ~E_DEPRECATED );
 		tests_add_filter( 'muplugins_loaded', array( $this, 'block_outbound_http' ) );
 		tests_add_filter( 'muplugins_loaded', array( $this, 'manually_load_plugin' ) );
 		tests_add_filter( 'muplugins_loaded', array( $this, 'install_woocommerce' ) );
@@ -52,7 +55,14 @@ class Bootstrap {
 
 		// Start up the WP testing environment.
 		tests_add_filter( 'wp_die_handler', array( $this, 'fail_if_died' ) ); // handle bootstrap errors
+		error_reporting( $error_level );
 		require $this->tests_dir . '/includes/bootstrap.php';
+
+		// WordPress has just replaced the E_ALL set above: wp-env writes WP_DEBUG false into
+		// the tests config, so wp_debug_mode() drops E_NOTICE, E_USER_NOTICE, E_DEPRECATED,
+		// E_USER_DEPRECATED, E_STRICT and E_COMPILE_WARNING. Ask for E_ALL again; the
+		// Php_Settings_Restore extension captures this level and restores it around every test.
+		error_reporting( E_ALL );
 		$this->detach_bootstrap_sync_observers();
 		$this->includes();
 
@@ -242,6 +252,7 @@ class Bootstrap {
 		require_once $this->plugin_dir . '/tests/framework/class-wp-test-spy-rest-server.php';
 
 		// Helpers
+		require_once $this->plugin_dir . '/tests/Helpers/reflection-access.php';
 		require_once $this->plugin_dir . '/tests/Helpers/ProductHelper.php';
 		require_once $this->plugin_dir . '/tests/Helpers/OrderHelper.php';
 		require_once $this->plugin_dir . '/tests/Helpers/CustomerHelper.php';
