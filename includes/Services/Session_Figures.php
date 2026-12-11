@@ -385,6 +385,7 @@ final class Session_Figures {
 		$facts = array(
 			'legs' => array(),
 			'sales_count' => 0,
+			'sale_order_ids' => array(),
 			'sale_ids' => array(),
 		);
 		foreach ( array_unique( array_merge( $ids, $completion_ids ) ) as $id ) {
@@ -420,7 +421,11 @@ final class Session_Figures {
 					continue;
 				}
 				$history = Completion_History::of( $order );
-				$facts['sales_count'] += $history->is_empty() ? ( $has_legs ? 1 : 0 ) : $history->in_session( (string) $session['id'] );
+				$counted = $history->is_empty() ? ( $has_legs ? 1 : 0 ) : $history->in_session( (string) $session['id'] );
+				$facts['sales_count'] += $counted;
+				if ( $counted > 0 ) {
+					$facts['sale_order_ids'][] = (int) $id;
+				}
 				// Sale facts belong to the latest completion, or the last captured leg for legacy orders.
 				$completion = $history->latest();
 				$session_id = null === $completion ? ( $last['session_id'] ?? null ) : ( $completion['session'] ?? null );
@@ -493,6 +498,11 @@ final class Session_Figures {
 	 */
 	public function sales_count(): int {
 		return $this->facts()['sales_count'];
+	}
+
+	/** The orders the sales count counted, from the same pass: the till merges its count by them. */
+	public function sale_order_ids(): array {
+		return $this->facts()['sale_order_ids'];
 	}
 
 	/** Order membership of the same captured-leg snapshot used by the figures. */
