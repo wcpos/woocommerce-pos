@@ -17,7 +17,6 @@ namespace WCPOS\WooCommercePOS\Tests\Sync;
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\ProductHelper;
 use WC_Coupon;
-use WC_Order;
 use WC_Order_Item_Coupon;
 use WC_Product;
 use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
@@ -152,12 +151,12 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		return $items[0];
 	}
 
-	private function assert_named_discount( int $id, string $refused, string $amount, string $discount, string $total ): WC_Order_Item_Coupon {
+	private function assert_named_discount( int $id, string $refused, string $type, string $amount, string $discount, string $total ): WC_Order_Item_Coupon {
 		$item = $this->single_coupon( $id );
 		$this->assertSame( 'pos-discount', $item->get_code() );
 		$this->assertSame(
 			array(
-				'discount_type' => 'fixed_cart',
+				'discount_type' => $type,
 				'amount'        => $amount,
 			),
 			$item->get_meta( '_wcpos_quick_discount', true )
@@ -174,21 +173,33 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 
 	public static function refusals(): array {
 		return array(
-			'expired'       => array( 'expired' ),
-			'usage limited' => array( 'usage' ),
-			'deleted'       => array( 'deleted' ),
+			'expired percent'    => array( 'expired' ),
+			'expired fixed cart' => array( 'expired_fixed' ),
+			'usage limited'      => array( 'usage' ),
+			'deleted'            => array( 'deleted' ),
 		);
 	}
 
-	/** @dataProvider refusals */
+	/**
+	 * A percent coupon replays at its percent; a fixed_cart or deleted one at the till's amount.
+	 *
+	 * @dataProvider refusals
+	 */
 	public function test_claimed_refused_coupon_becomes_a_named_manual_discount( string $kind ): void {
-		$coupon = $this->coupon(
-			'offline10',
-			'expired' === $kind ? array( 'date_expires' => time() - DAY_IN_SECONDS ) : ( 'usage' === $kind ? array(
+		$props = array(
+			'expired'       => array( 'date_expires' => time() - DAY_IN_SECONDS ),
+			'expired_fixed' => array(
+				'discount_type' => 'fixed_cart',
+				'amount'        => 1.6,
+				'date_expires'  => time() - DAY_IN_SECONDS,
+			),
+			'usage'         => array(
 				'usage_limit' => 1,
 				'usage_count' => 1,
-			) : array() )
+			),
+			'deleted'       => array(),
 		);
+		$coupon = $this->coupon( 'offline10', $props[ $kind ] );
 		if ( 'deleted' === $kind ) {
 			$coupon->delete( true );
 		}
@@ -196,11 +207,29 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		list( $id, , $response ) = $this->offline_sale( array( $this->claimed( 'offline10', '1.6' ) ) );
 
 		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
-		$this->assert_named_discount( $id, 'offline10', '1.6', '1.60', '14.40' );
+		$percent = in_array( $kind, array( 'expired', 'usage' ), true );
+		$this->assert_named_discount( $id, 'offline10', $percent ? 'percent' : 'fixed_cart', $percent ? '10' : '1.6', '1.60', '14.40' );
 		if ( 'deleted' !== $kind ) {
 			$this->assertSame( 'usage' === $kind ? 1 : 0, ( new WC_Coupon( $coupon->get_id() ) )->get_usage_count() );
 		}
 		$this->assertSame( 0, wc_get_coupon_id_by_code( 'pos-discount' ) );
+	}
+
+	/** The merchant raised the percent after the till synced: 20% no longer gives the till's 1.60. */
+	public function test_claimed_refused_percent_changed_since_sync_keeps_todays_refusal(): void {
+		$this->coupon(
+			'offline10',
+			array(
+				'amount'       => 20,
+				'date_expires' => time() - DAY_IN_SECONDS,
+			)
+		);
+
+		list( $id, , $response ) = $this->offline_sale( array( $this->claimed( 'offline10', '1.6' ) ) );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
 	}
 
 	public function test_unclaimed_refused_coupon_is_still_refused(): void {
@@ -280,7 +309,7 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$again = $this->push( $payload, $id );
 
 		$this->assertSame( 200, $again->get_status(), wp_json_encode( $again->get_data() ) );
-		$item = $this->assert_named_discount( $id, 'offline10', '1.6', '1.60', '14.40' );
+		$item = $this->assert_named_discount( $id, 'offline10', 'percent', '10', '1.60', '14.40' );
 		$this->assertSame( $item_id, $item->get_id() );
 	}
 
@@ -299,21 +328,28 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 				'shipping' => true,
 			)
 		);
-		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+		$this->coupon(
+			'offline12',
+			array(
+				'discount_type' => 'fixed_cart',
+				'amount'        => 12,
+				'date_expires'  => time() - DAY_IN_SECONDS,
+			)
+		);
 		$product = $this->product( '120' );
 		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '100', '100' ) ) );
 
-		// The till: 10% off 120.00 gross is 12.00, served as 10.00 discount + 2.00 discount tax.
+		// The till: 12.00 off 120.00 gross, served as 10.00 discount + 2.00 discount tax.
 		$response = $this->push(
 			array(
 				'line_items'   => array( $this->line( $product, '100', '90', $line_ids[0] ) ),
-				'coupon_lines' => array( $this->claimed( 'offline10', '10', '2' ) ),
+				'coupon_lines' => array( $this->claimed( 'offline12', '10', '2' ) ),
 			),
 			$id
 		);
 
 		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
-		$this->assert_named_discount( $id, 'offline10', '12', '10.00', '108.00' );
+		$this->assert_named_discount( $id, 'offline12', 'fixed_cart', '12', '10.00', '108.00' );
 		$this->assertSame( '18.00', wc_format_decimal( wc_get_order( $id )->get_total_tax(), 2 ) );
 	}
 
@@ -324,13 +360,8 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		);
 	}
 
-	/**
-	 * A product-restricted 10% coupon on line A only, two tax rates (10% standard, 20% reduced-rate),
-	 * $100 net each. The till took 219.00 (A 90 + 9.00 tax, B 100 + 20.00 tax).
-	 *
-	 * @dataProvider price_modes
-	 */
-	public function test_restricted_coupon_on_two_tax_rates_against_the_tills_total( string $inclusive ): void {
+	/** Standard 10% and reduced-rate 20% in GB; products A (standard) and B (reduced), $100 net each. */
+	private function two_rate_cart( string $inclusive, string $b_net = '100' ): array {
 		update_option( 'woocommerce_calc_taxes', 'yes' );
 		update_option( 'woocommerce_prices_include_tax', $inclusive );
 		update_option( 'woocommerce_tax_based_on', 'base' );
@@ -352,7 +383,41 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 			);
 		}
 		$a = $this->product( 'yes' === $inclusive ? '110' : '100' );
-		$b = $this->product( 'yes' === $inclusive ? '120' : '100', 'reduced-rate' );
+		$b = $this->product( 'yes' === $inclusive ? (string) ( 1.2 * $b_net ) : $b_net, 'reduced-rate' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $a, '100', '100' ), $this->line( $b, $b_net, $b_net ) ) );
+		return array( $id, $a, $b, $line_ids );
+	}
+
+	/**
+	 * An unscoped 10% coupon over a $100 line at 10% and a $50 line at 20%: the till took 153.00 with
+	 * 18.00 tax. A fixed_cart replay splits per item and recorded 152.75 (tax exclusive) and 17.81 tax
+	 * (tax inclusive); the percent replay matches on both.
+	 *
+	 * @dataProvider price_modes
+	 */
+	public function test_unscoped_percent_on_two_tax_rates_keeps_the_tills_total( string $inclusive ): void {
+		list( $id, $a, $b, $line_ids ) = $this->two_rate_cart( $inclusive, '50' );
+		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $a, '100', '90', $line_ids[0] ), $this->line( $b, '50', '45', $line_ids[1] ) ),
+				'coupon_lines' => array( $this->claimed( 'offline10', '15', '2' ) ),
+			),
+			$id
+		);
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assert_named_discount( $id, 'offline10', 'percent', '10', '15.00', '153.00' );
+		$this->assertSame( '18.00', wc_format_decimal( wc_get_order( $id )->get_total_tax(), 2 ) );
+	}
+
+	/**
+	 * A 10% coupon scoped to line A on a tax-exclusive two-rate cart: a fixed_cart replay would spread
+	 * it over B and record 218.50 against the till's 219.00, so it keeps today's refusal.
+	 */
+	public function test_scoped_coupon_on_two_tax_rates_keeps_todays_refusal(): void {
+		list( $id, $a, $b, $line_ids ) = $this->two_rate_cart( 'no' );
 		$this->coupon(
 			'only-a',
 			array(
@@ -360,7 +425,6 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 				'date_expires' => time() - DAY_IN_SECONDS,
 			)
 		);
-		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $a, '100', '100' ), $this->line( $b, '100', '100' ) ) );
 
 		$response = $this->push(
 			array(
@@ -370,9 +434,43 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 			$id
 		);
 
-		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
-		$order = wc_get_order( $id );
-		$this->assertInstanceOf( WC_Order::class, $order );
-		$this->assertSame( '219.00', wc_format_decimal( $order->get_total(), 2 ), 'store total against the till\'s 219.00' );
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
+	}
+
+	/** Each property that makes a coupon's discount differ line by line. */
+	public static function scopes(): array {
+		return array(
+			'product_ids'                 => array( 'product_ids' ),
+			'excluded_product_ids'        => array( 'excluded_product_ids' ),
+			'product_categories'          => array( 'product_categories' ),
+			'excluded_product_categories' => array( 'excluded_product_categories' ),
+			'exclude_sale_items'          => array( 'exclude_sale_items' ),
+			'limit_usage_to_x_items'      => array( 'limit_usage_to_x_items' ),
+			'fixed_product type'          => array( 'fixed_product' ),
+		);
+	}
+
+	/** @dataProvider scopes */
+	public function test_claimed_refused_scoped_coupon_keeps_todays_refusal( string $scope ): void {
+		$other = $this->product( '5' );
+		$term  = (int) $this->factory->term->create( array( 'taxonomy' => 'product_cat' ) );
+		$props = array(
+			'product_ids'                 => array( 'product_ids' => array( $other->get_id() ) ),
+			'excluded_product_ids'        => array( 'excluded_product_ids' => array( $other->get_id() ) ),
+			'product_categories'          => array( 'product_categories' => array( $term ) ),
+			'excluded_product_categories' => array( 'excluded_product_categories' => array( $term ) ),
+			'exclude_sale_items'          => array( 'exclude_sale_items' => true ),
+			'limit_usage_to_x_items'      => array( 'limit_usage_to_x_items' => 1 ),
+			'fixed_product'               => array( 'discount_type' => 'fixed_product' ),
+		);
+		$this->coupon( 'offline10', $props[ $scope ] + array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+
+		list( $id, , $response ) = $this->offline_sale( array( $this->claimed( 'offline10', '1.6' ) ) );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
 	}
 }

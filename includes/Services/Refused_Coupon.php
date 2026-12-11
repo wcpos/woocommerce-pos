@@ -10,12 +10,9 @@ namespace WCPOS\WooCommercePOS\Services;
 use WCPOS\WooCommercePOS\Sync\Meta_Entry;
 
 /**
- * Owner ruling 2026-12-11: "Keep the discount, name it." The money was already taken with the
- * coupon, so on UPDATE a claimed coupon line the store refuses is rewritten into a quick discount
- * (fixed_cart, the till's amount) whose item names the refused code. A valid claimed coupon applies
- * as itself; a claim on create is never read, and an unclaimed line is untouched, so it still 400s.
- *
- * Validity is judged on the stored order, before wc/v3's update writes anything.
+ * Owner ruling 2026-12-11: "Keep the discount, name it." On UPDATE, a claimed coupon line the store
+ * refuses (judged on the stored order, before wc/v3 writes) becomes a quick discount whose item names
+ * the refused code. A valid or scoped coupon, a claim on create and an unclaimed line are untouched.
  */
 final class Refused_Coupon {
 	/** Coupon-line meta the till sets on a coupon it took cash for offline. wc/v3 never stores it. */
@@ -62,10 +59,18 @@ final class Refused_Coupon {
 				continue;
 			}
 			$discounts = $discounts ?? new \WC_Discounts( $order );
-			$valid     = $discounts->is_coupon_valid( new \WC_Coupon( $code ) );
+			$coupon    = new \WC_Coupon( $code );
+			$valid     = $discounts->is_coupon_valid( $coupon );
 			// The till's amount, gross on a tax-inclusive store as a fixed_cart amount is there.
 			$amount = (float) ( $line['discount'] ?? 0 ) + ( $order->get_prices_include_tax() ? (float) ( $line['discount_tax'] ?? 0 ) : 0 );
-			if ( ! is_wp_error( $valid ) || $amount <= 0 ) {
+			if ( ! is_wp_error( $valid ) || $amount <= 0 || ! self::spreads_uniformly( $coupon ) ) {
+				continue;
+			}
+			// A percent replays at the store's percent only if it reproduces the till's discount; WooCommerce
+			// rounds each line's discount, so allow a cent a line. Further off, the percent changed since sync.
+			$percent = 'percent' === $coupon->get_discount_type();
+			$drift   = abs( (float) $coupon->get_amount() * (float) $order->get_subtotal() / 100 - (float) ( $line['discount'] ?? 0 ) );
+			if ( $percent && $drift > count( $order->get_items() ) * pow( 10, -wc_get_price_decimals() ) ) {
 				continue;
 			}
 			$minted = $named[ $code ] ?? self::mint( $taken );
@@ -76,8 +81,8 @@ final class Refused_Coupon {
 					array(
 						'key'   => Quick_Discount::META_KEY,
 						'value' => array(
-							'discount_type' => 'fixed_cart',
-							'amount'        => wc_format_decimal( $amount, wc_get_price_decimals() ),
+							'discount_type' => $percent ? 'percent' : 'fixed_cart',
+							'amount'        => $percent ? wc_format_decimal( $coupon->get_amount() ) : wc_format_decimal( $amount, wc_get_price_decimals() ),
 						),
 					),
 					array(
@@ -109,9 +114,21 @@ final class Refused_Coupon {
 	}
 
 	/**
+	 * Whether the replay spreads over lines as the coupon did. A scoped coupon (products, categories, sale
+	 * items, an item limit) or another type would move discount, so tax, between lines: it still 400s.
+	 *
+	 * @param \WC_Coupon $coupon The refused coupon (a deleted one reads as unscoped fixed_cart).
+	 */
+	private static function spreads_uniformly( \WC_Coupon $coupon ): bool {
+		$scope = array( $coupon->get_product_ids(), $coupon->get_excluded_product_ids(), $coupon->get_product_categories(), $coupon->get_excluded_product_categories() );
+		return in_array( $coupon->get_discount_type(), array( 'percent', 'fixed_cart' ), true ) && array() === array_filter( $scope )
+			&& ! $coupon->get_exclude_sale_items() && ! $coupon->get_limit_usage_to_x_items();
+	}
+
+	/**
 	 * The first free `pos-discount[-n]`: on neither the order, the push, nor a store coupon.
 	 *
-	 * @param array<string, true> $taken Normalized codes in use.
+	 * @param array $taken Normalized codes in use.
 	 */
 	private static function mint( array $taken ): string {
 		for ( $n = 1; ; ++$n ) {
