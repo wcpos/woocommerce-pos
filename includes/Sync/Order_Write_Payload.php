@@ -11,6 +11,7 @@ use WC_Order_Item_Product;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
+use WCPOS\WooCommercePOS\Services\Refused_Coupon;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Reader;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Writer;
 use WP_Error;
@@ -103,6 +104,8 @@ final class Order_Write_Payload {
 		$payload = $this->without_foreign_meta( $order, $payload );
 		$payload = $this->hydrate_line_identity_from_stored( $order, $payload );
 		$payload = $this->remove_omitted_order_items( $order, $payload );
+		// Before the coupon reconcile: a converted line then compares and registers as a quick discount.
+		$payload = $order instanceof \WC_Order ? Refused_Coupon::convert_claims( $order, $payload ) : $payload;
 		$payload = $this->reconcile_order_coupon_lines( $order, $payload );
 		$payload = $this->without_empty_billing_email( $payload );
 		$payload = $this->sanitize_order_wc_payload( $payload );
