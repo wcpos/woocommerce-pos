@@ -31,11 +31,15 @@ class Test_Card_Gateway extends WC_Unit_Test_Case {
 	 */
 	private $gateway;
 
+	private $original_server;
+
 	/**
 	 * Set up test fixtures.
 	 */
 	public function setUp(): void {
 		parent::setUp();
+		$this->original_server = $_SERVER;
+		unset( $_SERVER['HTTP_X_WCPOS'] );
 		$this->gateway = new Card();
 	}
 
@@ -43,6 +47,7 @@ class Test_Card_Gateway extends WC_Unit_Test_Case {
 	 * Tear down test fixtures.
 	 */
 	public function tearDown(): void {
+		$_SERVER = $this->original_server;
 		parent::tearDown();
 	}
 
@@ -190,6 +195,72 @@ class Test_Card_Gateway extends WC_Unit_Test_Case {
 		$result_defaults = $this->gateway->process_refund( $order->get_id() );
 
 		$this->assertTrue( $result_defaults );
+	}
+
+	public function test_process_refund_outside_pos_adds_one_recorded_only_note(): void {
+		$order  = OrderHelper::create_order();
+		$args   = array( 'order_id' => $order->get_id() );
+		$before = wc_get_order_notes( $args );
+
+		$this->assertTrue( $this->gateway->process_refund( $order->get_id(), 10.00 ) );
+		$after = wc_get_order_notes( $args );
+		$this->assertCount( count( $before ) + 1, $after );
+		$new_notes = array_diff_key( array_column( $after, null, 'id' ), array_column( $before, null, 'id' ) );
+		$note      = reset( $new_notes );
+		$this->assertStringContainsString( 'recorded only', $note->content );
+		$this->assertStringContainsString( 'outside WCPOS', $note->content );
+		$this->assertStringContainsString( wp_strip_all_tags( wc_price( 10.00 ) ), wp_strip_all_tags( $note->content ) );
+	}
+
+	public function test_process_refund_outside_pos_without_amount_adds_note_without_amount(): void {
+		$order  = OrderHelper::create_order();
+		$args   = array( 'order_id' => $order->get_id() );
+		$before = wc_get_order_notes( $args );
+
+		$this->assertTrue( $this->gateway->process_refund( $order->get_id() ) );
+		$after = wc_get_order_notes( $args );
+		$this->assertCount( count( $before ) + 1, $after );
+		$new_notes = array_diff_key( array_column( $after, 'content', 'id' ), array_column( $before, 'content', 'id' ) );
+		$this->assertStringContainsString( 'Refund recorded only', reset( $new_notes ) );
+	}
+
+	public function test_process_refund_in_pos_request_adds_no_note(): void {
+		$order  = OrderHelper::create_order();
+		$args   = array( 'order_id' => $order->get_id() );
+		$before = wc_get_order_notes( $args );
+		$server = $_SERVER;
+		try {
+			$_SERVER['HTTP_X_WCPOS'] = '1';
+			$this->assertTrue( $this->gateway->process_refund( $order->get_id(), 10.00 ) );
+		} finally {
+			$_SERVER = $server;
+		}
+		$this->assertCount( count( $before ), wc_get_order_notes( $args ) );
+	}
+
+	public function test_process_refund_unknown_order_returns_true(): void {
+		$this->assertTrue( $this->gateway->process_refund( 999999, 5 ) );
+	}
+
+	public function test_wc_create_refund_via_gateway_adds_one_note(): void {
+		$order = OrderHelper::create_order();
+		$order->set_payment_method( 'pos_card' );
+		$order->set_total( 10 );
+		$order->save();
+		$args     = array( 'order_id' => $order->get_id() );
+		$before   = wc_get_order_notes( $args );
+		$registry = WC()->payment_gateways();
+		$gateways = $registry->payment_gateways;
+		try {
+			$registry->payment_gateways[ $this->gateway->id ] = $this->gateway;
+			$refund = wc_create_refund( array_merge( $args, array( 'amount' => 5, 'refund_payment' => true ) ) );
+		} finally {
+			$registry->payment_gateways = $gateways;
+		}
+		$this->assertInstanceOf( \WC_Order_Refund::class, $refund );
+		$after     = wc_get_order_notes( $args );
+		$new_notes = array_diff_key( array_column( $after, 'content', 'id' ), array_column( $before, 'content', 'id' ) );
+		$this->assertCount( 1, preg_grep( '/recorded only/', $new_notes ) );
 	}
 
 	/**

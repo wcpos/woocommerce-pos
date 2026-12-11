@@ -10,6 +10,7 @@ namespace WCPOS\WooCommercePOS\Services\Settings;
 use WCPOS\WooCommercePOS\Activator;
 use WCPOS\WooCommercePOS\Interfaces\Settings_Section_Interface;
 use WCPOS\WooCommercePOS\Services\Permission_Registry;
+use WCPOS\WooCommercePOS\Services\Pin_Session_Ceiling;
 use WP_Error;
 use WP_User;
 
@@ -87,7 +88,8 @@ class Access_Section implements Settings_Section_Interface {
 		}
 		// A multisite super admin holds every capability before the filter runs
 		// (WP_User::has_cap), so mirror that bypass for the two filtered names.
-		$super_admin = is_multisite() && is_super_admin( $user->ID );
+		// Never under a PIN session: the ceiling holds a super admin too (#2998).
+		$super_admin = is_multisite() && is_super_admin( $user->ID ) && ! Pin_Session_Ceiling::active_for( (int) $user->ID );
 
 		$effective = array_values(
 			array_filter(

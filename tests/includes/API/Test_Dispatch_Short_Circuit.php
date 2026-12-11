@@ -374,7 +374,7 @@ class Test_Dispatch_Short_Circuit extends WCPOS_REST_Unit_Test_Case {
 	 */
 	private function stored_count(): int {
 		$property = new \ReflectionProperty( API::class, 'short_circuits' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 
 		return \count( $property->getValue( $this->api ) );
 	}

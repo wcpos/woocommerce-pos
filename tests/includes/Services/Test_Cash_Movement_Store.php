@@ -81,7 +81,7 @@ class Test_Cash_Movement_Store extends WP_UnitTestCase {
 		$session = $this->closure_session();
 		( new \WCPOS\WooCommercePOS\Services\Closure_Store() )->create( $this->closure_fields( $session ) );
 		$reflection = new \ReflectionProperty( Order_Lock::class, 'multi_lock' );
-		$reflection->setAccessible( true );
+		wcpos_tests_reflection_access( $reflection );
 		$reflection->setValue( null, false );
 		$previous_level = Logger::$log_level;
 		Logger::set_log_level( 'info' );
@@ -504,56 +504,6 @@ class Test_Cash_Movement_Store extends WP_UnitTestCase {
 		$this->assertSame( '1', $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$fiscal->table_name()} WHERE type = 'late_movement' AND source_id = %s", $fields['id'] ) ) );
 	}
 
-	/** Mid-fold, a void old code wrote after the session was copied stamps its legacy target: the stamp wins over the stale folded copy. */
-	public function test_list_mid_fold_legacy_void_stamp_wins_over_folded_target(): void {
-		// Arrange.
-		global $wpdb;
-		$session = $this->closure_session( null, 'open' );
-		$store = new Cash_Movement_Store();
-		$target = $store->create(
-			array(
-				'id' => wp_generate_uuid4(),
-				'session_id' => $session['id'],
-				'type' => 'paid_out',
-				'amount' => '5',
-				'reason' => 'Change',
-				'actor' => 1,
-				'created_at_gmt' => '2026-09-11 10:00:00',
-			)
-		);
-		$void = array_merge(
-			$target,
-			array(
-				'id' => wp_generate_uuid4(),
-				'type' => 'void',
-				'amount' => '0.0000',
-				'reason' => '',
-				'voids' => $target['id'],
-				'created_at_gmt' => '2026-09-11 10:05:00',
-			)
-		);
-		$stamped = array_merge( $target, array( 'voided_by' => $void['id'] ) );
-		$legacy = $wpdb->prefix . Cash_Movement_Store::LEGACY_TABLE;
-		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
-		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned legacy table, fixed DDL.
-		$this->assertNotFalse( $wpdb->query( "CREATE TABLE {$legacy} ( id CHAR(36) NOT NULL, session_id CHAR(36) NOT NULL, type VARCHAR(16) NOT NULL, amount DECIMAL(19,4) NOT NULL, reason TEXT NOT NULL, actor BIGINT NOT NULL, voids CHAR(36) NULL, voided_by CHAR(36) NULL, created_at_gmt DATETIME NOT NULL, PRIMARY KEY  (id) )" ) );
-		try {
-			$this->assertSame( 1, $wpdb->insert( $legacy, $stamped ) );
-			$this->assertSame( 1, $wpdb->insert( $legacy, $void ) );
-			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, '10' );
-
-			// Act.
-			$listed = $store->list( $session['id'] );
-		} finally {
-			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_VERSION );
-			$wpdb->query( "DROP TABLE IF EXISTS {$legacy}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned legacy table.
-		}
-
-		// Assert.
-		$this->assertSame( array( $stamped, $void ), $listed );
-	}
-
 	/**
 	 * A write whose array changed since its read (locks that cannot nest let another writer in) fails instead of erasing the other entry.
 	 *
@@ -668,71 +618,6 @@ class Test_Cash_Movement_Store extends WP_UnitTestCase {
 		$this->assertNull( $store->get( $session['id'], $loser['id'] ) );
 		$this->assertSame( $winner['id'], $store->get( $session['id'], $target['id'] )['voided_by'] );
 		$this->assertCount( 2, $store->list( $session['id'] ) );
-	}
-
-	/**
-	 * Mid-fold a session's movements still in a legacy table, or its renamed copy, are merged in, once each, in order.
-	 *
-	 * @dataProvider legacy_table_suffixes
-	 * @param string $suffix Legacy name suffix.
-	 */
-	public function test_list_mid_fold_merges_legacy_rows_without_duplicates( string $suffix ): void {
-		// Arrange.
-		global $wpdb;
-		$session = $this->closure_session( null, 'open' );
-		$store = new Cash_Movement_Store();
-		$folded = $store->create(
-			array(
-				'id' => wp_generate_uuid4(),
-				'session_id' => $session['id'],
-				'type' => 'paid_in',
-				'amount' => '7',
-				'reason' => 'Already folded',
-				'actor' => 1,
-				'created_at_gmt' => '2026-09-11 10:00:00',
-			)
-		);
-		$pending = array(
-			'id' => wp_generate_uuid4(),
-			'session_id' => $session['id'],
-			'type' => 'paid_out',
-			'amount' => '3.0000',
-			'reason' => 'Still legacy',
-			'actor' => 1,
-			'voids' => null,
-			'voided_by' => null,
-			'created_at_gmt' => '2026-09-11 09:00:00',
-		);
-		$legacy = $wpdb->prefix . Cash_Movement_Store::LEGACY_TABLE . $suffix;
-		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
-		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned legacy table, fixed DDL.
-		$this->assertNotFalse( $wpdb->query( "CREATE TABLE {$legacy} ( id CHAR(36) NOT NULL, session_id CHAR(36) NOT NULL, type VARCHAR(16) NOT NULL, amount DECIMAL(19,4) NOT NULL, reason TEXT NOT NULL, actor BIGINT NOT NULL, voids CHAR(36) NULL, voided_by CHAR(36) NULL, created_at_gmt DATETIME NOT NULL, PRIMARY KEY  (id) )" ) );
-		try {
-			$this->assertSame( 1, $wpdb->insert( $legacy, $pending ) );
-			// A movement in both places (copied, table not yet dropped) is listed once.
-			$this->assertSame( 1, $wpdb->insert( $legacy, $folded ) );
-			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, '10' );
-
-			// Act.
-			$listed = $store->list( $session['id'] );
-			$found = $store->get( $session['id'], $pending['id'] );
-		} finally {
-			update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_VERSION );
-			$wpdb->query( "DROP TABLE IF EXISTS {$legacy}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned legacy table.
-		}
-
-		// Assert.
-		$this->assertSame( array( $pending, $folded ), $listed );
-		$this->assertSame( $pending, $found );
-	}
-
-	/** The legacy name and the name the fold renames it to. */
-	public function legacy_table_suffixes(): array {
-		return array(
-			'legacy' => array( '' ),
-			'renamed' => array( '_folded' ),
-		);
 	}
 
 	/** Closure classification and movement insertion are inside the register lock. */
@@ -856,5 +741,47 @@ class Test_Cash_Movement_Store extends WP_UnitTestCase {
 			'commit' => array( false ),
 			'rollback' => array( true ),
 		);
+	}
+
+	/** A released site (latch current, no legacy table): movement reads and create name no legacy movements table. */
+	public function test_released_site_movement_reads_and_create_never_touch_a_legacy_table(): void {
+		// Arrange.
+		update_option( \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION, \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_VERSION );
+		$session = $this->closure_session( null, 'open' );
+		$store = new Cash_Movement_Store();
+		$fields = array(
+			'id' => wp_generate_uuid4(),
+			'session_id' => $session['id'],
+			'type' => 'paid_in',
+			'amount' => '7',
+			'reason' => 'Float top-up',
+			'actor' => 1,
+			'created_at_gmt' => '2026-09-11 10:00:00',
+		);
+		$legacy_sql = array();
+		$observe = static function ( $sql ) use ( &$legacy_sql ) {
+			// SHOW TABLES probes escape the underscores in a LIKE pattern.
+			if ( false !== strpos( str_replace( '\\_', '_', $sql ), 'wcpos_cash_movements' ) ) {
+				$legacy_sql[] = $sql;
+			}
+			return $sql;
+		};
+		add_filter( 'query', $observe );
+
+		try {
+			// Act.
+			$created = $store->create( $fields );
+			$listed = $store->list( $session['id'] );
+			$read = $store->get( $session['id'], $fields['id'] );
+		} finally {
+			remove_filter( 'query', $observe );
+		}
+
+		// Assert.
+		$this->assertSame( array(), $legacy_sql );
+		$this->assertNotWPError( $created );
+		$this->assertSame( array( $created ), $listed );
+		$this->assertSame( $created, $read );
+		$this->assertSame( '7.0000', $read['amount'] );
 	}
 }

@@ -20,10 +20,11 @@ use WP_REST_Request;
 class Gateway_Contract {
 	/**
 	 * Statuses that are never a settled outcome — see get_settled_order_status().
+	 * Pinned to `order.never_settled` in tests/includes/Payments/vocabulary/payments-vocabulary.json.
 	 *
 	 * @var string[]
 	 */
-	private const NEVER_SETTLED_STATUSES = array( 'pos-open', 'pos-partial', 'failed', 'cancelled', 'refunded', 'checkout-draft' );
+	public const NEVER_SETTLED_STATUSES = array( 'pos-open', 'pos-partial', 'failed', 'cancelled', 'refunded', 'checkout-draft', 'trash' );
 
 	/**
 	 * Human-readable gateway name for POS and settings display.
@@ -128,7 +129,7 @@ class Gateway_Contract {
 	 * Some statuses can never be a settled outcome, whatever is stored: the
 	 * parked POS statuses are open carts; `failed`/`cancelled` are a payment
 	 * that did not happen; `refunded` is money given back; `checkout-draft` is
-	 * no order yet. The settings picker offers every registered status, so a
+	 * no order yet; `trash` is a deleted order. The settings picker offers every registered status, so a
 	 * stored `failed` is reachable through the UI; honouring it would let a
 	 * failed payment emit the payment-received message and close the till on
 	 * a sale that must stay open for a retry.

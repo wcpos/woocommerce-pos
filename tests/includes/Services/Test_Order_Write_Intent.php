@@ -44,7 +44,7 @@ class Test_Order_Write_Intent extends Sync_REST_Store_Test_Case {
 		$this->wcpos_header       = $_SERVER['HTTP_X_WCPOS'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Preserve the test harness header verbatim.
 		$_SERVER['HTTP_X_WCPOS'] = '1';
 		$this->intent_stack = new \ReflectionProperty( Order_Write_Intent::class, 'stack' );
-		$this->intent_stack->setAccessible( true );
+		wcpos_tests_reflection_access( $this->intent_stack );
 		$this->intent_stack->setValue( null, array() );
 	}
 

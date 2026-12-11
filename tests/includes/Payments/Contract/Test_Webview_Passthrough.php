@@ -838,6 +838,7 @@ class Test_Webview_Passthrough extends WCPOS_REST_Unit_Test_Case {
 			 * @param string $id Gateway id.
 			 */
 			public function __construct( string $id ) {
+				$this->description = '';
 				$this->id           = $id;
 				$this->method_title = $id;
 				$this->title        = $id;
@@ -888,7 +889,7 @@ class Test_Webview_Passthrough extends WCPOS_REST_Unit_Test_Case {
 			wc_clear_notices();
 			// Rebuild the process-global registry with Free's built-in modes only.
 			$instance = new \ReflectionProperty( Capture_Mode_Registry::class, 'instance' );
-			$instance->setAccessible( true );
+			wcpos_tests_reflection_access( $instance );
 			$instance->setValue( null, null );
 		}
 	}

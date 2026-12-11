@@ -35,7 +35,7 @@ class Test_Gateway_Singleton_Built_Early extends WCPOS_REST_Unit_Test_Case {
 	/** Forget WooCommerce's gateway singleton so the next accessor call rebuilds it. */
 	private function reset_singleton(): void {
 		$property = new ReflectionProperty( WC_Payment_Gateways::class, '_instance' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		$property->setValue( null, null );
 	}
 

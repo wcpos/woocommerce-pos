@@ -225,6 +225,49 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 	}
 
 	/**
+	 * A 1.11.10 site (latch '5', the journal, digest and mutation tables, no till tables) upgrades
+	 * to the current latch with the session and fiscal tables at full schema: every column and
+	 * index their schema_sql() declares, compared against a table built from that SQL.
+	 */
+	public function test_schema_five_install_upgrades_to_fourteen_with_full_till_tables(): void {
+		// Arrange.
+		global $wpdb;
+		$this->install_sync_tables_directly();
+		$stores = array( new \WCPOS\WooCommercePOS\Services\Register_Session_Store(), new \WCPOS\WooCommercePOS\Services\Fiscal_Record_Store() );
+		foreach ( $stores as $store ) {
+			$wpdb->query( 'DROP TABLE IF EXISTS ' . $store->table_name() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Known internal table name.
+		}
+		update_option( Api::SCHEMA_OPTION, '5', false );
+		$shape = static function ( string $table ) use ( $wpdb ): array {
+			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned or test-owned table.
+			$columns = $wpdb->get_results( "SHOW COLUMNS FROM {$table}", ARRAY_A );
+			$indexes = array_map(
+				static fn( array $part ): array => array_intersect_key( $part, array_flip( array( 'Key_name', 'Seq_in_index', 'Column_name', 'Non_unique' ) ) ),
+				$wpdb->get_results( "SHOW INDEX FROM {$table}", ARRAY_A )
+			);
+			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			return array( $columns, $indexes );
+		};
+
+		// Act.
+		( new Activator() )->install_sync_schema();
+
+		// Assert.
+		$this->assertSame( '14', get_option( Api::SCHEMA_OPTION, null ) );
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		foreach ( $stores as $store ) {
+			$reference = $store->table_name() . '_reference';
+			try {
+				dbDelta( $store->schema_sql( $reference, $wpdb->get_charset_collate() ) );
+				$this->assertNotEmpty( $shape( $reference )[0] );
+				$this->assertSame( $shape( $reference ), $shape( $store->table_name() ), $store->table_name() );
+			} finally {
+				$wpdb->query( "DROP TABLE IF EXISTS {$reference}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			}
+		}
+	}
+
+	/**
 	 * A failed repair clears the current latch so a later install retries.
 	 */
 	public function test_failed_repair_clears_current_latch_and_next_install_repairs_schema(): void {
@@ -354,7 +397,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 		$activator     = new Activator();
 		$reflection    = new \ReflectionClass( $activator );
 		$version_check = $reflection->getMethod( 'version_check' );
-		$version_check->setAccessible( true );
+		wcpos_tests_reflection_access( $version_check );
 		$version_check->invoke( $activator );
 
 		$this->assertNotFalse(
@@ -369,9 +412,9 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 	}
 
 	/**
-	 * A failed business-day upgrade preserves the latch and releases the lock without throwing.
+	 * A failed sync schema upgrade preserves the latch and releases the lock without throwing.
 	 */
-	public function test_version_check_business_day_upgrade_failure_is_logged_not_thrown(): void {
+	public function test_version_check_sync_schema_upgrade_failure_is_logged_not_thrown(): void {
 		global $wpdb;
 
 		update_option( 'woocommerce_pos_db_version', \WCPOS\WooCommercePOS\VERSION );
@@ -379,10 +422,14 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 		delete_option( 'woocommerce_pos_db_upgrade_lock.lock' );
 		remove_all_actions( 'woocommerce_init' );
 
-		$break_business_day_read = static function ( string $query ): string {
-			return false !== strpos( $query, 'business_day IS NULL' ) ? 'SELECT id, opened_at_gmt FROM wcpos_no_such_table WHERE 1 = 0' : $query;
+		$fiscal_probe = "SHOW COLUMNS FROM {$wpdb->prefix}wcpos_fiscal_records LIKE 'closure_id'";
+		$fail_upgrade = static function ( string $query ) use ( $fiscal_probe ): string {
+			if ( $fiscal_probe === $query ) {
+				throw new \RuntimeException( 'Simulated upgrade failure.' );
+			}
+			return $query;
 		};
-		add_filter( 'query', $break_business_day_read );
+		add_filter( 'query', $fail_upgrade );
 		$logged      = array();
 		$capture_log = static function ( bool $enabled, string $message ) use ( &$logged ): bool {
 			$logged[] = $message;
@@ -398,12 +445,12 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
 		} finally {
-			remove_filter( 'query', $break_business_day_read );
+			remove_filter( 'query', $fail_upgrade );
 			remove_filter( 'wcpos_logging', $capture_log, 10 );
 			\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
 			$wpdb->suppress_errors( $suppress );
@@ -411,7 +458,72 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 
 		$this->assertSame( '6', get_option( Api::SCHEMA_OPTION, null ) );
 		$this->assertFalse( get_option( 'woocommerce_pos_db_upgrade_lock.lock', false ) );
-		$this->assertCount( 1, array_filter( $logged, static fn( string $m ): bool => false !== strpos( $m, 'WCPOS database upgrade failed: Business day upgrade read failed.' ) ) );
+		$this->assertCount( 1, array_filter( $logged, static fn( string $m ): bool => false !== strpos( $m, 'WCPOS database upgrade failed: Simulated upgrade failure.' ) ) );
+	}
+
+	/** Till tables whose CREATE can fail on a schema-5 upgrade. */
+	public static function till_tables(): array {
+		return array(
+			'fiscal'  => array( \WCPOS\WooCommercePOS\Services\Fiscal_Record_Store::TABLE ),
+			'session' => array( \WCPOS\WooCommercePOS\Services\Register_Session_Store::TABLE ),
+		);
+	}
+
+	/**
+	 * A 1.11.x site whose till table CREATE fails keeps both latches and the 1.10 change-log
+	 * table, logs the failure and releases the lock, so the next request retries the upgrade.
+	 *
+	 * @dataProvider till_tables
+	 *
+	 * @param string $table Till table suffix.
+	 */
+	public function test_version_check_schema_five_upgrade_with_failed_till_table_create_keeps_both_latches( string $table ): void {
+		// Arrange.
+		global $wpdb;
+		$table      = $wpdb->prefix . $table;
+		$change_log = $wpdb->prefix . 'wcpos_sync_change_log';
+		$this->install_sync_tables_directly();
+		$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known internal table name.
+		$wpdb->query( "CREATE TABLE {$change_log} (id BIGINT UNSIGNED NOT NULL)" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned legacy table name.
+		update_option( 'woocommerce_pos_db_version', '1.10.0' );
+		update_option( Api::SCHEMA_OPTION, '5', false );
+		delete_option( 'woocommerce_pos_db_upgrade_lock.lock' );
+		remove_all_actions( 'woocommerce_init' );
+		$fail_create = static function ( string $query ) use ( $table ): string {
+			return 0 === strpos( ltrim( $query ), "CREATE TABLE {$table} " ) ? 'SELECT 1 FROM wcpos_no_such_table' : $query;
+		};
+		$logged      = array();
+		$capture_log = static function ( bool $enabled, string $message ) use ( &$logged ): bool {
+			$logged[] = $message;
+			return $enabled;
+		};
+		\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+		add_filter( 'wcpos_logging', $capture_log, 10, 2 );
+		add_filter( 'query', $fail_create );
+		$suppress = $wpdb->suppress_errors();
+
+		try {
+			// Act.
+			$activator     = new Activator();
+			$reflection    = new \ReflectionClass( $activator );
+			$version_check = $reflection->getMethod( 'version_check' );
+			wcpos_tests_reflection_access( $version_check );
+			$version_check->invoke( $activator );
+			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
+		} finally {
+			remove_filter( 'query', $fail_create );
+			remove_filter( 'wcpos_logging', $capture_log, 10 );
+			\WCPOS\WooCommercePOS\Logger::reset_dedup_state();
+			$wpdb->suppress_errors( $suppress );
+		}
+
+		// Assert.
+		$this->assertSame( '5', get_option( Api::SCHEMA_OPTION, null ) );
+		$this->assertSame( '1.10.0', get_option( 'woocommerce_pos_db_version' ) );
+		$this->assertFalse( get_option( 'woocommerce_pos_db_upgrade_lock.lock', false ) );
+		$this->assertFalse( Health::table_exists( $table ) );
+		$this->assertTrue( Health::table_exists( $change_log ) );
+		$this->assertCount( 1, array_filter( $logged, static fn( string $m ): bool => 0 === strpos( $m, 'WCPOS database upgrade failed: ' ) ) );
 	}
 
 	/**
@@ -425,17 +537,21 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 		delete_option( 'woocommerce_pos_db_upgrade_lock.lock' );
 		remove_all_actions( 'woocommerce_init' );
 
-		$break_business_day_read = static function ( string $query ): string {
-			return false !== strpos( $query, 'business_day IS NULL' ) ? 'SELECT id, opened_at_gmt FROM wcpos_no_such_table WHERE 1 = 0' : $query;
+		$fiscal_probe = "SHOW COLUMNS FROM {$wpdb->prefix}wcpos_fiscal_records LIKE 'closure_id'";
+		$fail_upgrade = static function ( string $query ) use ( $fiscal_probe ): string {
+			if ( $fiscal_probe === $query ) {
+				throw new \RuntimeException( 'Simulated upgrade failure.' );
+			}
+			return $query;
 		};
-		add_filter( 'query', $break_business_day_read );
+		add_filter( 'query', $fail_upgrade );
 		$suppress = $wpdb->suppress_errors();
 
 		try {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 
 			// bump_versions() has already advanced the latch at this point; the failure must undo it.
@@ -443,7 +559,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
 		} finally {
-			remove_filter( 'query', $break_business_day_read );
+			remove_filter( 'query', $fail_upgrade );
 			$wpdb->suppress_errors( $suppress );
 		}
 
@@ -467,7 +583,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
@@ -504,7 +620,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
@@ -551,7 +667,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 			// Armed after version_check() read the latch, so every read inside the deferred upgrade throws.
 			add_action( 'woocommerce_init', $arm, 9 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
@@ -585,7 +701,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 			$activator     = new Activator();
 			$reflection    = new \ReflectionClass( $activator );
 			$version_check = $reflection->getMethod( 'version_check' );
-			$version_check->setAccessible( true );
+			wcpos_tests_reflection_access( $version_check );
 			$version_check->invoke( $activator );
 			do_action( 'woocommerce_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce lifecycle hook under test.
 			// Written after the upgrade's DDL committed, so the test transaction rolls them back.

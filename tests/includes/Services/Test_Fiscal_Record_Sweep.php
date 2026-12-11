@@ -338,6 +338,33 @@ class Test_Fiscal_Record_Sweep extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	/** The standing completion's sale that retry() builds reads the order as stored, not this request's cached copy. */
+	public function test_retry_builds_the_standing_sale_from_the_order_as_stored_after_it_was_cached(): void {
+		// Arrange: a standing completion with no record, the order cached here, then another request's write.
+		global $wpdb;
+		$order = $this->order();
+		$this->without_the_sale_writer(
+			function () use ( $order ): void {
+				Register_Sale::complete( $order );
+			}
+		);
+		$cached = wc_get_order( $order->get_id() );
+		$this->assertSame( '', $cached->get_customer_note(), 'Precondition: this request caches the order with no note.' );
+		if ( OrderUtil::custom_orders_table_usage_is_enabled() ) {
+			$wpdb->update( $wpdb->prefix . 'wc_orders', array( 'customer_note' => 'Stored later' ), array( 'id' => $order->get_id() ) );
+		} else {
+			$wpdb->update( $wpdb->posts, array( 'post_excerpt' => 'Stored later' ), array( 'ID' => $order->get_id() ) );
+		}
+
+		// Act.
+		Fiscal_Record_Writers::instance()->retry( $cached );
+
+		// Assert.
+		$sales = $this->sales( $order->get_id() );
+		$this->assertCount( 1, $sales );
+		$this->assertSame( 'Stored later', $sales[0]['payload']['order']['customer_note'] );
+	}
+
 	/**
 	 * Create an order at a register.
 	 *

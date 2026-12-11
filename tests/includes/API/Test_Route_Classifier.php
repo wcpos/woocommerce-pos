@@ -127,8 +127,8 @@ class Test_Route_Classifier extends WCPOS_REST_Unit_Test_Case {
 		$reflection      = new ReflectionClass( $classifier );
 		$namespaces      = $reflection->getProperty( 'namespaces' );
 		$classifications = $reflection->getProperty( 'classifications' );
-		$namespaces->setAccessible( true );
-		$classifications->setAccessible( true );
+		wcpos_tests_reflection_access( $namespaces );
+		wcpos_tests_reflection_access( $classifications );
 
 		$built_namespaces     = $namespaces->getValue( $classifier );
 		$built_classifications = $classifications->getValue( $classifier );

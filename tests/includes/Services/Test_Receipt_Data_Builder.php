@@ -722,16 +722,9 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * Restore the WC payment gateways instance in case a test nulled it
-	 * (the refund gateway-fallback tests intentionally null
-	 * WC()->payment_gateways to exercise the snapshot-only path; without
-	 * this restoration the next test's parent::setUp() -> rest_api_init
-	 * would explode inside WC StoreApi's CheckoutSchema).
+	 * Remove the closure fixtures.
 	 */
 	public function tearDown(): void {
-		if ( null === WC()->payment_gateways ) {
-			WC()->payment_gateways = \WC_Payment_Gateways::instance();
-		}
 		$this->tear_down_closure_fixtures();
 	}
 
@@ -3364,8 +3357,6 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 		$refund->update_meta_data( '_pos_refund_gateway_id', 'cod' );
 		$refund->save();
 
-		WC()->payment_gateways = null;
-
 		$payload     = $this->builder->build( wc_get_order( $order->get_id() ), 'live' );
 		$out_refund  = $payload['refunds'][0];
 
@@ -3411,8 +3402,6 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 		$refund->update_meta_data( '_pos_refund_gateway_id', 'cod' );
 		$refund->update_meta_data( '_pos_refund_gateway_title', 'Pay on collection' );
 		$refund->save();
-
-		WC()->payment_gateways = null;
 
 		$payload    = $this->builder->build( wc_get_order( $order->get_id() ), 'live' );
 		$out_refund = $payload['refunds'][0];

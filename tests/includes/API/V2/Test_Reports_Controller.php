@@ -126,7 +126,7 @@ class Test_Reports_Controller extends WCPOS_REST_Unit_Test_Case {
 	/** Simulate a fresh request without a test-only production method. */
 	private function reset_registry(): void {
 		$property = new \ReflectionProperty( Reports_Registry::class, 'reports' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		$property->setValue( null, null );
 	}
 
