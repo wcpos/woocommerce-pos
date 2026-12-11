@@ -299,7 +299,7 @@ Full details are in the [privacy policy](https://wcpos.com/privacy).
 
 Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/releases).
 
-= 2.0.11 - 2026/12/10 =
+= 2.0.11 - 2026/12/11 =
 
 A sale a till sends again no longer writes its cashier onto an order that is not that cashier's POS sale, and the refunded-order tax check catches two more cases.
 
