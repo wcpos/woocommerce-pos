@@ -12,7 +12,7 @@ use WCPOS\WooCommercePOS\Services\Sale_Action_Guard;
 use WP_UnitTestCase;
 
 /**
- * A 2.1 to 2.2 upgrade grants the sale-action capabilities on the site it runs on, and only there.
+ * A 2.0 to 2.1 upgrade grants the sale-action capabilities on the site it runs on, and only there.
  *
  * @group multisite
  * @expectedDeprecated wpmu_new_blog
@@ -61,7 +61,7 @@ class Test_Activator_Role_Grant_Multisite extends WP_UnitTestCase {
 			$this->markTestSkipped( 'Needs a network: run with .phpunit.multisite.xml.dist.' );
 		}
 
-		// Arrange: two sites, each a 2.1 install.
+		// Arrange: two sites, each a 2.0 install.
 		$this->site_id = self::factory()->blog->create();
 		$main_id       = get_current_blog_id();
 		$activator     = new Activator();
@@ -105,7 +105,7 @@ class Test_Activator_Role_Grant_Multisite extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A 2.1 site on the current blog: roles synced, with no grants or markers yet for the 2.2.0
+	 * A 2.0 site on the current blog: roles synced, with no grants or markers yet for the 2.1.0
 	 * capabilities. The minimal arrangement of Test_Activator::arrange_two_point_one_install().
 	 *
 	 * @param Activator $activator Activator.
@@ -113,7 +113,7 @@ class Test_Activator_Role_Grant_Multisite extends WP_UnitTestCase {
 	private function arrange_two_point_one_install( Activator $activator ): void {
 		$activator->single_activate( false );
 		$synced   = get_option( self::ROLE_CAPS_SYNCED_OPTION );
-		$new_caps = array_keys( $synced['_introduced'], '2.2.0', true );
+		$new_caps = array_keys( $synced['_introduced'], '2.1.0', true );
 		foreach ( $new_caps as $capability ) {
 			unset( $synced['_introduced'][ $capability ] );
 		}
