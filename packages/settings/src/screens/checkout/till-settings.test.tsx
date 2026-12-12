@@ -231,15 +231,9 @@ describe('Till settings', () => {
 		expect(mutate).toHaveBeenCalledWith({ till_auto_print_receipt: true });
 	});
 
-	it('shows Cashier PINs off and Lock the till at Never by default, with no cashier lock', () => {
+	it('shows Lock the till at Never by default, with no cashier lock', () => {
 		render(<TillSettings />);
 
-		expect(switchState('Cashier PINs')).toBe('false');
-		expect(
-			screen.getByText(
-				"PINs stop someone at a shared till. In the browser, the WordPress login is the boundary. Users who manage the POS and can edit the user set PINs, on the user's profile."
-			)
-		).toBeTruthy();
 		const select = screen.getByRole('combobox', { name: 'Lock the till' }) as HTMLSelectElement;
 		expect(select.value).toBe('never');
 		expect(Array.from(select.options).map((option) => [option.value, option.text])).toEqual([
@@ -254,26 +248,22 @@ describe('Till settings', () => {
 		expect(screen.queryByRole('switch', { name: 'Cashiers can change: Lock the till' })).toBeNull();
 	});
 
-	it('reads the stored Cashier PINs and Lock the till', () => {
-		settings = { till_cashier_pins: true, till_lock_after: '15' };
+	it('reads the stored Lock the till', () => {
+		settings = { till_lock_after: '15' };
 		render(<TillSettings />);
 
-		expect(switchState('Cashier PINs')).toBe('true');
 		expect(
 			(screen.getByRole('combobox', { name: 'Lock the till' }) as HTMLSelectElement).value
 		).toBe('15');
 	});
 
-	it('saves Cashier PINs and Lock the till', () => {
+	it('saves Lock the till', () => {
 		render(<TillSettings />);
-
-		fireEvent.click(screen.getByRole('switch', { name: 'Cashier PINs' }));
-		expect(mutate).toHaveBeenLastCalledWith({ till_cashier_pins: true });
 
 		fireEvent.change(screen.getByRole('combobox', { name: 'Lock the till' }), {
 			target: { value: 'after_sale' },
 		});
 		expect(mutate).toHaveBeenLastCalledWith({ till_lock_after: 'after_sale' });
-		expect(mutate).toHaveBeenCalledTimes(2);
+		expect(mutate).toHaveBeenCalledTimes(1);
 	});
 });

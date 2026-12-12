@@ -3,6 +3,7 @@
 namespace WCPOS\WooCommercePOS\Tests\API;
 
 use WCPOS\WooCommercePOS\API\V1\Stores;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 
 /**
  * @internal
@@ -16,6 +17,7 @@ class Test_Stores_API extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
 		delete_option( 'woocommerce_pos_settings_checkout' );
 		parent::tearDown();
 	}
@@ -25,6 +27,7 @@ class Test_Stores_API extends WCPOS_REST_Unit_Test_Case {
 	 * and read back by the settings route: off and `never` until saved.
 	 */
 	public function test_store_serves_cashier_pins_and_lock_after(): void {
+		Cashier_Pin::set_released_for_tests( true );
 		$store = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v1/stores' ) )->get_data()[0];
 		$this->assertFalse( $store['cashier_pins'] );
 		$this->assertSame( 'never', $store['lock_after'] );

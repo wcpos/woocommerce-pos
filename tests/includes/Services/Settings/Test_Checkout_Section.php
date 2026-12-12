@@ -7,6 +7,7 @@
 
 namespace WCPOS\WooCommercePOS\Tests\Services\Settings;
 
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Settings;
 use WCPOS\WooCommercePOS\Services\Settings\Checkout_Section;
 use WP_UnitTestCase;
@@ -23,6 +24,7 @@ class Test_Checkout_Section extends WP_UnitTestCase {
 	 * Clean options between tests.
 	 */
 	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
 		delete_option( 'woocommerce_pos_settings_checkout' );
 		delete_option( 'woocommerce_pos_settings_payment_gateways' );
 		parent::tearDown();
@@ -289,6 +291,7 @@ class Test_Checkout_Section extends WP_UnitTestCase {
 	 * Cashier PINs is saved as a boolean and only a boolean passes the REST argument.
 	 */
 	public function test_checkout_section_cashier_pins_is_saved_as_boolean(): void {
+		Cashier_Pin::set_released_for_tests( true );
 		$section  = new Checkout_Section();
 		$validate = $section->endpoint_args()['till_cashier_pins']['validate_callback'];
 
@@ -302,8 +305,20 @@ class Test_Checkout_Section extends WP_UnitTestCase {
 		$this->assertTrue( get_option( 'woocommerce_pos_settings_checkout' )['till_cashier_pins'] );
 	}
 
+	/** Direct section writes cannot enable PINs before release. */
+	public function test_checkout_section_cashier_pins_write_saves_off_while_unreleased(): void {
+		Cashier_Pin::set_released_for_tests( false );
+		$section = new Checkout_Section();
+
+		$section->write( array( 'till_cashier_pins' => true ) );
+
+		$this->assertFalse( get_option( 'woocommerce_pos_settings_checkout' )['till_cashier_pins'] );
+		$this->assertFalse( $section->read()['till_cashier_pins'] );
+	}
+
 	/** A null for either store value leaves the stored value unchanged. */
 	public function test_checkout_section_cashier_pins_and_lock_after_null_patch_keeps_stored_values(): void {
+		Cashier_Pin::set_released_for_tests( true );
 		$section = new Checkout_Section();
 		$section->write(
 			array(

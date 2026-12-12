@@ -1282,13 +1282,16 @@ class Auth {
 
 	/**
 	 * The user's own offline PIN verifier, served only when a store they can open has Cashier
-	 * PINs on; otherwise null, and the app offers no offline unlock for them.
+	 * PINs on and Cashier PINs are released; otherwise null, and the app offers no offline unlock for them.
 	 *
 	 * @param WP_User $user The user the payload is for.
 	 *
 	 * @return array{alg: string, iterations: int, salt: string, hash: string}|null
 	 */
 	private function pin_verifier( WP_User $user ): ?array {
+		if ( ! Cashier_Pin::released() ) {
+			return null;
+		}
 		$verifier = Cashier_Pin::verifier( $user->ID );
 		if ( null === $verifier ) {
 			return null;

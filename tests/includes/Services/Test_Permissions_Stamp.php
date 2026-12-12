@@ -34,6 +34,7 @@ class Test_Permissions_Stamp extends WCPOS_REST_Unit_Test_Case {
 
 	/** Restore the store setting and in-memory role state. */
 	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
 		update_option( 'woocommerce_currency', $this->currency );
 		delete_option( 'woocommerce_pos_settings_checkout' );
 		remove_role( 'wcpos_test_deny_role' );
@@ -179,6 +180,7 @@ class Test_Permissions_Stamp extends WCPOS_REST_Unit_Test_Case {
 
 	/** A fresh accessible store reflects Cashier PINs switched on, then off again. */
 	public function test_permissions_stamp_moves_when_cashier_pins_toggled(): void {
+		Cashier_Pin::set_released_for_tests( true );
 		$user   = new WP_User( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
 		$before = Permissions_Stamp::for_user( $user );
 
