@@ -22,7 +22,7 @@ class Test_Ledger_Field_Values extends WCPOS_REST_Unit_Test_Case {
 		$registry = Capture_Mode_Registry::instance();
 		foreach ( array( 'handlers', 'instances' ) as $name ) {
 			$property = new \ReflectionProperty( $registry, $name );
-			$property->setAccessible( true );
+			wcpos_tests_reflection_access( $property );
 			$this->registry_state[] = array( $property, $property->getValue( $registry ) );
 		}
 		$registry->register( 'server', Field_Values_Server_Handler::class );

@@ -39,7 +39,7 @@ class Test_Descriptor_Builder extends WCPOS_REST_Unit_Test_Case {
 		$saved = array();
 		foreach ( array( 'handlers', 'instances' ) as $name ) {
 			$property = new \ReflectionProperty( $registry, $name );
-			$property->setAccessible( true );
+			wcpos_tests_reflection_access( $property );
 			$saved[] = array( $property, $property->getValue( $registry ) );
 		}
 		try {
@@ -67,7 +67,7 @@ class Test_Descriptor_Builder extends WCPOS_REST_Unit_Test_Case {
 		$saved = array();
 		foreach ( array( 'handlers', 'instances' ) as $name ) {
 			$property = new \ReflectionProperty( $registry, $name );
-			$property->setAccessible( true );
+			wcpos_tests_reflection_access( $property );
 			$saved[] = array( $property, $property->getValue( $registry ) );
 		}
 		$modes_filter = static fn() => array( 'server', 'gateway' );
