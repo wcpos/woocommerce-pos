@@ -20,7 +20,7 @@ permissions:
 jobs:
   gate:
     if: github.event_name != 'issue_comment' || github.event.issue.pull_request
-    uses: wcpos/.github/.github/workflows/review-gate.yml@78baef77ab021e04519baea227c2a9d44c77f194 # wcpos/.github main, 2026-10-23 (#25: the event lane reports without failing)
+    uses: wcpos/.github/.github/workflows/review-gate.yml@640d5496628fbc88f8f5711ba0ed7fb2793f7179 # wcpos/.github main, 2026-10-23 (#25: the event lane reports without failing)
     with:
       publish: false
       # workflow_dispatch hands a `number` input over as a string, which the reusable workflow's
