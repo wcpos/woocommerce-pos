@@ -2613,4 +2613,117 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 3.0, (float) $item->get_quantity() );
 		$this->assertSame( array( '10.00', '10.00' ), $this->money( $item ) );
 	}
+
+	public function test_rebind_string_zero_variation_id_is_judged_as_the_product_id(): void {
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+		foreach ( array( '0.0', '00', '-0', ' 0' ) as $zero ) {
+			list( $order_id, $item_id ) = $this->open_sale( $this->product(), 3 );
+			$product_b                  = $this->product( '25' );
+			$line                       = $this->g1_line( $product_b, '10', 3, '30.00', null, array( 'variation_id' => $zero ) );
+
+			$response = $this->push_line( $order_id, 'line_items', array( 'id' => $item_id ) + $line );
+
+			$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+			$this->assertContains( $this->refusal( Selling_Guard::PRICES ), $response->get_data()['refused'] ?? array(), $zero );
+			$order = wc_get_order( $order_id );
+			$items = $order->get_items();
+			$this->assertCount( 1, $items );
+			$item = reset( $items );
+			$this->assertSame( $product_b->get_id(), $item->get_product_id() );
+			$this->assertSame( 3.0, (float) $item->get_quantity() );
+			$this->assertSame( array( '75.00', '75.00' ), $this->money( $item ) );
+			$order->delete( true );
+		}
+	}
+
+	public function test_rebind_new_custom_line_carrying_a_variation_id_is_refused_custom_lines(): void {
+		$variation = $this->variation();
+		$price     = (string) $variation->get_price();
+		$extra     = array(
+			'product_id'   => 0,
+			'variation_id' => $variation->get_id(),
+			'name'         => 'Gift',
+		);
+		$line      = $this->new_line( $variation, $price, $price, null, $extra );
+		$this->deny( Selling_Guard::CUSTOM_LINES );
+
+		$response = $this->create( $line );
+
+		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertContains( $this->refusal( Selling_Guard::CUSTOM_LINES ), $response->get_data()['refused'] ?? array() );
+		$this->assertCount( 0, wc_get_order( (int) $response->get_data()['document']['id'] )->get_items() );
+	}
+
+	public function test_rebind_stored_custom_line_carrying_a_variation_id_keeps_its_money(): void {
+		$variation = $this->variation();
+		$price     = (string) $variation->get_price();
+		$order     = wc_create_order();
+		$item      = new \WC_Order_Item_Product();
+		$item->set_name( 'Gift' );
+		$item->set_quantity( 1 );
+		$item->set_subtotal( '50' );
+		$item->set_total( '50' );
+		$item->add_meta_data(
+			'_woocommerce_pos_data',
+			wp_json_encode(
+				array(
+					'price'         => '50',
+					'regular_price' => '50',
+					'tax_status'    => 'taxable',
+				)
+			)
+		);
+		$order->add_item( $item );
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->calculate_totals();
+		$order->set_status( 'pos-open' );
+		$order->update_meta_data( '_woocommerce_pos_uuid', self::REC );
+		$order->save();
+		$this->deny( Selling_Guard::CUSTOM_LINES );
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+		$extra = array(
+			'product_id'   => 0,
+			'variation_id' => $variation->get_id(),
+			'name'         => 'Gift',
+		);
+		$line  = $this->new_line( $variation, $price, $price, null, $extra );
+
+		$response = $this->push_line( $order->get_id(), 'line_items', array( 'id' => $item->get_id() ) + $line );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertContains( $this->refusal( Selling_Guard::CUSTOM_LINES ), $response->get_data()['refused'] ?? array() );
+		$items = wc_get_order( $order->get_id() )->get_items();
+		$this->assertCount( 1, $items );
+		$saved = reset( $items );
+		$this->assertSame( $item->get_id(), $saved->get_id() );
+		$this->assertSame( 0, $saved->get_product_id() );
+		$this->assertSame( array( '50.00', '50.00' ), $this->money( $saved ) );
+	}
+
+	public function test_rebind_stored_product_line_carrying_product_id_zero_and_a_variation_id_is_not_rebound(): void {
+		$product_a                  = $this->product();
+		list( $order_id, $item_id ) = $this->open_sale( $product_a, 3 );
+		$variation                  = $this->variation();
+		$price                      = (string) $variation->get_price();
+		$extra                      = array(
+			'product_id'   => 0,
+			'variation_id' => $variation->get_id(),
+		);
+		$line                       = $this->g1_line( $variation, $price, 3, wc_format_decimal( 3 * (float) $price, 2 ), null, $extra );
+		$this->deny( Selling_Guard::DISCOUNTS );
+		$this->deny( Selling_Guard::PRICES );
+
+		$response = $this->push_line( $order_id, 'line_items', array( 'id' => $item_id ) + $line );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$items = wc_get_order( $order_id )->get_items();
+		$this->assertCount( 1, $items );
+		$item = reset( $items );
+		$this->assertSame( $product_a->get_id(), $item->get_product_id() );
+		$this->assertSame( 0, $item->get_variation_id() );
+		$this->assertSame( 3.0, (float) $item->get_quantity() );
+		$this->assertSame( array( '30.00', '30.00' ), $this->money( $item ) );
+	}
 }

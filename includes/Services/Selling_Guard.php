@@ -361,18 +361,18 @@ final class Selling_Guard {
 
 	/**
 	 * The product wc/v3 binds a pushed line item to (get_product_id(), then wc_get_product()), or null when
-	 * the line names none that resolves: `product_id` when `variation_id` is empty, else `variation_id`.
-	 * The writer strips `sku` from product lines and uses a non-resolving sentinel on misc lines.
+	 * none resolves. A forwarded `sku` takes precedence, including the non-resolving sentinel on misc lines.
+	 * Without a sku, wc/v3 uses the integer variation id when nonzero, otherwise the integer product id.
 	 *
 	 * @param array $line Pushed line item.
 	 */
 	private static function bound_product( array $line ): ?\WC_Product {
-		if ( ! empty( $line['product_id'] ) && empty( $line['variation_id'] ) ) {
-			$id = (int) $line['product_id'];
-		} elseif ( ! empty( $line['variation_id'] ) ) {
-			$id = (int) $line['variation_id'];
+		if ( ! empty( $line['sku'] ) && is_string( $line['sku'] ) ) {
+			$id = wc_get_product_id_by_sku( $line['sku'] );
 		} else {
-			return null;
+			$product_id   = is_numeric( $line['product_id'] ?? null ) ? (int) $line['product_id'] : 0;
+			$variation_id = is_numeric( $line['variation_id'] ?? null ) ? (int) $line['variation_id'] : 0;
+			$id           = ! empty( $variation_id ) ? $variation_id : $product_id;
 		}
 		$product = $id ? wc_get_product( $id ) : null;
 		return $product instanceof \WC_Product ? $product : null;
