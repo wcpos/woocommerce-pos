@@ -9,11 +9,100 @@ namespace WCPOS\WooCommercePOS\Tests\Payments\Contract;
 
 use WC_Payment_Gateway;
 use WC_Payment_Gateways;
+use WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry;
 use WCPOS\WooCommercePOS\Payments\Contract\Descriptor_Builder;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 
 /** Payment method descriptor tests. */
 class Test_Descriptor_Builder extends WCPOS_REST_Unit_Test_Case {
+	public function test_descriptor_strips_reader_scoped_fields_without_a_server_mode(): void {
+		$filter = static fn( $gateways ) => array_merge( $gateways, array( Webview_Test_Gateway::class ) );
+		add_filter( 'woocommerce_payment_gateways', $filter );
+		WC_Payment_Gateways::instance()->init();
+		add_filter( 'wcpos_payment_method_fields', static fn() => array( 'components' => array(
+			array( 'component' => 'checkbox', 'id' => 'moto', 'scope' => 'reader' ),
+			array( 'component' => 'note', 'text' => 'Pay online' ),
+		) ) );
+		try {
+			$descriptor = Descriptor_Builder::instance()->get( 'wcpos_webview_test' );
+
+			$this->assertSame( 'webview', $descriptor['capture']['mode'] );
+			$this->assertSame( array( array( 'component' => 'note', 'text' => 'Pay online' ) ), $descriptor['fields']['components'] );
+		} finally {
+			remove_filter( 'woocommerce_payment_gateways', $filter );
+			WC_Payment_Gateways::instance()->init();
+		}
+	}
+
+	public function test_descriptor_keeps_reader_scoped_fields_and_normalises_reader_fields_on_a_server_method(): void {
+		$registry = Capture_Mode_Registry::instance();
+		$saved = array();
+		foreach ( array( 'handlers', 'instances' ) as $name ) {
+			$property = new \ReflectionProperty( $registry, $name );
+			wcpos_tests_reflection_access( $property );
+			$saved[] = array( $property, $property->getValue( $registry ) );
+		}
+		try {
+			$registry->register( 'server', Reader_Fields_Descriptor_Handler::class );
+			add_filter( 'wcpos_payment_method_capture_mode', static fn() => 'server' );
+			$component = array( 'component' => 'checkbox', 'id' => 'moto', 'scope' => 'reader' );
+			add_filter( 'wcpos_payment_method_fields', static fn() => array( 'components' => array( $component ) ) );
+
+			$descriptor = Descriptor_Builder::instance()->get( 'pos_card' );
+
+			$this->assertSame( 'reader', $descriptor['fields']['components'][0]['scope'] );
+			foreach ( array( $descriptor['capture'], $descriptor['capture']['modes'][0] ) as $capture ) {
+				$this->assertSame( array( 'moto' ), $capture['hardware']['readers'][0]['fields'] );
+				$this->assertSame( array( 'id' => 'plain' ), $capture['hardware']['readers'][1] );
+			}
+		} finally {
+			foreach ( $saved as list( $property, $value ) ) {
+				$property->setValue( $registry, $value );
+			}
+		}
+	}
+
+	public function test_descriptor_strips_reader_scoped_fields_when_a_gateway_mode_is_present(): void {
+		$registry = Capture_Mode_Registry::instance();
+		$saved = array();
+		foreach ( array( 'handlers', 'instances' ) as $name ) {
+			$property = new \ReflectionProperty( $registry, $name );
+			wcpos_tests_reflection_access( $property );
+			$saved[] = array( $property, $property->getValue( $registry ) );
+		}
+		$modes_filter = static fn() => array( 'server', 'gateway' );
+		$fields_filter = static fn() => array( 'components' => array(
+			array( 'component' => 'checkbox', 'id' => 'moto', 'scope' => 'reader' ),
+			array( 'component' => 'note', 'text' => 'Pay on the reader' ),
+		) );
+		try {
+			$registry->register( 'server', Reader_Fields_Descriptor_Handler::class );
+			add_filter( 'wcpos_payment_method_capture_modes', $modes_filter );
+			add_filter( 'wcpos_payment_method_fields', $fields_filter );
+
+			$descriptor = Descriptor_Builder::instance()->get( 'pos_card' );
+
+			$this->assertSame( array( 'server', 'gateway' ), array_column( $descriptor['capture']['modes'], 'mode' ) );
+			$this->assertSame( array( array( 'component' => 'note', 'text' => 'Pay on the reader' ) ), $descriptor['fields']['components'] );
+			$readers = $descriptor['capture']['modes'][0]['hardware']['readers'];
+			$this->assertArrayNotHasKey( 'fields', $readers[0] );
+			$this->assertArrayNotHasKey( 'fields', $readers[1] );
+		} finally {
+			remove_filter( 'wcpos_payment_method_capture_modes', $modes_filter );
+			remove_filter( 'wcpos_payment_method_fields', $fields_filter );
+			foreach ( $saved as list( $property, $value ) ) {
+				$property->setValue( $registry, $value );
+			}
+		}
+	}
+
+	public function test_envelope_contract_is_the_class_constant(): void {
+		$envelope = Descriptor_Builder::instance()->all();
+
+		$this->assertSame( '1.4', Descriptor_Builder::CONTRACT );
+		$this->assertSame( Descriptor_Builder::CONTRACT, $envelope['contract'] );
+	}
+
 	/** The default modes list contains the primary connection and its capabilities. */
 	public function test_descriptor_default_modes_contains_primary_only(): void {
 		$capture = Descriptor_Builder::instance()->get( 'pos_cash' )['capture'];
@@ -319,17 +408,17 @@ class Test_Descriptor_Builder extends WCPOS_REST_Unit_Test_Case {
 		// Assert.
 		$this->assertSame( array( 'schema', 'contract', 'methods', 'default_method' ), array_keys( $envelope ) );
 		$this->assertSame( 1, $envelope['schema'] );
-		$this->assertSame( '1.3', $envelope['contract'] );
+		$this->assertSame( '1.4', $envelope['contract'] );
 		$this->assertCount( count( $gateways ), $envelope['methods'] );
 	}
 
-	/** The envelope reports payments contract 1.3 (ADR 0040, spec §6a.1). */
-	public function test_descriptor_envelope_reports_contract_1_3(): void {
+	/** The envelope reports payments contract 1.4 (ADR 0040, spec §6a.1). */
+	public function test_descriptor_envelope_reports_contract_1_4(): void {
 		// Act.
 		$envelope = Descriptor_Builder::instance()->all();
 
 		// Assert.
-		$this->assertSame( '1.3', $envelope['contract'] );
+		$this->assertSame( '1.4', $envelope['contract'] );
 	}
 
 	/** The envelope carries the admin's default gateway as default_method. */
@@ -400,6 +489,18 @@ class Test_Descriptor_Builder extends WCPOS_REST_Unit_Test_Case {
 		} finally {
 			remove_filter( 'wcpos_payment_gateways_settings', $filter );
 		}
+	}
+}
+
+class Reader_Fields_Descriptor_Handler extends \WCPOS\WooCommercePOS\Payments\Contract\Manual_Handler {
+	public function describe( WC_Payment_Gateway $gateway ): array {
+		$descriptor = parent::describe( $gateway );
+		$descriptor['capture']['mode'] = 'server';
+		$descriptor['capture']['hardware'] = array( 'readers' => array(
+			array( 'id' => 'capable', 'fields' => array( 'moto', 'unknown', 7 ) ),
+			array( 'id' => 'plain', 'fields' => array( 'unknown' ) ),
+		) );
+		return $descriptor;
 	}
 }
 
