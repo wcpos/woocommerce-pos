@@ -1,5 +1,63 @@
 # Codex job spec — Selling_Guard sees a rebound the way WooCommerce does (free#3029: RB1, RB2, VR1)
 
+## Second pass: read this first (independent re-derive of 284dd30f7)
+
+The first pass is committed. It fixed RB1, RB2 and VR1, and its 7 `rebind` tests stay unchanged. The re-derive found that `bound_product()` mirrors wc/v3's `get_product_id()` only partly, on the **forwarded** line the guard judges. The guard runs after `Order_Write_Payload` has shaped that line (`Order_Writer::prepare_order_update_after_read()` L695-708). Three pushes that base refuses are now saved with `refused=[]`. This pass closes them and changes nothing else.
+
+Read `~/agent/handoff/pos-3054-rederive/VERDICT.md` (Q1 table and findings 1–3) and the probe arrangements in `~/agent/handoff/pos-3054-rederive/probes.diff`.
+
+### What wc/v3 11.3.2 does (`class-wc-rest-orders-v2-controller.php` L881-893, under `~/.wp-env`)
+
+- `get_product_id()` checks, in order:
+  1. a non-empty `sku` → `wc_get_product_id_by_sku()`;
+  2. else `product_id` when `variation_id` is empty;
+  3. else `variation_id`.
+- It works on values the schema has already sanitized: `product_id` and `variation_id` are integers, so `"0.0"`, `"00"`, `"-0"` and `" 0"` are all 0.
+- On WooCommerce < 11.4, `Order_Write_Payload::normalize_line_item_product_identity()` (L720-722) gives every `product_id: 0` line a **sentinel `sku`** that resolves to nothing. That line keeps its `variation_id`. wc/v3 ranks the sku first, binds nothing, and the line stays custom:
+  - a stored line is left unchanged;
+  - a create makes a custom line.
+
+### Change: `Selling_Guard::bound_product()` only
+
+1. Read each id the way the schema does: `is_numeric( $v ) ? (int) $v : 0` for `product_id` and `variation_id`. Then apply the empty/zero tests to those ints, not to the raw values.
+2. Before the id tests: when `$line['sku']` is a non-empty string, bind `wc_get_product_id_by_sku( $line['sku'] )` and nothing else. If that id is 0 or does not resolve, return null. Do not fall through to the ids.
+3. Update the docblock: name the sku-first rule and the sentinel, and drop the sentence that says the guard ignores sku.
+
+Effect through the existing `line_view()`, with no edit to it:
+- A sentinel-sku line with a stored item keeps the stored item. A stored misc line stays custom; a stored product line stays its product.
+- A sentinel-sku create falls to the pushed-ids branch with `pid` 0, so `judge_custom_lines` sees a custom line.
+
+If a test below still fails after these three changes, you may edit `line_view()`'s final `else` branch only. Name why under BEHAVIOUR CHANGES.
+
+### Four more tests (append after the existing `rebind` tests)
+
+Each name contains `rebind`. Build each from the matching probe in `probes.diff`: same helpers, with real assertions instead of `probe_dump`.
+
+8. `test_rebind_string_zero_variation_id_is_judged_as_the_product_id` (probe B):
+   - Use a data provider or a loop over `'0.0'`, `'00'`, `'-0'`, `' 0'`.
+   - Stored A 10×3; push `{id, product_id: B (25), variation_id: <string>, quantity 3, 30.00}` with DISCOUNTS and PRICES denied.
+   - Expect refused to include PRICES.
+   - Expect the line put back at B × 3 = 75.00 (subtotal and total), as the int-0 control does.
+9. `test_rebind_new_custom_line_carrying_a_variation_id_is_refused_custom_lines` (probe A):
+   - CUSTOM_LINES denied; create `{product_id: 0, variation_id: V, name: 'Gift', V's price}`.
+   - Expect refused to include CUSTOM_LINES and no line item saved.
+10. `test_rebind_stored_custom_line_carrying_a_variation_id_keeps_its_money` (probe D):
+    - Stored misc "Gift" 50×1; push `{id, product_id: 0, variation_id: V, V's price}` with CUSTOM_LINES, DISCOUNTS and PRICES denied.
+    - Expect refused to include CUSTOM_LINES.
+    - Expect the item to stay `product_id` 0 at 50.00 subtotal and total.
+11. `test_rebind_stored_product_line_carrying_product_id_zero_and_a_variation_id_is_not_rebound`:
+    - Stored A 10×3; push `{id, product_id: 0, variation_id: V, quantity 3, V's price × 3}` with DISCOUNTS and PRICES denied.
+    - Expect the saved item to be A (`product_id` A, `variation_id` 0) at 30.00.
+    - Do not assert the refused list.
+
+Tests 8–10 must fail on the committed head (284dd30f7) and pass after. Test 11 documents the mirrored binding.
+
+### Second-pass budget
+
+- At most 25 non-test lines and 200 test lines added in this pass. The overall budget below still applies.
+- The `rebind` filter now runs **11** tests per store (the acceptance count below changes from 7 to 11).
+- The in-scope files, the "Do not" list and the acceptance commands are unchanged.
+
 ## Goal
 
 **Second pass.** The first job's work is committed at HEAD (`wip(codex)` commit). Change only what this
@@ -233,7 +291,7 @@ test-slot-run --wait 600 /Users/claude/.claude/jobs/b7c35514/tmp/wpenv/node_modu
 /Users/claude/.claude/jobs/b7c35514/tmp/wpenv/node_modules/.bin/wp-env run --env-cwd='wp-content/plugins/woocommerce-pos' tests-cli -- vendor/bin/phpcs includes/Services/Selling_Guard.php tests/includes/Services/Test_Selling_Guard_Codex_Findings.php
 ```
 
-The first two must show 7 tests each (the pre-existing `rebound` test does not match `rebind`), all passing. Check the `Tests:` count of the third: it must be
+The first two must show 11 tests each (the pre-existing `rebound` test does not match `rebind`), all passing. Check the `Tests:` count of the third: it must be
 non-zero and have no failures.
 
 ## Reviewer reruns (not for Codex)
