@@ -55,6 +55,7 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 	/** Two POS cashiers, B with a PIN, Cashier PINs on, one peer. */
 	public function setUp(): void {
 		parent::setUp();
+		Cashier_Pin::set_released_for_tests( true );
 		$this->globals          = $_SERVER;
 		$_SERVER['REMOTE_ADDR'] = self::PEER;
 		$this->clear_lockout_rows();
@@ -66,6 +67,7 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 
 	/** Drop the counter rows and restore request globals. */
 	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
 		$_SERVER = $this->globals;
 		unset( $_COOKIE['wcpos_web_session_jti'] );
 		parent::tearDown();
@@ -131,6 +133,26 @@ class Test_Auth_Pin_Route extends WCPOS_REST_Unit_Test_Case {
 
 		$this->assert_error( 403, 'wcpos_pin_disabled', $response );
 		$this->assert_nothing_counted();
+	}
+
+	/** A store override cannot open the route before release. */
+	public function test_pin_route_refuses_while_unreleased_even_when_the_store_reports_pins_on(): void {
+		Cashier_Pin::set_released_for_tests( false );
+		$enable_pins = static function ( $settings ) {
+			$settings['till_cashier_pins'] = true;
+			return $settings;
+		};
+		add_filter( 'wcpos_checkout_settings', $enable_pins );
+		try {
+			$this->assertTrue( wcpos_get_store()->get_cashier_pins() );
+
+			$response = $this->pin_as( $this->caller, $this->target->ID, self::PIN );
+
+			$this->assert_error( 403, 'wcpos_pin_disabled', $response );
+			$this->assert_nothing_counted();
+		} finally {
+			remove_filter( 'wcpos_checkout_settings', $enable_pins );
+		}
 	}
 
 	/** Every target refusal is one code and one message, so the route names no check. */

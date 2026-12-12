@@ -7,6 +7,8 @@
 
 namespace WCPOS\WooCommercePOS\Services\Settings;
 
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
+
 /**
  * The Checkout Settings Section: receipt mode, email toggles, POS
  * checkout-page asset dequeues, and the store-wide till settings and locks.
@@ -179,7 +181,9 @@ class Checkout_Section extends Abstract_Section {
 			}
 			$settings['till_locks'] = $locks;
 		}
-		if ( \array_key_exists( 'till_cashier_pins', $settings ) ) {
+		if ( ! Cashier_Pin::released() ) {
+			$settings['till_cashier_pins'] = false;
+		} elseif ( \array_key_exists( 'till_cashier_pins', $settings ) ) {
 			$settings['till_cashier_pins'] = rest_sanitize_boolean( $settings['till_cashier_pins'] );
 		}
 		if ( \array_key_exists( 'till_lock_after', $settings ) && ! \in_array( $settings['till_lock_after'], self::till_lock_after_values(), true ) ) {
@@ -202,6 +206,19 @@ class Checkout_Section extends Abstract_Section {
 			}
 		}
 
+		return $settings;
+	}
+
+	/**
+	 * Keep previously enabled PINs off until release.
+	 *
+	 * @param array $settings Merged settings.
+	 * @return array
+	 */
+	protected function compose( array $settings ): array {
+		if ( ! Cashier_Pin::released() ) {
+			$settings['till_cashier_pins'] = false;
+		}
 		return $settings;
 	}
 

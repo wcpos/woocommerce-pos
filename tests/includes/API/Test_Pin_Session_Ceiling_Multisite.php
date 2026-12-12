@@ -47,6 +47,7 @@ class Test_Pin_Session_Ceiling_Multisite extends WCPOS_REST_Unit_Test_Case {
 
 	/** A super admin with a PIN, a till cashier, Cashier PINs on. */
 	public function setUp(): void {
+		Cashier_Pin::set_released_for_tests( true );
 		$this->globals = $_SERVER;
 		parent::setUp();
 		if ( ! is_multisite() ) {
@@ -63,6 +64,7 @@ class Test_Pin_Session_Ceiling_Multisite extends WCPOS_REST_Unit_Test_Case {
 
 	/** Drop the token and the counters. */
 	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
 		unset( $_SERVER['HTTP_AUTHORIZATION'] );
 		AuthService::instance()->authenticate_request();
 		if ( is_multisite() ) {
