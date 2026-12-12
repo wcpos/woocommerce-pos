@@ -173,7 +173,7 @@ final class Sale_State {
 
 	/**
 	 * Whether any money exists on the order: a ledger row or a gateway attempt, or WooCommerce's own paid facts for an order a gateway or an earlier version paid
-	 * (`date_paid`, a paid status, a transaction id, a refund). The refunds query runs once.
+	 * (`date_paid`, a paid status, a transaction id, a refund). It runs the refunds query at most once; holds_money() runs its own.
 	 */
 	public function has_money(): bool {
 		if ( null === $this->has_money ) {
@@ -188,7 +188,7 @@ final class Sale_State {
 	 * `failed` or `voided` (the statuses in {@see Ledger::STATUSES} outside {@see Ledger::LIVE_STATUSES}),
 	 * a gateway attempt whose fate is not `cancelled` (the gateway answered failed or voided), or
 	 * WooCommerce's own paid facts as in has_money(). A `superseded` attempt counts: its invoice may
-	 * still be paid. The refunds query runs once.
+	 * still be paid. It runs the refunds query at most once; has_money() runs its own.
 	 */
 	public function holds_money(): bool {
 		if ( null === $this->holds_money ) {
