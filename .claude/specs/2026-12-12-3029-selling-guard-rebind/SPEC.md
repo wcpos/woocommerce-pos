@@ -1,5 +1,21 @@
 # Codex job spec — Selling_Guard sees a rebound the way WooCommerce does (free#3029: RB1, RB2, VR1)
 
+## Third pass: read this first (round-2 re-derive nit on 6e8c31e70)
+
+Passes one and two are committed, and the round-2 re-derive approved them. This pass is **test-only** and changes one test. Do not edit `includes/` or any other test.
+
+Test 11, `test_rebind_stored_product_line_carrying_product_id_zero_and_a_variation_id_is_not_rebound`, cannot fail. V is priced the same as A (10), so a guard that wrongly binds V judges the same money and refuses nothing. Change it so that it pins the binding:
+
+- After `$variation = $this->variation();`, set the variation's regular price and price to `'7'` and save it, before the line is built.
+- Push its honest money: `g1_line( $variation, '7', 3, '21.00', null, array( 'product_id' => 0, 'variation_id' => $variation->get_id() ) )`.
+- Keep DISCOUNTS and PRICES denied.
+- Keep the existing assertions: status 200; one item, still product A with variation 0; quantity 3; money `array( '30.00', '30.00' )`.
+- Add `assertContains( $this->refusal( Selling_Guard::DISCOUNTS ), $response->get_data()['refused'] ?? array() )`.
+
+The re-derive's probe Q shows this push is refused DISCOUNTS and PRICES with A kept at 30 on the head, while at `284dd30f7` A is saved at 21.00 with refused=[].
+
+Budget for this pass: at most 20 test lines changed and 0 non-test lines. The acceptance commands below are unchanged; the `rebind` filter still runs 11 tests per store.
+
 ## Second pass: read this first (independent re-derive of 284dd30f7)
 
 The first pass is committed. It fixed RB1, RB2 and VR1, and its 7 `rebind` tests stay unchanged. The re-derive found that `bound_product()` mirrors wc/v3's `get_product_id()` only partly, on the **forwarded** line the guard judges. The guard runs after `Order_Write_Payload` has shaped that line (`Order_Writer::prepare_order_update_after_read()` L695-708). Three pushes that base refuses are now saved with `refused=[]`. This pass closes them and changes nothing else.
