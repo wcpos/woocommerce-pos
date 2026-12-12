@@ -91,6 +91,8 @@ class Test_Order_Writer extends WP_UnitTestCase {
 
 	/** A line's meta cannot carry the item's own storage keys or the stock baseline (ADR 0040 rules 2, 4). */
 	public function test_prepare_create_drops_internal_item_meta_from_lines(): void {
+		// The custom-line permission guard would drop these product-less lines for user 0.
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 		$line     = static function ( array $keys ): array {
 			$meta = array(
 				array(

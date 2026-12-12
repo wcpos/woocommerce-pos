@@ -304,7 +304,7 @@ class Test_Descriptor_Builder extends WCPOS_REST_Unit_Test_Case {
 	private function reset_capture_registry(): void {
 		$reflection = new \ReflectionClass( \WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry::class );
 		$property = $reflection->getProperty( 'instance' );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 		$property->setValue( null, null );
 	}
 
@@ -454,7 +454,7 @@ class Test_Descriptor_Builder extends WCPOS_REST_Unit_Test_Case {
 			remove_filter( 'wcpos_payment_method_capture_mode', $filter, 10 );
 			$reflection = new \ReflectionClass( \WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry::class );
 			$property   = $reflection->getProperty( 'instance' );
-			$property->setAccessible( true );
+			wcpos_tests_reflection_access( $property );
 			$property->setValue( null, null );
 		}
 	}
@@ -508,6 +508,7 @@ class Reader_Fields_Descriptor_Handler extends \WCPOS\WooCommercePOS\Payments\Co
 class Webview_Test_Gateway extends WC_Payment_Gateway {
 	/** Constructor. */
 	public function __construct() {
+		$this->description = '';
 		$this->id       = 'wcpos_webview_test';
 		$this->title    = 'Webview Test';
 		$this->enabled  = 'yes';

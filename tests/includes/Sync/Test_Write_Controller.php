@@ -17,6 +17,8 @@ use WCPOS\WooCommercePOS\API\V2\Write_Controller;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Services\Auth;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
+use WCPOS\WooCommercePOS\Services\Sale_Action_Guard;
+use WCPOS\WooCommercePOS\Services\Selling_Guard;
 use WCPOS\WooCommercePOS\Services\Settings\Access_Section;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Reader;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Types;
@@ -32,7 +34,7 @@ use WP_REST_Response;
 use WP_UnitTestCase;
 use const WCPOS\WooCommercePOS\VERSION;
 
-final class Test_Write_Controller extends WP_UnitTestCase {
+class Test_Write_Controller extends WP_UnitTestCase {
 	use Sync_Observer_Unhook_Trait;
 	use HPOSToggleTrait;
 
@@ -61,6 +63,7 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 			remove_filter( 'wc_allow_changing_orders_storage_while_sync_is_pending', '__return_true' );
 		}
 		remove_filter( 'rest_pre_dispatch', array( $this, 'intercept_wc_request' ), 1 );
+		remove_filter( 'user_has_cap', array( $this, 'grant_custom_lines_cap' ) );
 		// $wp_roles is an in-memory global the transaction rollback does not restore,
 		// so the granted role must go before the next test reads role capabilities.
 		if ( $this->catalogTestRoleAdded ) {
@@ -69,6 +72,19 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 		}
 		unset( $GLOBALS['wcpos_sync_test_rest_do_request_response'], $GLOBALS['wcpos_sync_test_rest_do_request_calls'], $GLOBALS['wcpos_sync_test_rest_do_request_queue'], $GLOBALS['wcpos_sync_test_wc_permissions'] );
 		parent::tearDown();
+	}
+
+	/**
+	 * Grants only Selling_Guard::CUSTOM_LINES, so a line for an unknown product
+	 * (a custom line to the guard) reaches the forward in field-stripping tests.
+	 */
+	public function grant_custom_lines_cap( array $allcaps ): array {
+		$allcaps[ Selling_Guard::CUSTOM_LINES ] = true;
+		return $allcaps;
+	}
+
+	private function allowCustomLines(): void {
+		add_filter( 'user_has_cap', array( $this, 'grant_custom_lines_cap' ) );
 	}
 
 	public function intercept_wc_request( $result, $server, WP_REST_Request $request ) {
@@ -1098,6 +1114,7 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 	 * @dataProvider wcRejectedCreateBillingEmails
 	 */
 	public function test_order_forward_drops_wc_rejected_pos_values( $billing_email ): void {
+		$this->allowCustomLines(); // product 55 does not exist, so the guard sees a custom line.
 		$store = new Fake_Mutation_Store();
 		$store->resolveResults = array( 0, 901 );
 		$GLOBALS['wcpos_sync_test_rest_do_request_queue'] = array(
@@ -1153,6 +1170,7 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 	 * UPDATE keeps the strict-schema workaround while applying an explicit email clear.
 	 */
 	public function test_order_update_forward_drops_empty_email_but_keeps_real_values(): void {
+		$this->allowCustomLines(); // product 66 does not exist, so the guard sees a custom line.
 		list( $order_id, $bare ) = $this->real_order_payload();
 		$order = wc_get_order( $order_id );
 		$order->set_billing_email( 'stale@example.test' );
@@ -3452,10 +3470,16 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 		// A retry after a crash that persisted the order but not (all of) its audit meta hits the
 		// born-twice guard; it must re-stamp so the recovered order still carries the audit trail.
 		$store = new Fake_Mutation_Store();
-		$store->resolve = 900; // order already exists → born-twice path (no POST)
 		$cashier_id = self::factory()->user->create();
 		wp_set_current_user( $cashier_id );
-		$this->setRestResponse( array( 'id' => 900 ), 200 );
+		// The repair touches only the caller's own POS order, so the existing order is a real one.
+		$order = new \WC_Order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->update_meta_data( '_pos_user', (string) $cashier_id );
+		$order->save();
+		$order_id = $order->get_id();
+		$store->resolve = $order_id; // order already exists → born-twice path (no POST)
+		$this->setRestResponse( array( 'id' => $order_id ), 200 );
 
 		$this->push(
 			$store,
@@ -3477,7 +3501,7 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 		);
 
 		$this->assertCount( 1, $store->auditMeta );
-		$this->assertSame( 900, $store->auditMeta[0]['id'] );
+		$this->assertSame( $order_id, $store->auditMeta[0]['id'] );
 		$this->assertSame( 'woocommerce-pos', $store->auditMeta[0]['created_via'] );
 		$this->assertSame( (string) $cashier_id, $store->auditMeta[0]['meta']['_pos_user'] );
 		$this->assertArrayNotHasKey( '_woocommerce_pos_version', $store->auditMeta[0]['meta'] );
@@ -3782,6 +3806,9 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 
 
 	public function test_orders_update_accepts_pull_revision_that_ignores_identity_meta(): void {
+		// The push changes the status, so act as a user Sale_Action_Guard lets do that (626-C).
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::ORDER_STATUS ) );
 		$store = new Fake_Mutation_Store();
 		$store->resolve = 7001;
 		$payload = array(
@@ -3923,13 +3950,21 @@ final class Test_Write_Controller extends WP_UnitTestCase {
 	public function test_order_poison_retry_does_not_guess_accepting_version(): void {
 		$store = new Fake_Mutation_Store();
 		$store->persistUuidOk = false;
-		$this->setRestResponse( array( 'id' => 4242 ), 201 );
+		// Recovery repairs only the caller's own POS order, so the created order is a real one.
+		$cashier_id = self::factory()->user->create();
+		wp_set_current_user( $cashier_id );
+		$order = new \WC_Order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->update_meta_data( '_pos_user', (string) $cashier_id );
+		$order->save();
+		$order_id = $order->get_id();
+		$this->setRestResponse( array( 'id' => $order_id ), 201 );
 
 		$result = $this->push( $store, array( 'collection' => 'orders' ) );
 		$this->assertSame( 'woo_rxdb_sync_identity_persistence_failed', $result->get_error_code() );
 
 		$store->persistUuidOk = true;
-		$this->setRestResponse( array( 'id' => 4242 ), 200 );
+		$this->setRestResponse( array( 'id' => $order_id ), 200 );
 		$retry = $this->push( $store, array( 'collection' => 'orders' ) );
 
 		$this->assertSame( 201, $retry->get_status() );

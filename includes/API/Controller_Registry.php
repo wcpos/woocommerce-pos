@@ -327,6 +327,10 @@ final class Controller_Registry {
 	 */
 	public function controller_for_route( string $route ): ?object {
 		$key = $this->routes()[ $route ] ?? null;
+		if ( null === $key ) {
+			// A null offset reads as '' and is deprecated in PHP 8.5; no controller is registered under ''.
+			return null;
+		}
 		return $this->controllers()[ $key ] ?? null;
 	}
 

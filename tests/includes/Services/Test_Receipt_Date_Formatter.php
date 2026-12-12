@@ -173,7 +173,7 @@ class Test_Receipt_Date_Formatter extends WP_UnitTestCase {
 		// Arrange.
 		$method = new \ReflectionMethod( Receipt_Date_Formatter::class, 'apply_clock_convention' );
 		if ( 80100 > PHP_VERSION_ID ) {
-			$method->setAccessible( true );
+			wcpos_tests_reflection_access( $method );
 		}
 
 		// Act.

@@ -4527,6 +4527,7 @@ class Refund_Probe_Gateway extends \WC_Payment_Gateway {
 
 	/** Register fixture identity. */
 	public function __construct() {
+		$this->description = '';
 		$this->id       = 'wcpos_refund_probe';
 		$this->title    = 'Refund probe';
 		$this->supports = array( 'products', 'refunds' );

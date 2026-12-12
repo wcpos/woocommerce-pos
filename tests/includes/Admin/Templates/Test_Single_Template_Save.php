@@ -390,7 +390,7 @@ class Test_Single_Template_Save extends WC_REST_Unit_Test_Case {
 		wp_set_object_terms( $post_id, 'display', 'wcpos_template_type' );
 		$handler = new Single_Template();
 		$method  = new \ReflectionMethod( Single_Template::class, 'get_editor_inline_script' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		foreach ( array( 'display', 'receipt', 'display' ) as $index => $type ) {
 			wp_set_object_terms( $post_id, $type, 'wcpos_template_type' );

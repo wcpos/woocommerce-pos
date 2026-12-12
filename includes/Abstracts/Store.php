@@ -88,6 +88,9 @@ class Store extends \WC_Data {
 			'currency_format'    => false,
 			'tax_display'        => false,
 		),
+		// Cashier PINs and Lock the till (roadmap#634). Store-only, never in till_locks.
+		'cashier_pins'                => false,
+		'lock_after'                  => 'never',
 		// The merchant's consent to anonymous usage data + error reports. The POS
 		// client reads it from here so its own error reporting follows the same
 		// switch as the plugin's analytics (POS > Settings > General).
@@ -198,6 +201,8 @@ class Store extends \WC_Data {
 		$this->set_prop( 'auto_print_receipt', $till['till_auto_print_receipt'] );
 		$this->set_prop( 'quick_discounts', $till['till_quick_discounts'] );
 		$this->set_prop( 'till_locks', $till['till_locks'] );
+		$this->set_prop( 'cashier_pins', $till['till_cashier_pins'] );
+		$this->set_prop( 'lock_after', $till['till_lock_after'] );
 		// The POS client gates its OWN error reporting on this value, so it is a
 		// send gate one hop away: read the persisted answer, not the filtered view.
 		$this->set_prop( 'tracking_consent', Settings::instance()->raw_tracking_consent() );
@@ -576,6 +581,25 @@ class Store extends \WC_Data {
 	 */
 	public function get_till_locks( $context = 'view' ) {
 		return $this->get_prop( 'till_locks', $context );
+	}
+
+	/**
+	 * Whether cashiers unlock a shared till with a PIN (roadmap#634).
+	 *
+	 * @param  string $context What the value is for. Valid values are view and edit.
+	 */
+	public function get_cashier_pins( $context = 'view' ): bool {
+		return (bool) $this->get_prop( 'cashier_pins', $context );
+	}
+
+	/**
+	 * When the till locks: 'never', 'after_sale', or after '1', '5', '15' or
+	 * '30' idle minutes (roadmap#634).
+	 *
+	 * @param  string $context What the value is for. Valid values are view and edit.
+	 */
+	public function get_lock_after( $context = 'view' ): string {
+		return (string) $this->get_prop( 'lock_after', $context );
 	}
 
 	/**

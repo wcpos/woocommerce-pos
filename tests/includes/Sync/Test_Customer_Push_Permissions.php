@@ -8,6 +8,8 @@
 namespace WCPOS\WooCommercePOS\Tests\Sync;
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\CustomerHelper;
+use WCPOS\WooCommercePOS\Services\Permission_Registry;
+use WCPOS\WooCommercePOS\Services\Settings\Access_Section;
 use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 use WCPOS\WooCommercePOS\Sync\Revision;
 use WP_REST_Request;
@@ -59,6 +61,118 @@ class Test_Customer_Push_Permissions extends Sync_REST_Store_Test_Case {
 		get_user_by( 'id', $this->shop_manager )->add_cap( 'access_woocommerce_pos' );
 		$this->cashier    = $this->create_cashier_without( array() );
 		$this->subscriber = $this->factory->user->create( array( 'role' => 'subscriber' ) );
+	}
+
+	/**
+	 * Rebuild the role objects after a test that wrote Access: the rollback restores only the
+	 * wp_user_roles row, so the roles are rebuilt from a flushed cache.
+	 */
+	public function tearDown(): void {
+		parent::tearDown();
+		self::flush_cache();
+		unset( $GLOBALS['wp_user_roles'] );
+		global $wp_roles;
+		$wp_roles = new \WP_Roles(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restoring role state after capability-mutation tests.
+	}
+
+	/**
+	 * Switching the Access screen's Add a customer row decides a cashier's v2 customer create.
+	 */
+	public function test_access_write_add_customer_row_flips_customer_push_create(): void {
+		// Arrange: a default cashier, and the row switched off for the cashier role.
+		$cashier_id = $this->factory->user->create( array( 'role' => 'cashier' ) );
+		$cap        = $this->access_row_capability( 'add_customer' );
+		$this->write_access_row( 'add_customer', false );
+		$blocked = 'v2-row-off-' . wp_generate_uuid4() . '@example.com';
+		wp_set_current_user( $cashier_id );
+
+		// Act.
+		$response = $this->server->dispatch( $this->customer_push_request( 'create', wp_generate_uuid4(), null, array( 'email' => $blocked ) ) );
+
+		// Assert.
+		$this->assertFalse( get_role( 'cashier' )->has_cap( $cap ) );
+		$this->assertSame( 403, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertFalse( email_exists( $blocked ) );
+
+		// Arrange: the row switched back on.
+		$this->write_access_row( 'add_customer', true );
+		$allowed = 'v2-row-on-' . wp_generate_uuid4() . '@example.com';
+		wp_set_current_user( $cashier_id );
+
+		// Act.
+		$response = $this->server->dispatch( $this->customer_push_request( 'create', wp_generate_uuid4(), null, array( 'email' => $allowed ) ) );
+
+		// Assert.
+		$this->assertTrue( get_role( 'cashier' )->has_cap( $cap ) );
+		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertNotFalse( email_exists( $allowed ) );
+	}
+
+	/**
+	 * Switching the Access screen's Edit a customer row decides a cashier's v2 customer update.
+	 */
+	public function test_access_write_edit_customer_row_flips_customer_push_update(): void {
+		// Arrange: a customer account, a default cashier, and the row switched off for the cashier role.
+		$customer   = CustomerHelper::create_customer();
+		$original   = $customer->get_first_name();
+		$record_id  = Pos_Uuid::ensure_uuid( $customer );
+		$cashier_id = $this->factory->user->create( array( 'role' => 'cashier' ) );
+		$this->write_access_row( 'edit_customer', false );
+		wp_set_current_user( $cashier_id );
+		$revision = $this->customer_revision( $customer->get_id() );
+
+		// Act.
+		$response = $this->server->dispatch( $this->customer_push_request( 'update', $record_id, $revision, array( 'first_name' => 'Blocked' ) ) );
+
+		// Assert.
+		$this->assertFalse( get_role( 'cashier' )->has_cap( 'edit_users' ) );
+		$this->assertSame( 403, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( $original, ( new \WC_Customer( $customer->get_id() ) )->get_first_name() );
+
+		// Arrange: the row switched back on.
+		$this->write_access_row( 'edit_customer', true );
+		wp_set_current_user( $cashier_id );
+		$revision = $this->customer_revision( $customer->get_id() );
+
+		// Act.
+		$response = $this->server->dispatch( $this->customer_push_request( 'update', $record_id, $revision, array( 'first_name' => 'Allowed' ) ) );
+
+		// Assert.
+		$this->assertTrue( get_role( 'cashier' )->has_cap( 'edit_users' ) );
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'Allowed', ( new \WC_Customer( $customer->get_id() ) )->get_first_name() );
+	}
+
+	/**
+	 * The one capability an Access screen row carries.
+	 *
+	 * @param string $row Row id.
+	 */
+	private function access_row_capability( string $row ): string {
+		$rows = array_column( Permission_Registry::access_screen()['rows'], null, 'id' );
+		$this->assertCount( 1, $rows[ $row ]['capabilities'] );
+
+		return $rows[ $row ]['capabilities'][0];
+	}
+
+	/**
+	 * Switch an Access screen row on or off for the cashier role, as an administrator saving the screen.
+	 *
+	 * @param string $row Row id.
+	 * @param bool   $on  Whether the row is on.
+	 */
+	private function write_access_row( string $row, bool $on ): void {
+		$rows = array_column( Permission_Registry::access_screen()['rows'], null, 'id' );
+		wp_set_current_user( $this->user );
+		( new Access_Section() )->write(
+			array(
+				'cashier' => array(
+					'capabilities' => array(
+						'wc' => array_fill_keys( $rows[ $row ]['capabilities'], $on ),
+					),
+				),
+			)
+		);
 	}
 
 

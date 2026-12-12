@@ -31,7 +31,7 @@ class Font_Pack_Notice_Test extends \WP_UnitTestCase {
 		$this->uploads = get_temp_dir() . 'wcpos-font-notice-' . wp_generate_uuid4();
 		add_filter( 'upload_dir', array( $this, 'upload_dir' ) );
 		$this->storage = new \ReflectionProperty( Notices::class, 'notices' );
-		$this->storage->setAccessible( true );
+		wcpos_tests_reflection_access( $this->storage );
 		$this->notices = $this->storage->getValue();
 		$this->storage->setValue( null, array() );
 		delete_transient( 'wcpos_font_pack_lock_dejavu' );

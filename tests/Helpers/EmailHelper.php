@@ -234,7 +234,7 @@ class EmailHelper {
 			$reflection = new ReflectionClass( $mailer );
 			if ( $reflection->hasProperty( 'emails' ) ) {
 				$property = $reflection->getProperty( 'emails' );
-				$property->setAccessible( true );
+				wcpos_tests_reflection_access( $property );
 				$property->setValue( $mailer, array() );
 			}
 		}

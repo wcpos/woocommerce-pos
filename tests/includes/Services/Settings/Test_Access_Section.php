@@ -87,6 +87,16 @@ class Test_Access_Section extends WP_UnitTestCase {
 		$this->assertFalse( $cashier['defaults']['wcpos']['manage_woocommerce_pos'] );
 	}
 
+	/** The "Manage categories" row reports category edit on for the default cashier (#2989). */
+	public function test_read_reports_category_edit_on_for_the_default_cashier(): void {
+		// Act.
+		$cashier = $this->section->read()['cashier'];
+
+		// Assert.
+		$this->assertTrue( $cashier['capabilities']['wc']['edit_product_terms'] );
+		$this->assertTrue( $cashier['defaults']['wc']['edit_product_terms'] );
+	}
+
 	/** WCPOS does not own the shop manager's WC or WP permissions. */
 	public function test_read_returns_only_wcpos_defaults_for_shop_manager(): void {
 		// Arrange.

@@ -117,7 +117,7 @@ class Test_Landing_Profile extends WP_UnitTestCase {
 	 */
 	private function get_pos_order_count(): int {
 		$method = new ReflectionMethod( Landing_Profile::class, 'get_pos_order_count' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 
 		return (int) $method->invoke( new Landing_Profile() );
 	}

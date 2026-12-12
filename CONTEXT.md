@@ -93,7 +93,7 @@ The immutable, numbered document `Closure_Store::create()` writes once when a ti
 _Avoid_: Z-report (for the record), end of day, shift report
 
 **Business day**:
-The trading day a till session, and so its closure, belongs to: the date in the store's timezone on which the session opened. It is stamped on the session at opening and copied onto the closure. The closure never takes it from its own request. A session that runs past midnight is one day's trade. Legacy unstamped rows derive it from `opened_at_gmt` in `wp_timezone()`, the way `Activator::upgrade_business_days()` back-fills them.
+The trading day a till session, and so its closure, belongs to: the date in the store's timezone on which the session opened. It is stamped on the session at opening and copied onto the closure. The closure never takes it from its own request. A session that runs past midnight is one day's trade. Legacy unstamped rows derive it from `opened_at_gmt` in `wp_timezone()`, the rule the retired schema-7 back-fill used.
 _Avoid_: calendar day, day start, cutoff time
 
 **Correction**:

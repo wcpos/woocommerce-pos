@@ -134,7 +134,8 @@ final class Products_Proxy_Behavior extends Scoped_Proxy_Behavior implements Fas
 	 * WooCommerce's product-query filters (`woocommerce_rest_product_object_query` and the
 	 * other listing filters the hydrated forward applies) are not honoured by the fast path,
 	 * so a plugin that narrows the product REST listing through them does not narrow this
-	 * one; only the permission check is reproduced.
+	 * one; only the permission check is reproduced. The fast path does honour
+	 * `wcpos_product_digest_scope_sql`, so a product outside the digest scope is not served.
 	 *
 	 * @param WP_REST_Request $request Original proxy request.
 	 *
@@ -164,6 +165,7 @@ final class Products_Proxy_Behavior extends Scoped_Proxy_Behavior implements Fas
 			// The shared published rule, posts table for both aliases: its variation branch never matches a `product` row.
 			. ' AND ' . Digest_Index::published_product_predicate_sql( $posts, $posts );
 		$sql     = ( new Pos_Visibility() )->apply_to_sql_where( $sql, "{$posts}.ID", Pos_Visibility::CATALOG );
+		$sql    .= Digest_Index::product_scope_sql( "{$posts}.ID", false );
 		$include = wp_parse_id_list( $params['include'] ?? array() );
 		$exclude = wp_parse_id_list( $params['exclude'] ?? array() );
 		if ( array() !== $include ) {

@@ -26,7 +26,7 @@ The client (`wcpos/monorepo`, `next`) calls three namespaces:
 | --- | --- | --- |
 | `wcpos/v2` | **current** | The POS lane. ~375 client references. |
 | `wc/v3` | **current** | Called directly by the client, and proxied to by v2. ~109 references. |
-| `wcpos/v1` | **frozen** | Legacy. Exactly one route is still live: `wcpos/v1/products/variations`, used by the sync census for its `X-WP-Total` head-count. |
+| `wcpos/v1` | **frozen** | Legacy. Only the routes allowlisted in the scanner (`CURRENT_V1_ROUTES`, listed below) are still live. |
 | — | unresolved | The route is assembled at runtime, so it cannot be resolved from literals. Not claimed to be v1 — just unproven. |
 | `wc/store`, `oembed`, `wp/v2` | out of scope | Storefront routes the app does not call. Counted and listed as `storefront`, never gated. A case that builds its own route at runtime stays unresolved. |
 | — | pure unit | Dispatches no REST route; classification is not applicable. |
@@ -38,7 +38,8 @@ entries (a path ending in `/*`) for surfaces where v1 **is** the current lane:
 `wcpos/v1` URL their firmware was configured with, and those URLs cannot be recalled. (Every
 service, print jobs included, also answers under `wcpos/v2` since #1252; the wp-admin
 settings screen speaks `wcpos/v2` for everything, so v1 print-jobs is live for printer
-firmware only.) Subtree entries are for whole live surfaces only; the
+firmware only.) `wcpos/v1/consent` is allowlisted because the wp-admin consent notice
+calls it and `Admin\Consent` registers it on `wcpos/v1` only (it has no v2 route). Subtree entries are for whole live surfaces only; the
 `products/variations` entry stays exact on purpose, because only the collection route is
 live there. Everything else under `wcpos/v1` is a legacy pin.
 

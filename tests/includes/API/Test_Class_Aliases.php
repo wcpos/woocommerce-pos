@@ -53,10 +53,15 @@ class Test_Class_Aliases extends WC_Unit_Test_Case {
 	 */
 	public function test_trait_alias_resolves_for_old_fqcn_consumers(): void {
 		$consumer = new Legacy_Trait_Consumer_Test_Double();
+		$traits   = array_values( class_uses( $consumer ) );
 
-		$this->assertContains(
+		// PHP 8.6 reports the trait as written in the use statement (the old FQCN); earlier versions
+		// resolve the alias. Either way the one name used must resolve to the V1 trait.
+		$this->assertCount( 1, $traits );
+		$this->assertSame(
 			'WCPOS\WooCommercePOS\API\V1\Traits\WCPOS_REST_API',
-			class_uses( $consumer )
+			( new \ReflectionClass( $traits[0] ) )->getName()
 		);
+		$this->assertTrue( method_exists( $consumer, 'wcpos_parse_meta_data' ) );
 	}
 }

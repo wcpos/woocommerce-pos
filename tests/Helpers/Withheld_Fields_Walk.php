@@ -37,6 +37,32 @@ trait Withheld_Fields_Walk {
 	 */
 	protected $ids = array();
 
+	/**
+	 * Contact values of the roadmap 633 customer fixture; any served string containing one is a leak.
+	 *
+	 * @var string[]
+	 */
+	protected static $contact_sentinels = array( 'walk633@example.test', '+61 400 633 633', '+61 400 633 634', '633 Withheld St', 'Unit 633', 'Withheld633' );
+
+	/**
+	 * The roadmap 633 customer fixture's billing address.
+	 *
+	 * @var array<string, string>
+	 */
+	protected static $contact_billing = array(
+		'first_name' => 'Walk',
+		'last_name'  => 'Sixthree',
+		'company'    => 'Withheld633 Pty',
+		'address_1'  => '633 Withheld St',
+		'address_2'  => 'Unit 633',
+		'city'       => 'Sydney',
+		'state'      => 'NSW',
+		'postcode'   => '2000',
+		'country'    => 'AU',
+		'email'      => 'walk633@example.test',
+		'phone'      => '+61 400 633 633',
+	);
+
 	/** Turn COGS on before fixtures are built. */
 	protected function enable_cogs(): void {
 		update_option( 'woocommerce_feature_cost_of_goods_sold_enabled', 'yes' );
@@ -73,6 +99,79 @@ trait Withheld_Fields_Walk {
 		$this->assertFalse( user_can( $user_id, 'view_woocommerce_pos_costs' ) );
 		$this->assertTrue( user_can( $user_id, 'access_woocommerce_pos' ) );
 		return $user_id;
+	}
+
+	/** A cashier whose role lacks view_woocommerce_pos_customer_details. */
+	protected function contact_restricted_cashier(): int {
+		$role = get_role( 'cashier' );
+		$this->assertNotNull( $role );
+		$role->remove_cap( 'view_woocommerce_pos_customer_details' );
+		$user_id = self::factory()->user->create( array( 'role' => 'cashier' ) );
+		$this->assertFalse( user_can( $user_id, 'view_woocommerce_pos_customer_details' ) );
+		$this->assertTrue( user_can( $user_id, 'access_woocommerce_pos' ) );
+		return $user_id;
+	}
+
+	/**
+	 * The roadmap 633 customer, and a paid order of theirs with the same addresses.
+	 * Sets $this->ids['customer'] and $this->ids['order'] (the order's line is the simple product when there is one).
+	 */
+	protected function create_contact_customer(): \WC_Customer {
+		$shipping = array_diff_key( self::$contact_billing, array( 'email' => true ) );
+
+		$shipping['phone'] = '+61 400 633 634';
+		$customer          = new \WC_Customer();
+		$customer->set_username( 'walk633' );
+		$customer->set_password( wp_generate_password() );
+		$customer->set_email( self::$contact_billing['email'] );
+		$customer->set_first_name( 'Walk' );
+		$customer->set_last_name( 'Sixthree' );
+		foreach ( array(
+			'billing'  => self::$contact_billing,
+			'shipping' => $shipping,
+		) as $type => $address ) {
+			foreach ( $address as $key => $value ) {
+				$customer->{"set_{$type}_{$key}"}( $value );
+			}
+		}
+		$customer->save();
+		Pos_Uuid::ensure_uuid( $customer );
+
+		$order = wc_create_order( array( 'customer_id' => $customer->get_id() ) );
+		if ( isset( $this->ids['simple'] ) ) {
+			$order->add_product( wc_get_product( $this->ids['simple'] ), 1 );
+		}
+		$order->set_address( self::$contact_billing, 'billing' );
+		$order->set_address( $shipping, 'shipping' );
+		$order->calculate_totals();
+		$order->payment_complete();
+		Pos_Uuid::ensure_uuid( $order );
+		$this->ids['customer'] = $customer->get_id();
+		$this->ids['order']    = $order->get_id();
+		return $customer;
+	}
+
+	/**
+	 * Every path in $data whose string value contains a contact sentinel.
+	 *
+	 * @param mixed  $data Decoded body.
+	 * @param string $path Path so far.
+	 * @return string[]
+	 */
+	protected function contact_paths( $data, string $path = '' ): array {
+		if ( \is_string( $data ) ) {
+			foreach ( self::$contact_sentinels as $sentinel ) {
+				if ( false !== strpos( $data, $sentinel ) ) {
+					return array( '' === $path ? '/' : $path );
+				}
+			}
+			return array();
+		}
+		$found = array();
+		foreach ( \is_array( $data ) ? $data : array() as $key => $value ) {
+			$found = array_merge( $found, $this->contact_paths( $value, $path . '/' . $key ) );
+		}
+		return $found;
 	}
 
 	/**

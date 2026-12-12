@@ -302,7 +302,7 @@ jobs:
 
             When the experimental PHP minor rotates, the outgoing experimental version becomes the new "current" (most widely deployed GA minor).
 
-            Plugin headers are synced to the pinned stable versions by `sync-tested-up-to.sh`: `Tested up to: ${{ steps.headers.outputs.wp_tested }}`, `WC tested up to: ${{ steps.headers.outputs.wc_tested }}`. This PR's CI run validates against exactly these versions.
+            This PR's CI run validates against the pinned stable versions: WordPress `${{ steps.headers.outputs.wp_tested }}`, WooCommerce `${{ steps.headers.outputs.wc_tested }}`. `sync-tested-up-to.sh` raises the plugin's `Tested up to` and `WC tested up to` headers to these versions and never lowers a header that is already above them.
 
             ### Active Pre-releases (tested automatically as experimental)
             - WordPress RC: ${{ steps.rc.outputs.wp_rc }}

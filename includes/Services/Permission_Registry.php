@@ -13,7 +13,7 @@ final class Permission_Registry {
 	 * Capabilities introduced before this version predate the marker and are handled
 	 * by the per-role snapshot; capabilities introduced at or after it are granted once by the marker.
 	 */
-	public const MARKER_BASELINE = '2.2.0';
+	public const MARKER_BASELINE = '2.1.0';
 
 	/** Rows an administrator always keeps: the Access write never removes their capabilities from that role. */
 	public const ADMINISTRATOR_ROWS = array( 'use_pos', 'manage_settings' );
@@ -28,7 +28,8 @@ final class Permission_Registry {
 	/**
 	 * Get entries without loading translations during activation.
 	 *
-	 * @return array[] Capability, row, group, kind, tier, defaults, introduced and split_from.
+	 * @return array[] Capability, row, group, kind, tier, defaults, introduced, split_from, and an optional
+	 *                 requires: capabilities a role must also hold to receive the marker grant.
 	 */
 	public static function entries(): array {
 		$managers            = array( 'administrator', 'shop_manager' );
@@ -101,7 +102,7 @@ final class Permission_Registry {
 				'kind'       => 'data',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -111,7 +112,7 @@ final class Permission_Registry {
 				'kind'       => 'page',
 				'tier'       => 'till',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -121,7 +122,7 @@ final class Permission_Registry {
 				'kind'       => 'page',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -131,7 +132,7 @@ final class Permission_Registry {
 				'kind'       => 'page',
 				'tier'       => 'till',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -141,7 +142,7 @@ final class Permission_Registry {
 				'kind'       => 'page',
 				'tier'       => 'till',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -151,7 +152,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -161,7 +162,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -171,7 +172,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -181,7 +182,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -191,7 +192,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -201,7 +202,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -211,7 +212,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -221,7 +222,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -231,7 +232,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -241,7 +242,7 @@ final class Permission_Registry {
 				'kind'       => 'scope',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -251,7 +252,7 @@ final class Permission_Registry {
 				'kind'       => 'data',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => null,
 			),
 			array(
@@ -261,7 +262,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => 'edit_products',
 			),
 			array(
@@ -271,7 +272,7 @@ final class Permission_Registry {
 				'kind'       => 'action',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => 'manage_woocommerce_pos_cash',
 			),
 			array(
@@ -281,11 +282,26 @@ final class Permission_Registry {
 				'kind'       => 'data',
 				'tier'       => 'store',
 				'defaults'   => $all,
-				'introduced' => '2.2.0',
+				'introduced' => '2.1.0',
 				'split_from' => 'view_woocommerce_pos_reports',
 			),
 		);
 		array_splice( $entries, $after_wcpos, 0, $data );
+		// WooCommerce checks edit_product_terms for a category create or edit, so the row's split follows its read cap.
+		$after_terms = 1 + (int) array_search( 'manage_product_terms', array_column( $entries, 'capability' ), true );
+		$terms_edit  = array(
+			'capability' => 'edit_product_terms',
+			'row'        => 'manage_categories',
+			'group'      => 'products',
+			'kind'       => 'action',
+			'tier'       => 'store',
+			'defaults'   => $cashier,
+			'introduced' => '2.1.0',
+			'split_from' => 'manage_product_terms',
+			// A WooCommerce capability: a non-POS role keeps its own category setup.
+			'requires'   => array( 'access_woocommerce_pos' ),
+		);
+		array_splice( $entries, $after_terms, 0, array( $terms_edit ) );
 		return array_merge( $entries, self::$test_entries );
 	}
 

@@ -216,7 +216,7 @@ abstract class WCPOS_REST_Unit_Test_Case extends WC_REST_Unit_Test_Case {
 	public function get_reflected_property_value( $property_name ) {
 		$reflection = new ReflectionClass( $this->endpoint );
 		$property   = $reflection->getProperty( $property_name );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 
 		return $property->getValue( $this->endpoint );
 	}

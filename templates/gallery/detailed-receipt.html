@@ -226,9 +226,14 @@ inline styles on the wrapping element.
 		<div style="font-size: 13px;">
 			<div style="font-size: 10px; letter-spacing: 0.12em; color: #6b7280; text-transform: uppercase; margin-bottom: 8px;">{{i18n.subtotal}}</div>
 			<div style="display: flex; justify-content: space-between; padding: 2px 0;"><span style="color: #6b7280;">{{i18n.subtotal_excl_tax}}</span><span style="font-variant-numeric: tabular-nums;">{{totals.subtotal_excl_display}}</span></div>
+			{{^totals.stored_value}}
 			{{#totals.discount_total_incl}}
 			<div style="display: flex; justify-content: space-between; padding: 2px 0; color: #15803d;"><span>{{i18n.discount}}</span><span style="font-variant-numeric: tabular-nums;">-{{totals.discount_total_incl_display}}</span></div>
 			{{/totals.discount_total_incl}}
+			{{/totals.stored_value}}
+			{{#totals.stored_value.discount_total_incl}}
+			<div style="display: flex; justify-content: space-between; padding: 2px 0; color: #15803d;"><span>{{i18n.discount}}</span><span style="font-variant-numeric: tabular-nums;">-{{totals.stored_value.discount_total_incl_display}}</span></div>
+			{{/totals.stored_value.discount_total_incl}}
 			{{#totals.tax_total}}
 			<div style="border-top: 1px solid #e5e7eb; margin: 8px 0;"></div>
 			<div style="display: flex; justify-content: space-between; padding: 2px 0;"><span style="color: #6b7280;">{{i18n.total_excl}}</span><span style="font-variant-numeric: tabular-nums;">{{totals.total_excl_display}}</span></div>

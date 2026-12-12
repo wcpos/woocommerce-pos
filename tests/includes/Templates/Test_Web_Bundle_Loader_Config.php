@@ -137,13 +137,15 @@ class Test_Web_Bundle_Loader_Config extends WP_UnitTestCase {
 	}
 
 	public function footer_refs(): array {
+		// The default bundle ref is the plugin's major.minor; development mode serves it from localhost.
+		$default_ref = implode( '.', \array_slice( explode( '.', \WCPOS\WooCommercePOS\VERSION ), 0, 2 ) );
 		return array(
 			array( 'next', false, 'next', 'https://cdn.jsdelivr.net/gh/wcpos/web-bundle@next/build', true ),
 			array( '2.0', false, '2.0', 'https://cdn.jsdelivr.net/gh/wcpos/web-bundle@2.0/build', true ),
 			array( 'abc1234', false, null, 'https://cdn.jsdelivr.net/gh/wcpos/web-bundle@abc1234/build', true ),
 			array( 'v2.0.0', false, null, 'https://cdn.jsdelivr.net/gh/wcpos/web-bundle@v2.0.0/build', true ),
 			array( 'https://preview.test/build/', false, null, 'https://preview.test/build', false ),
-			array( '2.0', true, '2.0', 'http://localhost:4567/build', false ),
+			array( $default_ref, true, $default_ref, 'http://localhost:4567/build', false ),
 			array( 'next', true, 'next', 'https://cdn.jsdelivr.net/gh/wcpos/web-bundle@next/build', true ),
 		);
 	}

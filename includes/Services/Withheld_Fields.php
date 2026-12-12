@@ -26,7 +26,54 @@ final class Withheld_Fields {
 	);
 
 	/**
+	 * The permission that guards customer contact details (roadmap#633). Unlike cost, its keys
+	 * are shape-scoped: `email`, `phone` and `address_1` also sit on cashier, store and settings
+	 * records, which a flat MAP entry would strip.
+	 */
+	private const CUSTOMER_DETAILS = 'view_woocommerce_pos_customer_details';
+
+	/**
+	 * Objects whose contact keys the permission guards (roadmap#633): an order's or customer's
+	 * addresses, and the receipt data's `customer.*_address`.
+	 */
+	private const ADDRESS_PARENTS = array( 'billing', 'shipping', 'billing_address', 'shipping_address' );
+
+	/**
+	 * Contact keys withheld inside an address parent (roadmap#633). The names and `city`, `state`,
+	 * `postcode` and `country` stay: the till taxes a named sale by them (MAP §1.4). A front-desk
+	 * ruling on the list changes this constant only.
+	 */
+	private const CUSTOMER_DETAIL_KEYS = array( 'email', 'phone', 'company', 'address_1', 'address_2' );
+
+	/**
+	 * Entry for a customer record's top-level `email`: an `email` in an object that also has a
+	 * `billing` key, which only a customer record has (roadmap#633).
+	 */
+	private const CUSTOMER_EMAIL = 'billing+email';
+
+	/**
+	 * Order meta that copies the whole address, email and phone included (roadmap#633): HPOS
+	 * serves the search indexes in `meta_data`, where the scoped entries do not reach.
+	 */
+	private const CUSTOMER_DETAIL_META = array( '_billing_address_index', '_shipping_address_index' );
+
+	/**
+	 * WP_User_Query var that marks a /wp/v2/users query run for a user whose email is withheld
+	 * from the requester (#2980), so the search-column filter touches that query only.
+	 */
+	private const NO_EMAIL_QUERY = 'wcpos_withhold_user_email';
+
+	/**
+	 * Columns a /wp/v2/users search uses when withholding leaves none: core's REST columns
+	 * without user_email (a term with `@` searches the email column alone).
+	 */
+	private const NON_EMAIL_SEARCH_COLUMNS = array( 'ID', 'user_login', 'user_nicename', 'display_name' );
+
+	/**
 	 * Keys withheld from a user. User 0 lacks every permission (fail closed).
+	 *
+	 * Flat entries name a key anywhere. Customer-detail entries are scoped: `parent.key` names a
+	 * key inside an address parent, and `billing+email` a top-level customer email.
 	 *
 	 * @param int $user_id User id.
 	 * @return string[]
@@ -37,6 +84,15 @@ final class Withheld_Fields {
 			if ( $user_id <= 0 || ! user_can( $user_id, $permission ) ) {
 				$withheld = array_merge( $withheld, $keys );
 			}
+		}
+		if ( $user_id <= 0 || ! user_can( $user_id, self::CUSTOMER_DETAILS ) ) {
+			foreach ( self::ADDRESS_PARENTS as $parent ) {
+				foreach ( self::CUSTOMER_DETAIL_KEYS as $key ) {
+					$withheld[] = $parent . '.' . $key;
+				}
+			}
+			$withheld[] = self::CUSTOMER_EMAIL;
+			$withheld   = array_merge( $withheld, self::CUSTOMER_DETAIL_META );
 		}
 		return $withheld;
 	}
@@ -142,14 +198,23 @@ final class Withheld_Fields {
 		if ( ! $request instanceof WP_REST_Request || ! self::applies_to( $request ) ) {
 			return $response;
 		}
+		// The /wp/v2/users hooks run inside the callback, so they are added here, before it; each
+		// checks its own request or query.
+		if ( self::withholds_user_email( $request ) && ! has_filter( 'rest_user_query', array( self::class, 'filter_user_query' ) ) ) {
+			add_filter( 'rest_prepare_user', array( self::class, 'filter_user' ), 999, 3 );
+			add_filter( 'rest_user_query', array( self::class, 'filter_user_query' ), 999, 2 );
+			add_filter( 'user_search_columns', array( self::class, 'filter_user_search_columns' ), PHP_INT_MAX, 3 );
+		}
 		$withheld = array_flip( self::withheld_for( get_current_user_id() ) );
 		if ( array() === $withheld ) {
 			return $response;
 		}
+		// A scoped (customer-detail) key is dropped only when empty, so it cannot wipe the stored
+		// value; a typed value is kept, so the cashier can enter details they cannot read back.
 		$json = $request->get_json_params();
 		if ( \is_array( $json ) ) {
 			$removed  = false;
-			$stripped = self::remove( $json, $withheld, $removed );
+			$stripped = self::remove( $json, $withheld, $removed, true );
 			foreach ( $removed ? $json : array() as $key => $value ) {
 				if ( ! array_key_exists( $key, $stripped ) ) {
 					unset( $request[ $key ] );
@@ -165,7 +230,7 @@ final class Withheld_Fields {
 		);
 		foreach ( $sources as $get => $set ) {
 			$removed  = false;
-			$stripped = self::remove( $request->$get(), $withheld, $removed );
+			$stripped = self::remove( $request->$get(), $withheld, $removed, true );
 			if ( $removed ) {
 				$request->$set( $stripped );
 			}
@@ -174,28 +239,105 @@ final class Withheld_Fields {
 	}
 
 	/**
-	 * Remove withheld keys from arrays and plain objects.
+	 * Whether /wp/v2/users withholds other users' email from this request (#2980): a POS-token
+	 * request from a user without the customer-details permission. Cookie, application-password
+	 * and other auth keep core's behaviour.
 	 *
-	 * @param mixed $data     Node.
-	 * @param array $withheld Withheld keys, flipped.
-	 * @param bool  $removed  Set true when anything was removed.
+	 * @param WP_REST_Request $request Request.
+	 */
+	private static function withholds_user_email( WP_REST_Request $request ): bool {
+		return self::applies_to( $request ) && ! user_can( get_current_user_id(), self::CUSTOMER_DETAILS );
+	}
+
+	/**
+	 * Drop another user's `email` from a /wp/v2/users record, in every context. The user's own
+	 * email stays.
+	 *
+	 * @param mixed $response Prepared user.
+	 * @param mixed $user     User.
+	 * @param mixed $request  Request.
 	 * @return mixed
 	 */
-	private static function remove( $data, array $withheld, bool &$removed ) {
+	public static function filter_user( $response, $user, $request ) {
+		if ( ! $response instanceof \WP_REST_Response || ! $user instanceof \WP_User || ! $request instanceof WP_REST_Request
+			|| get_current_user_id() === (int) $user->ID || ! self::withholds_user_email( $request ) ) {
+			return $response;
+		}
+		$data = $response->get_data();
+		if ( \is_array( $data ) && array_key_exists( 'email', $data ) ) {
+			unset( $data['email'] );
+			$response->set_data( $data );
+		}
+		return $response;
+	}
+
+	/**
+	 * Mark a /wp/v2/users query whose email is withheld, and ignore `orderby=email`, an ordering
+	 * oracle: the query falls back to the route's default order, by name.
+	 *
+	 * @param mixed $args    WP_User_Query args.
+	 * @param mixed $request Request.
+	 * @return mixed
+	 */
+	public static function filter_user_query( $args, $request ) {
+		if ( ! \is_array( $args ) || ! $request instanceof WP_REST_Request || ! self::withholds_user_email( $request ) ) {
+			return $args;
+		}
+		$args[ self::NO_EMAIL_QUERY ] = true;
+		if ( \is_string( $args['orderby'] ?? null ) && \in_array( strtolower( $args['orderby'] ), array( 'email', 'user_email' ), true ) ) {
+			$args['orderby'] = 'display_name';
+		}
+		return $args;
+	}
+
+	/**
+	 * Take user_email out of a marked query's search, so a term cannot match by email.
+	 *
+	 * @param mixed  $columns Search columns.
+	 * @param string $search  Search term.
+	 * @param mixed  $query   WP_User_Query.
+	 * @return mixed
+	 */
+	public static function filter_user_search_columns( $columns, $search, $query ) {
+		if ( ! \is_array( $columns ) || ! $query instanceof \WP_User_Query || true !== $query->get( self::NO_EMAIL_QUERY ) ) {
+			return $columns;
+		}
+		$columns = array_values( array_diff( $columns, array( 'user_email' ) ) );
+		return array() === $columns ? self::NON_EMAIL_SEARCH_COLUMNS : $columns;
+	}
+
+	/**
+	 * Remove withheld keys from arrays and plain objects.
+	 *
+	 * @param mixed  $data       Node.
+	 * @param array  $withheld   Withheld keys, flipped.
+	 * @param bool   $removed    Set true when anything was removed.
+	 * @param bool   $empty_only True on a request: a scoped key is removed only when '' or null.
+	 * @param string $parent     Key the node sits under.
+	 * @return mixed
+	 */
+	private static function remove( $data, array $withheld, bool &$removed, bool $empty_only = false, string $parent = '' ) {
 		if ( ! \is_array( $data ) && ! $data instanceof stdClass ) {
 			return $data;
 		}
 		$is_object = $data instanceof stdClass;
 		$out       = $is_object ? new stdClass() : array();
-		foreach ( (array) $data as $key => $value ) {
+		$nodes     = (array) $data;
+		$customer  = isset( $withheld[ self::CUSTOMER_EMAIL ] ) && array_key_exists( 'billing', $nodes );
+		foreach ( $nodes as $key => $value ) {
 			if ( \is_string( $key ) && isset( $withheld[ $key ] ) ) {
+				$removed = true;
+				continue;
+			}
+			$scoped = isset( $withheld[ $parent . '.' . $key ] ) || ( $customer && 'email' === $key );
+			if ( $scoped && ( ! $empty_only || '' === $value || null === $value ) ) {
 				$removed = true;
 				continue;
 			}
 			if ( 'meta_data' === $key && \is_array( $value ) ) {
 				$value = self::remove_meta( $value, $withheld, $removed );
 			}
-			$value = self::remove( $value, $withheld, $removed );
+			$value = self::remove( $value, $withheld, $removed, $empty_only, (string) $key );
 			if ( $is_object ) {
 				$out->$key = $value;
 			} else {

@@ -18,6 +18,7 @@ namespace WCPOS\WooCommercePOS\Tests;
 use WP_UnitTestCase;
 use WCPOS\WooCommercePOS\Activator;
 use WCPOS\WooCommercePOS\Services\Analytics_Profile;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Font_Pack_Loader;
 use WCPOS\WooCommercePOS\Sync\Health;
 
@@ -253,6 +254,36 @@ class Test_Uninstall extends WP_UnitTestCase {
 			$this->assertSame( array( 'token' ), get_user_meta( $user_id, '_woocommerce_pos_refresh_tokens', true ), 'Refresh tokens stay while Pro is installed' );
 			foreach ( array( '_woocommerce_pos_last_access', '_wcpos_logs_last_viewed', 'wcpos_last_store_id' ) as $key ) {
 				$this->assertSame( '', get_user_meta( $user_id, $key, true ), "{$key} should still be deleted" );
+			}
+		} finally {
+			remove_all_filters( 'wcpos_uninstall_pro_installed' );
+		}
+	}
+
+	/**
+	 * The cashier PIN record, its failure count and its disabled mark are POS user meta, so the
+	 * network cleanup removes them whether or not Pro is installed.
+	 */
+	public function test_uninstall_network_removes_cashier_pin_meta_with_and_without_pro(): void {
+		// Arrange.
+		$user_id = $this->factory()->user->create();
+		$keys    = array( Cashier_Pin::META_KEY, Cashier_Pin::FAILURES_META_KEY, Cashier_Pin::DISABLED_META_KEY );
+
+		try {
+			foreach ( array( false, true ) as $pro_installed ) {
+				foreach ( $keys as $key ) {
+					add_user_meta( $user_id, $key, 'x' );
+				}
+				$this->pin_pro_installed( $pro_installed );
+
+				// Act.
+				woocommerce_pos_uninstall_network();
+				wp_cache_flush();
+
+				// Assert.
+				foreach ( $keys as $key ) {
+					$this->assertSame( '', get_user_meta( $user_id, $key, true ), $key . ( $pro_installed ? ' with Pro' : ' without Pro' ) );
+				}
 			}
 		} finally {
 			remove_all_filters( 'wcpos_uninstall_pro_installed' );

@@ -228,7 +228,7 @@ class Test_Deactivator extends WP_UnitTestCase {
 		$activator  = new Activator();
 		$reflection = new \ReflectionClass( $activator );
 		$method     = $reflection->getMethod( 'single_activate' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		$method->invoke( $activator );
 	}
 
@@ -239,7 +239,7 @@ class Test_Deactivator extends WP_UnitTestCase {
 		$deactivator = new Deactivator();
 		$reflection  = new \ReflectionClass( $deactivator );
 		$method      = $reflection->getMethod( 'single_deactivate' );
-		$method->setAccessible( true );
+		wcpos_tests_reflection_access( $method );
 		$method->invoke( $deactivator );
 	}
 }

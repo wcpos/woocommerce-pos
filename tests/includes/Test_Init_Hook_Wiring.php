@@ -287,6 +287,9 @@ class Test_Init_Hook_Wiring extends WC_Unit_Test_Case {
 			'woocommerce_rest_pre_insert_product_variation_object'  => array( 5 ),
 			'woocommerce_untrash_order'                             => array( 10 ),
 			'woocommerce_update_coupon'                             => array( 10 ),
+			'map_meta_cap'                                          => array( PHP_INT_MAX ),
+			'user_has_cap'                                          => array( PHP_INT_MAX ),
+			'wp_login'                                              => array( 10 ),
 			'wp_logout'                                             => array( 10 ),
 		);
 		ksort( $expected );
@@ -802,7 +805,7 @@ class Test_Init_Hook_Wiring extends WC_Unit_Test_Case {
 	 */
 	private static function static_property( array $target ): ReflectionProperty {
 		$property = new ReflectionProperty( $target[0], $target[1] );
-		$property->setAccessible( true );
+		wcpos_tests_reflection_access( $property );
 
 		return $property;
 	}
