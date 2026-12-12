@@ -2706,18 +2706,21 @@ class Test_Selling_Guard_Codex_Findings extends Sync_REST_Store_Test_Case {
 		$product_a                  = $this->product();
 		list( $order_id, $item_id ) = $this->open_sale( $product_a, 3 );
 		$variation                  = $this->variation();
-		$price                      = (string) $variation->get_price();
-		$extra                      = array(
+		$variation->set_regular_price( '7' );
+		$variation->set_price( '7' );
+		$variation->save();
+		$extra = array(
 			'product_id'   => 0,
 			'variation_id' => $variation->get_id(),
 		);
-		$line                       = $this->g1_line( $variation, $price, 3, wc_format_decimal( 3 * (float) $price, 2 ), null, $extra );
+		$line  = $this->g1_line( $variation, '7', 3, '21.00', null, $extra );
 		$this->deny( Selling_Guard::DISCOUNTS );
 		$this->deny( Selling_Guard::PRICES );
 
 		$response = $this->push_line( $order_id, 'line_items', array( 'id' => $item_id ) + $line );
 
 		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertContains( $this->refusal( Selling_Guard::DISCOUNTS ), $response->get_data()['refused'] ?? array() );
 		$items = wc_get_order( $order_id )->get_items();
 		$this->assertCount( 1, $items );
 		$item = reset( $items );
