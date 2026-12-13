@@ -360,6 +360,25 @@ final class Selling_Guard {
 	}
 
 	/**
+	 * The product wc/v3 binds a pushed line item to (get_product_id(), then wc_get_product()), or null when
+	 * none resolves. A forwarded `sku` takes precedence, including the non-resolving sentinel on misc lines.
+	 * Without a sku, wc/v3 uses the integer variation id when nonzero, otherwise the integer product id.
+	 *
+	 * @param array $line Pushed line item.
+	 */
+	private static function bound_product( array $line ): ?\WC_Product {
+		if ( ! empty( $line['sku'] ) && is_string( $line['sku'] ) ) {
+			$id = wc_get_product_id_by_sku( $line['sku'] );
+		} else {
+			$product_id   = is_numeric( $line['product_id'] ?? null ) ? (int) $line['product_id'] : 0;
+			$variation_id = is_numeric( $line['variation_id'] ?? null ) ? (int) $line['variation_id'] : 0;
+			$id           = ! empty( $variation_id ) ? $variation_id : $product_id;
+		}
+		$product = $id ? wc_get_product( $id ) : null;
+		return $product instanceof \WC_Product ? $product : null;
+	}
+
+	/**
 	 * A pushed line item as the judges see it, or null for a removal marker or a line with no product id.
 	 * A stored line rebound to another product that resolves is seen as a new line of that product; `rebound` keeps the stored id.
 	 *
@@ -367,7 +386,7 @@ final class Selling_Guard {
 	 * @param mixed          $line   Pushed line item.
 	 * @param int            $store  The store the sale is made at (store_id()).
 	 * @param Tax_State|null $state  The sale's tax state.
-	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, pos_at: array<int|string>, push: ?array, kept: ?array, store: int, state: ?Tax_State}|null
+	 * @return array{item: ?\WC_Order_Item_Product, pid: int, vid: int, rebound: int, qty: int|float|null, pos_at: array<int|string>, push: ?array, kept: ?array, store: int, state: ?Tax_State}|null
 	 */
 	private static function line_view( ?\WC_Order $stored, $line, int $store, ?Tax_State $state = null ): ?array {
 		if ( ! is_array( $line ) || self::is_removal( 'line_items', $line ) ) {
@@ -375,21 +394,23 @@ final class Selling_Guard {
 		}
 		$item = self::stored_item( $stored, $line, \WC_Order_Item_Product::class );
 		$item = $item instanceof \WC_Order_Item_Product ? $item : null;
-		$pid  = is_numeric( $line['product_id'] ?? null ) ? (int) $line['product_id'] : ( $item ? (int) $item->get_product_id() : null );
-		$vid  = is_numeric( $line['variation_id'] ?? null ) ? (int) $line['variation_id'] : ( $item ? (int) $item->get_variation_id() : 0 );
-		// wc/v3 resolves a new line that names only a variation to the variation's parent product.
-		$variation = null === $pid && $vid > 0 ? wc_get_product( $vid ) : null;
-		$pid       = $variation instanceof \WC_Product_Variation ? (int) $variation->get_parent_id() : $pid;
-		$was       = $item ? $item->get_id() : 0;
-		if ( $item && ( $pid !== (int) $item->get_product_id() || $vid !== (int) $item->get_variation_id() ) ) {
-			// wc/v3 rebinds a stored line only to a product that resolves (the variation, else the product), so a pushed
-			// id of a deleted product leaves the item as stored: WooCommerce zeroes its `_product_id`, the app's copy does not.
-			$named = $vid > 0 ? $vid : (int) $pid;
-			if ( $named > 0 && wc_get_product( $named ) instanceof \WC_Product ) {
+		$qty  = $item ? $item->get_quantity() : null;
+		$was  = $item ? $item->get_id() : 0;
+
+		$product = self::bound_product( $line );
+		if ( $product ) {
+			$pid = $product->is_type( 'variation' ) ? (int) $product->get_parent_id() : (int) $product->get_id();
+			$vid = $product->is_type( 'variation' ) ? (int) $product->get_id() : 0;
+			if ( $item && ( $pid !== (int) $item->get_product_id() || $vid !== (int) $item->get_variation_id() ) ) {
 				$item = null;
-			} else {
-				list( $pid, $vid ) = array( (int) $item->get_product_id(), (int) $item->get_variation_id() );
 			}
+		} elseif ( $item ) {
+			// A deleted product does not resolve, so wc/v3 leaves the item as stored.
+			$pid = (int) $item->get_product_id();
+			$vid = (int) $item->get_variation_id();
+		} else {
+			$pid = is_numeric( $line['product_id'] ?? null ) ? (int) $line['product_id'] : null;
+			$vid = is_numeric( $line['variation_id'] ?? null ) ? (int) $line['variation_id'] : 0;
 		}
 		$kept = $item ? current( array_filter( $item->get_meta_data(), static fn( $meta ) => self::POS_DATA === $meta->key ) ) : false;
 		$view = array(
@@ -397,6 +418,7 @@ final class Selling_Guard {
 			'pid'     => $pid,
 			'vid'     => $vid,
 			'rebound' => $item ? 0 : $was,
+			'qty'     => $qty,
 			'pos_at'  => array(),
 			'push'    => null,
 			'kept'    => $kept ? Meta_Normalizer::decode_to_array( $kept->value ) : null,
@@ -557,8 +579,8 @@ final class Selling_Guard {
 		$state = $view['state'];
 		$rp    = max( $state->dp() + 2, 6 );
 		$item  = $view['item'];
-		// An omitted quantity on a stored line is the stored one, as quantities() reads it (wc/v3 keeps it); on a new line WooCommerce's 1.
-		$qty   = self::qty( $line['quantity'] ?? ( null !== $item ? $item->get_quantity() : null ) );
+		// wc/v3 keeps an omitted quantity on a stored line, including a rebound; on a new line it uses 1.
+		$qty   = self::qty( $line['quantity'] ?? $view['qty'] );
 		$model = array_combine( array( 'rp', 'tol', 'pick', 'floor', 'qty', 'strict', 'refuse', 'held' ), array( $rp, 1.0, false, false, (float) $qty, false, false, array() ) );
 		if ( null !== $item ) {
 			list( $q_s, $q_p ) = self::quantities( $view, $line );
@@ -791,7 +813,8 @@ final class Selling_Guard {
 	 * Put a line's price back: pos_data to the reference with $set merged in (dropped on a stored line with no
 	 * reference), the money to the stored line's at the pushed quantity, or on a new line to the reference price
 	 * (ex tax, as wc/v3 prices the catalogue, so a per-store price is not lost to it; none without a reference);
-	 * a rebound loses its id, so wc/v3 creates it as a line of the new product (remove_rebound() drops the stored one).
+	 * a rebound loses its id, so wc/v3 creates it as a line of the new product (remove_rebound() drops the stored one),
+	 * with its stored quantity supplied when omitted so wc/v3 does not create it at 1.
 	 *
 	 * @param array      $line Pushed line.
 	 * @param array      $view Line view.
@@ -802,8 +825,11 @@ final class Selling_Guard {
 		unset( $line['subtotal'], $line['total'] );
 		if ( $view['rebound'] ) {
 			unset( $line['id'] );
+			if ( ! isset( $line['quantity'] ) ) {
+				$line['quantity'] = $view['qty'];
+			}
 		}
-		list( $stored_qty, $qty ) = null !== $view['item'] ? self::quantities( $view, $line ) : array( null, self::qty( $line['quantity'] ?? null ) );
+		list( $stored_qty, $qty ) = null !== $view['item'] ? self::quantities( $view, $line ) : array( null, self::qty( $line['quantity'] ?? $view['qty'] ) );
 		if ( null !== $view['item'] && ( $qty === $stored_qty || null === $ref ) ) {
 			// At another quantity with no reference to price it at, line_model()'s anchored candidate: the stored per-unit net × the quantity.
 			$rp = max( $view['state']->dp() + 2, 6 );
