@@ -216,6 +216,7 @@ class Sessions_Controller extends \WP_REST_Controller {
 			$detail = array(
 				'movements' => $movements,
 				'sales_count' => $figures->sales_count(),
+				'sale_order_ids' => $figures->sale_order_ids(),
 				'order_ids' => $figures->order_ids(),
 				// Keep the plain ID list for one release alongside the versioned rows.
 				'ledger_row_ids' => $figures->ledger_row_ids(),

@@ -998,6 +998,7 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 			$this->assertNotEmpty( $data['refunds'][0]['allocation_version'] );
 			$this->assertSame( array( $movement_id ), array_column( $data['movements'], 'id' ) );
 			$this->assertSame( 2, $data['sales_count'] );
+			$this->assertEqualsCanonicalizing( $order_ids, $data['sale_order_ids'] );
 			if ( $can_report ) {
 				$this->assertSame(
 					array(
@@ -1320,7 +1321,7 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 	private const MOVEMENT_KEYS = array( 'id', 'session_id', 'type', 'amount', 'reason', 'actor', 'voids', 'voided_by', 'created_at_gmt' );
 
 	/** Keys the detail adds to its session row for every caller. */
-	private const DETAIL_KEYS = array( 'movements', 'sales_count', 'order_ids', 'ledger_row_ids', 'ledger_rows', 'refund_ids', 'refunds', 'as_of_gmt' );
+	private const DETAIL_KEYS = array( 'movements', 'sales_count', 'sale_order_ids', 'order_ids', 'ledger_row_ids', 'ledger_rows', 'refund_ids', 'refunds', 'as_of_gmt' );
 
 	/** Figures a blind count withholds from a session or movement row. */
 	private const BLIND_KEYS = array( 'counted_float', 'expected_float', 'opening_variance', 'approved_expected', 'amount', 'reason' );
