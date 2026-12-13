@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-12T13:43:06+00:00\n"
+"POT-Creation-Date: 2026-12-13T06:25:10+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -5459,37 +5459,37 @@ msgid "You are not allowed to change an order's status."
 msgstr ""
 
 #. translators: %s: the pushed field, e.g. line_items[0].subtotal
-#: includes/Services/Selling_Guard.php:730
+#: includes/Services/Selling_Guard.php:752
 #, php-format
 msgid "The value of %s is not a plain decimal number."
 msgstr ""
 
-#: includes/Services/Selling_Guard.php:746
+#: includes/Services/Selling_Guard.php:768
 msgid "Quantities below 0.001 can only be changed by someone with the Discounts and Prices permissions."
 msgstr ""
 
-#: includes/Services/Selling_Guard.php:748
+#: includes/Services/Selling_Guard.php:770
 msgid "The tax rate for this sale changed after this item was added, so its price would change with the quantity. Remove the item and add it again, or ask someone with the Discounts or Prices permission to make this change."
 msgstr ""
 
-#: includes/Services/Selling_Guard.php:901
-#: includes/Services/Selling_Guard.php:999
+#: includes/Services/Selling_Guard.php:927
+#: includes/Services/Selling_Guard.php:1025
 msgid "You are not allowed to give discounts."
 msgstr ""
 
-#: includes/Services/Selling_Guard.php:902
+#: includes/Services/Selling_Guard.php:928
 msgid "You are not allowed to change prices."
 msgstr ""
 
-#: includes/Services/Selling_Guard.php:903
+#: includes/Services/Selling_Guard.php:929
 msgid "You are not allowed to add custom items, fees or shipping."
 msgstr ""
 
-#: includes/Services/Selling_Guard.php:904
+#: includes/Services/Selling_Guard.php:930
 msgid "You are not allowed to change tax."
 msgstr ""
 
-#: includes/Services/Selling_Guard.php:1000
+#: includes/Services/Selling_Guard.php:1026
 msgid "You are not allowed to apply coupons."
 msgstr ""
 
