@@ -65,8 +65,9 @@ class Order_Notes {
 				'type'     => 'internal',
 			)
 		);
+		$normalized_text = html_entity_decode( wp_strip_all_tags( $text ), ENT_QUOTES, 'UTF-8' );
 		foreach ( $notes as $note ) {
-			if ( html_entity_decode( wp_strip_all_tags( $note->content ), ENT_QUOTES, 'UTF-8' ) === $text ) {
+			if ( html_entity_decode( wp_strip_all_tags( $note->content ), ENT_QUOTES, 'UTF-8' ) === $normalized_text ) {
 				return null;
 			}
 		}

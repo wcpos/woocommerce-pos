@@ -2267,4 +2267,24 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$notes = wc_get_order_notes( array( 'order_id' => $order_id ) );
 		$this->assertCount( 0, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
 	}
+
+	public function test_selling_price_correction_repeat_push_with_entity_in_cashier_name_adds_no_second_note(): void {
+		$user_id = get_current_user_id();
+		wp_update_user( array( 'ID' => $user_id, 'display_name' => 'Tom & Jerry' ) );
+		$this->assertSame( 'Tom &amp; Jerry', get_userdata( $user_id )->display_name );
+		$order_id = $this->make_pos_order( 'pos-open', 1, '12', '12' );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$payload  = array( 'line_items' => array( $this->pos_line( $item_id, '11', '12', 1 ) ) );
+		$this->deny( self::DISCOUNTS );
+
+		$first  = $this->push_update( $order_id, $payload );
+		$second = $this->push_update( $order_id, $payload );
+		$third  = $this->push_update( $order_id, $payload );
+
+		$this->assertSame( 200, $first->get_status() );
+		$this->assertSame( 200, $second->get_status() );
+		$this->assertSame( 200, $third->get_status() );
+		$notes = wc_get_order_notes( array( 'order_id' => $order_id ) );
+		$this->assertCount( 1, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
+	}
 }
