@@ -86,7 +86,7 @@ class Received {
 			$order = \wc_get_order( $this->order_id );
 
 			if ( ! $order ) {
-				wp_die( esc_html__( 'Sorry, this order is invalid.', 'woocommerce-pos' ) );
+				wp_die( esc_html__( 'Sorry, this order is invalid.', 'woocommerce-pos' ), '', array( 'response' => 404 ) );
 			}
 
 			// Verify order key to prevent unauthenticated access.
