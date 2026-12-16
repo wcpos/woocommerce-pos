@@ -14,6 +14,8 @@ return array(
 	'get_user_meta',
 	'get_woocommerce_currencies',
 	'get_woocommerce_currency_symbol',
+	'header',
+	'headers_sent',
 	'is_multisite',
 	'usleep',
 	'wc_get_price_excluding_tax',

@@ -90,6 +90,14 @@ class Receipt {
 	 * @return void
 	 */
 	public function get_template(): void {
+		// The POS reads this page cross-origin to preview and print it (the hosted web app), so it
+		// answers every origin like the plugin's other POS-facing responses ({@see Rest_Cors},
+		// {@see Init::send_headers()}). `*` admits no credentialed read: a page gated on the
+		// cookie (closure documents, previews) stays unreadable to another origin.
+		if ( ! headers_sent() ) {
+			header( 'Access-Control-Allow-Origin: *' );
+		}
+
 		try {
 			// Closure selectors are orderless; authorise them before the order-key gate.
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Document access is capability checked.
@@ -102,10 +110,10 @@ class Receipt {
 			$receipt_data = $orderless ? $this->resolve_document_payload( $order, 'live' ) : null;
 
 			// Validate order key for security. Missing orders share the permission
-			// message so unauthenticated requests cannot enumerate order IDs.
+			// message and status so unauthenticated requests cannot enumerate order IDs.
 			$order_key = isset( $_GET['key'] ) ? sanitize_text_field( wp_unslash( $_GET['key'] ) ) : '';
 			if ( ! $orderless && ( ! $order || empty( $order_key ) || ! hash_equals( $order->get_order_key(), $order_key ) ) ) {
-				wp_die( esc_html__( 'You do not have permission to view this receipt.', 'woocommerce-pos' ) );
+				wp_die( esc_html__( 'You do not have permission to view this receipt.', 'woocommerce-pos' ), '', array( 'response' => 403 ) );
 			}
 
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
