@@ -30,8 +30,8 @@ const DEFAULT_QUICK_DISCOUNTS = [5, 10, 15];
 /** The Lock the till values the server accepts, in the order the merchant reads them. */
 const LOCK_AFTER_VALUES = ['never', 'after_sale', '1', '5', '15', '30'] as const;
 
-/** The server keeps at most three quick discount keys. */
-const QUICK_DISCOUNT_SLOTS = 3;
+/** The server keeps at most eight quick discount keys. */
+const QUICK_DISCOUNT_SLOTS = 8;
 
 /**
  * Rounds to 2 decimals. Going through 12 significant digits first keeps 12.345 at 12.35,
@@ -80,7 +80,9 @@ function QuickDiscounts({ stored }: { stored: number[] }) {
 		setInvalid(bad);
 		if (bad.length > 0) return;
 
-		const list = filled.map(({ value }) => roundToCents(Number(value)));
+		const rounded = filled.map(({ value }) => roundToCents(Number(value)));
+		const list = Array.from(new Set(rounded)).sort((left, right) => left - right);
+		setInputs(toInputs(list.join(',')));
 		if (list.join(',') !== storedKey) {
 			listSaveInFlight.current = true;
 			mutate(
@@ -97,7 +99,7 @@ function QuickDiscounts({ stored }: { stored: number[] }) {
 
 	return (
 		<>
-			<div className="wcpos:flex wcpos:items-center wcpos:gap-3">
+			<div className="wcpos:flex wcpos:flex-wrap wcpos:items-center wcpos:gap-3">
 				{inputs.map((value, index) => (
 					<div key={index} className="wcpos:flex wcpos:items-center wcpos:gap-1">
 						<div className="wcpos:w-14">

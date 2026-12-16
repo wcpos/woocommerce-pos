@@ -14,6 +14,9 @@ use WCPOS\WooCommercePOS\Services\Cashier_Pin;
  * checkout-page asset dequeues, and the store-wide till settings and locks.
  */
 class Checkout_Section extends Abstract_Section {
+	/** The most quick discount keys a store keeps; the app's keypad and wire reader use the same limit. */
+	public const MAX_QUICK_DISCOUNTS = 8;
+
 	/**
 	 * Section id.
 	 */
@@ -163,14 +166,15 @@ class Checkout_Section extends Abstract_Section {
 			$settings['prevent_overselling'] = rest_sanitize_boolean( $settings['prevent_overselling'] );
 		}
 		if ( \array_key_exists( 'till_quick_discounts', $settings ) && \is_array( $settings['till_quick_discounts'] ) ) {
-			$settings['till_quick_discounts'] = array_values(
-				array_map(
-					function ( $value ) {
-						return \is_int( $value ) ? $value : round( (float) $value, 2 );
-					},
-					$settings['till_quick_discounts']
-				)
+			$rounded = array_map(
+				function ( $value ) {
+					return \is_int( $value ) ? $value : round( (float) $value, 2 );
+				},
+				$settings['till_quick_discounts']
 			);
+			$unique  = array_unique( $rounded, SORT_NUMERIC );
+			sort( $unique, SORT_NUMERIC );
+			$settings['till_quick_discounts'] = array_values( $unique );
 		}
 		if ( \array_key_exists( 'till_locks', $settings ) && \is_array( $settings['till_locks'] ) ) {
 			$locks = array();
@@ -265,7 +269,7 @@ class Checkout_Section extends Abstract_Section {
 			),
 			'till_quick_discounts' => array(
 				'validate_callback' => function ( $param, $request, $key ) {
-					if ( ! \is_array( $param ) || \count( $param ) > 3 ) {
+					if ( ! \is_array( $param ) || \count( $param ) > self::MAX_QUICK_DISCOUNTS ) {
 						return false;
 					}
 					foreach ( $param as $value ) {

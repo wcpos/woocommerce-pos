@@ -1485,11 +1485,20 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	/** The v2 checkout route stores all eight quick discount keys in ascending order. */
+	public function test_v2_checkout_till_settings_accepts_eight_quick_discounts(): void {
+		$discounts = array( 5, 10, 15, 20, 25, 30, 40, 50 );
+		$response  = $this->post_settings( '/wcpos/v2/settings/checkout', array( 'till_quick_discounts' => array_reverse( $discounts ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $discounts, get_option( 'woocommerce_pos_settings_checkout' )['till_quick_discounts'] );
+	}
+
 	/** Every malformed till setting is a 400 on the v2 checkout route. */
 	public function test_v2_checkout_till_settings_invalid_values_are_rejected(): void {
 		$route   = '/wcpos/v2/settings/checkout';
 		$invalid = array(
-			array( 'till_quick_discounts' => array( 5, 10, 15, 20 ) ),
+			array( 'till_quick_discounts' => array( 5, 10, 15, 20, 25, 30, 40, 50, 60 ) ),
 			array( 'till_quick_discounts' => array( 0 ) ),
 			array( 'till_quick_discounts' => array( 0.004 ) ),
 			array( 'till_quick_discounts' => array( 101 ) ),

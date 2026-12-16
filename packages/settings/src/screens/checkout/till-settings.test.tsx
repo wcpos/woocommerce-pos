@@ -117,6 +117,43 @@ describe('Till settings', () => {
 		expect(switchState('Cashiers can change: Tax display and price suffix')).toBe('false');
 	});
 
+	it('renders eight numbered quick discount keys', () => {
+		render(<TillSettings />);
+
+		expect(screen.getAllByRole('textbox', { name: /Quick discount key/ })).toHaveLength(8);
+		expect([1, 2, 3, 4, 5, 6, 7, 8].map((number) => discountInput(number).value)).toEqual([
+			'5',
+			'10',
+			'15',
+			'',
+			'',
+			'',
+			'',
+			'',
+		]);
+	});
+
+	it.each([
+		['20', [5, 10, 15, 20]],
+		['3', [3, 5, 10, 15]],
+	] as const)('saves a fourth key of %s in ascending order', (value, expected) => {
+		render(<TillSettings />);
+		enterDiscount(4, value);
+
+		expect(mutate).toHaveBeenCalledWith(
+			{ till_quick_discounts: expected },
+			{ onSettled: expect.any(Function) }
+		);
+	});
+
+	it('clears a duplicate fourth key without saving', () => {
+		render(<TillSettings />);
+		enterDiscount(4, '10');
+
+		expect(mutate).not.toHaveBeenCalled();
+		expect(discountInput(4).value).toBe('');
+	});
+
 	it('saves a changed discount rounded to 2 decimals', () => {
 		render(<TillSettings />);
 

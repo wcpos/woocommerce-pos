@@ -195,6 +195,27 @@ class Test_Checkout_Section extends WP_UnitTestCase {
 		$this->assertSame( array( 12.35 ), $stored['till_quick_discounts'] );
 	}
 
+	/** Rounded quick discount keys are stored once each in ascending order. */
+	public function test_till_quick_discounts_sanitize_dedupes_and_sorts(): void {
+		$section = new Checkout_Section();
+		$section->write( array( 'till_quick_discounts' => array( 20, 5, 10, 5.0, 15 ) ) );
+
+		$stored = get_option( 'woocommerce_pos_settings_checkout' );
+		$this->assertSame( array( 5, 10, 15, 20 ), $stored['till_quick_discounts'] );
+	}
+
+	/** A store can set all eight quick discount keys. */
+	public function test_till_quick_discounts_keeps_eight_keys(): void {
+		$section   = new Checkout_Section();
+		$discounts = array( 5, 10, 15, 20, 25, 30, 40, 50 );
+		$validate  = $section->endpoint_args()['till_quick_discounts']['validate_callback'];
+		$this->assertTrue( $validate( $discounts, null, 'till_quick_discounts' ) );
+		$section->write( array( 'till_quick_discounts' => $discounts ) );
+
+		$stored = get_option( 'woocommerce_pos_settings_checkout' );
+		$this->assertSame( $discounts, $stored['till_quick_discounts'] );
+	}
+
 	/** Merging null till settings preserves their stored values. */
 	public function test_till_settings_null_patch_keeps_stored_values(): void {
 		$section = new Checkout_Section();
