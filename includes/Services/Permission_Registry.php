@@ -243,7 +243,7 @@ final class Permission_Registry {
 				'row'        => 'view_others_sales',
 				'group'      => 'after_sale',
 				'kind'       => 'scope',
-				'tier'       => 'store',
+				'tier'       => 'till',
 				'defaults'   => $all,
 				'introduced' => '2.1.0',
 				'split_from' => null,
