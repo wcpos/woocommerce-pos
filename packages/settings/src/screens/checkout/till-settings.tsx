@@ -30,8 +30,8 @@ const DEFAULT_QUICK_DISCOUNTS = [5, 10, 15];
 /** The Lock the till values the server accepts, in the order the merchant reads them. */
 const LOCK_AFTER_VALUES = ['never', 'after_sale', '1', '5', '15', '30'] as const;
 
-/** The server keeps at most three quick discount keys. */
-const QUICK_DISCOUNT_SLOTS = 3;
+/** The server keeps at most eight quick discount keys. */
+const QUICK_DISCOUNT_SLOTS = 8;
 
 /**
  * Rounds to 2 decimals. Going through 12 significant digits first keeps 12.345 at 12.35,
@@ -58,14 +58,19 @@ function QuickDiscounts({ stored }: { stored: number[] }) {
 	// Don't replace a typing owner's draft or show an optimistic array merge.
 	const editedSinceBlur = React.useRef(false);
 	const listSaveInFlight = React.useRef(false);
+	const groupRef = React.useRef<HTMLDivElement>(null);
+	const groupHasFocus = React.useRef(false);
 
 	React.useEffect(() => {
-		if (editedSinceBlur.current || listSaveInFlight.current) return;
+		if (groupHasFocus.current || editedSinceBlur.current || listSaveInFlight.current) return;
 		setInputs(toInputs(storedKey));
 		setInvalid([]);
 	}, [storedKey, settledSaves]);
 
-	const handleBlur = () => {
+	const handleBlur = (event: React.FocusEvent<HTMLInputElement>) => {
+		if (event.relatedTarget instanceof Node && groupRef.current?.contains(event.relatedTarget))
+			return;
+		groupHasFocus.current = false;
 		editedSinceBlur.current = false;
 		const filled = inputs
 			.map((value, index) => ({ index, value: value.trim() }))
@@ -80,7 +85,9 @@ function QuickDiscounts({ stored }: { stored: number[] }) {
 		setInvalid(bad);
 		if (bad.length > 0) return;
 
-		const list = filled.map(({ value }) => roundToCents(Number(value)));
+		const rounded = filled.map(({ value }) => roundToCents(Number(value)));
+		const list = Array.from(new Set(rounded)).sort((left, right) => left - right);
+		setInputs(toInputs(list.join(',')));
 		if (list.join(',') !== storedKey) {
 			listSaveInFlight.current = true;
 			mutate(
@@ -97,7 +104,7 @@ function QuickDiscounts({ stored }: { stored: number[] }) {
 
 	return (
 		<>
-			<div className="wcpos:flex wcpos:items-center wcpos:gap-3">
+			<div ref={groupRef} className="wcpos:flex wcpos:flex-wrap wcpos:items-center wcpos:gap-3">
 				{inputs.map((value, index) => (
 					<div key={index} className="wcpos:flex wcpos:items-center wcpos:gap-1">
 						<div className="wcpos:w-14">
@@ -112,6 +119,9 @@ function QuickDiscounts({ stored }: { stored: number[] }) {
 									const next = [...inputs];
 									next[index] = event.target.value;
 									setInputs(next);
+								}}
+								onFocus={() => {
+									groupHasFocus.current = true;
 								}}
 								onBlur={handleBlur}
 							/>

@@ -117,6 +117,43 @@ describe('Till settings', () => {
 		expect(switchState('Cashiers can change: Tax display and price suffix')).toBe('false');
 	});
 
+	it('renders eight numbered quick discount keys', () => {
+		render(<TillSettings />);
+
+		expect(screen.getAllByRole('textbox', { name: /Quick discount key/ })).toHaveLength(8);
+		expect([1, 2, 3, 4, 5, 6, 7, 8].map((number) => discountInput(number).value)).toEqual([
+			'5',
+			'10',
+			'15',
+			'',
+			'',
+			'',
+			'',
+			'',
+		]);
+	});
+
+	it.each([
+		['20', [5, 10, 15, 20]],
+		['3', [3, 5, 10, 15]],
+	] as const)('saves a fourth key of %s in ascending order', (value, expected) => {
+		render(<TillSettings />);
+		enterDiscount(4, value);
+
+		expect(mutate).toHaveBeenCalledWith(
+			{ till_quick_discounts: expected },
+			{ onSettled: expect.any(Function) }
+		);
+	});
+
+	it('clears a duplicate fourth key without saving', () => {
+		render(<TillSettings />);
+		enterDiscount(4, '10');
+
+		expect(mutate).not.toHaveBeenCalled();
+		expect(discountInput(4).value).toBe('');
+	});
+
 	it('saves a changed discount rounded to 2 decimals', () => {
 		render(<TillSettings />);
 
@@ -139,6 +176,95 @@ describe('Till settings', () => {
 			{ till_quick_discounts: [5, 10] },
 			{ onSettled: expect.any(Function) }
 		);
+	});
+
+	it('keeps each slot as typed while focus moves between keys', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		render(<TillSettings />);
+		const [first, second, third] = [1, 2, 3].map(discountInput);
+
+		fireEvent.change(first, { target: { value: '20' } });
+		fireEvent.blur(first, { relatedTarget: second });
+		expect(second.value).toBe('10');
+		expect(mutate).not.toHaveBeenCalled();
+
+		fireEvent.change(second, { target: { value: '25' } });
+		fireEvent.blur(second, { relatedTarget: third });
+		fireEvent.change(third, { target: { value: '30' } });
+		fireEvent.blur(third, { relatedTarget: null });
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate.mock.calls[0][0]).toEqual({ till_quick_discounts: [20, 25, 30] });
+		expect([first.value, second.value, third.value]).toEqual(['20', '25', '30']);
+	});
+
+	it('sorts the slots only when focus leaves the group', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		render(<TillSettings />);
+		const [first, second, third] = [1, 2, 3].map(discountInput);
+
+		fireEvent.change(first, { target: { value: '40' } });
+		fireEvent.blur(first, { relatedTarget: second });
+		expect([first.value, second.value, third.value]).toEqual(['40', '10', '15']);
+
+		fireEvent.blur(second, { relatedTarget: null });
+		expect([first.value, second.value, third.value]).toEqual(['10', '15', '40']);
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate.mock.calls[0][0]).toEqual({ till_quick_discounts: [10, 15, 40] });
+	});
+
+	it('does not resync the slots from a new stored list while a key has focus', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		const { rerender } = render(<TillSettings />);
+		fireEvent.focus(discountInput(2));
+
+		settings = { till_quick_discounts: [1, 2, 3] };
+		rerender(<TillSettings />);
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['5', '10', '15']);
+	});
+
+	it('restores the stored list after a failed save once focus has left', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		const { rerender } = render(<TillSettings />);
+		const third = discountInput(3);
+
+		fireEvent.focus(third);
+		fireEvent.change(third, { target: { value: '' } });
+		fireEvent.blur(third, { relatedTarget: null });
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate.mock.calls[0][0]).toEqual({ till_quick_discounts: [5, 10] });
+
+		act(() => mutate.mock.calls[0][1].onSettled(undefined, new Error('nope')));
+		rerender(<TillSettings />);
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['5', '10', '15']);
+	});
+
+	it('takes a new stored list after focus has left the group', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		const { rerender } = render(<TillSettings />);
+		const second = discountInput(2);
+
+		fireEvent.focus(second);
+		fireEvent.blur(second, { relatedTarget: null });
+		expect(mutate).not.toHaveBeenCalled();
+
+		settings = { till_quick_discounts: [1, 2, 3] };
+		rerender(<TillSettings />);
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['1', '2', '3']);
+	});
+
+	it('saves when Tab leaves the last key for a control outside the group', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		render(<TillSettings />);
+		const fourth = discountInput(4);
+		const receiptSwitch = screen.getByRole('switch', {
+			name: 'Automatically show receipt after checkout',
+		});
+
+		fireEvent.focus(fourth);
+		fireEvent.change(fourth, { target: { value: '50' } });
+		fireEvent.blur(fourth, { relatedTarget: receiptSwitch });
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate.mock.calls[0][0]).toEqual({ till_quick_discounts: [5, 10, 15, 50] });
 	});
 
 	it('keeps an edit made while a discount save is in flight', () => {
