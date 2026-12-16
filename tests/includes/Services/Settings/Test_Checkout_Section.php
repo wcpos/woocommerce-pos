@@ -202,6 +202,10 @@ class Test_Checkout_Section extends WP_UnitTestCase {
 
 		$stored = get_option( 'woocommerce_pos_settings_checkout' );
 		$this->assertSame( array( 5, 10, 15, 20 ), $stored['till_quick_discounts'] );
+
+		$section->write( array( 'till_quick_discounts' => array( 12.35, 12.345 ) ) );
+		$stored = get_option( 'woocommerce_pos_settings_checkout' );
+		$this->assertSame( array( 12.35 ), $stored['till_quick_discounts'] );
 	}
 
 	/** A store can set all eight quick discount keys. */

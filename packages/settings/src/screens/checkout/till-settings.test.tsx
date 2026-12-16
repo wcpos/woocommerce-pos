@@ -178,6 +178,50 @@ describe('Till settings', () => {
 		);
 	});
 
+	it('keeps each slot as typed while focus moves between keys', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		render(<TillSettings />);
+		const [first, second, third] = [1, 2, 3].map(discountInput);
+
+		fireEvent.change(first, { target: { value: '20' } });
+		fireEvent.blur(first, { relatedTarget: second });
+		expect(second.value).toBe('10');
+		expect(mutate).not.toHaveBeenCalled();
+
+		fireEvent.change(second, { target: { value: '25' } });
+		fireEvent.blur(second, { relatedTarget: third });
+		fireEvent.change(third, { target: { value: '30' } });
+		fireEvent.blur(third, { relatedTarget: null });
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate.mock.calls[0][0]).toEqual({ till_quick_discounts: [20, 25, 30] });
+		expect([first.value, second.value, third.value]).toEqual(['20', '25', '30']);
+	});
+
+	it('sorts the slots only when focus leaves the group', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		render(<TillSettings />);
+		const [first, second, third] = [1, 2, 3].map(discountInput);
+
+		fireEvent.change(first, { target: { value: '40' } });
+		fireEvent.blur(first, { relatedTarget: second });
+		expect([first.value, second.value, third.value]).toEqual(['40', '10', '15']);
+
+		fireEvent.blur(second, { relatedTarget: null });
+		expect([first.value, second.value, third.value]).toEqual(['10', '15', '40']);
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate.mock.calls[0][0]).toEqual({ till_quick_discounts: [10, 15, 40] });
+	});
+
+	it('does not resync the slots from a new stored list while a key has focus', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		const { rerender } = render(<TillSettings />);
+		fireEvent.focus(discountInput(2));
+
+		settings = { till_quick_discounts: [1, 2, 3] };
+		rerender(<TillSettings />);
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['5', '10', '15']);
+	});
+
 	it('keeps an edit made while a discount save is in flight', () => {
 		settings = { till_quick_discounts: [5, 10, 15] };
 		const { rerender } = render(<TillSettings />);

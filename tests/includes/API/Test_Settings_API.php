@@ -1491,6 +1491,7 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 		$response  = $this->post_settings( '/wcpos/v2/settings/checkout', array( 'till_quick_discounts' => array_reverse( $discounts ) ) );
 
 		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $discounts, $response->get_data()['till_quick_discounts'] );
 		$this->assertSame( $discounts, get_option( 'woocommerce_pos_settings_checkout' )['till_quick_discounts'] );
 	}
 
@@ -1499,6 +1500,7 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 		$route   = '/wcpos/v2/settings/checkout';
 		$invalid = array(
 			array( 'till_quick_discounts' => array( 5, 10, 15, 20, 25, 30, 40, 50, 60 ) ),
+			array( 'till_quick_discounts' => array( 5, 10, 15, 20, 25, 30, 40, 50, 50 ) ),
 			array( 'till_quick_discounts' => array( 0 ) ),
 			array( 'till_quick_discounts' => array( 0.004 ) ),
 			array( 'till_quick_discounts' => array( 101 ) ),

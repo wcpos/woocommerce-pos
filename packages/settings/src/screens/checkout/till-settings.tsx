@@ -58,14 +58,19 @@ function QuickDiscounts({ stored }: { stored: number[] }) {
 	// Don't replace a typing owner's draft or show an optimistic array merge.
 	const editedSinceBlur = React.useRef(false);
 	const listSaveInFlight = React.useRef(false);
+	const groupRef = React.useRef<HTMLDivElement>(null);
+	const groupHasFocus = React.useRef(false);
 
 	React.useEffect(() => {
-		if (editedSinceBlur.current || listSaveInFlight.current) return;
+		if (groupHasFocus.current || editedSinceBlur.current || listSaveInFlight.current) return;
 		setInputs(toInputs(storedKey));
 		setInvalid([]);
 	}, [storedKey, settledSaves]);
 
-	const handleBlur = () => {
+	const handleBlur = (event: React.FocusEvent<HTMLInputElement>) => {
+		if (event.relatedTarget instanceof Node && groupRef.current?.contains(event.relatedTarget))
+			return;
+		groupHasFocus.current = false;
 		editedSinceBlur.current = false;
 		const filled = inputs
 			.map((value, index) => ({ index, value: value.trim() }))
@@ -99,7 +104,7 @@ function QuickDiscounts({ stored }: { stored: number[] }) {
 
 	return (
 		<>
-			<div className="wcpos:flex wcpos:flex-wrap wcpos:items-center wcpos:gap-3">
+			<div ref={groupRef} className="wcpos:flex wcpos:flex-wrap wcpos:items-center wcpos:gap-3">
 				{inputs.map((value, index) => (
 					<div key={index} className="wcpos:flex wcpos:items-center wcpos:gap-1">
 						<div className="wcpos:w-14">
@@ -114,6 +119,9 @@ function QuickDiscounts({ stored }: { stored: number[] }) {
 									const next = [...inputs];
 									next[index] = event.target.value;
 									setInputs(next);
+								}}
+								onFocus={() => {
+									groupHasFocus.current = true;
 								}}
 								onBlur={handleBlur}
 							/>
