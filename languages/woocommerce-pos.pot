@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-13T06:25:10+00:00\n"
+"POT-Creation-Date: 2026-12-16T17:47:13+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -1309,17 +1309,17 @@ msgstr ""
 msgid "Report \"%1$s\" failed: %2$s"
 msgstr ""
 
-#: includes/API/V2/Sessions_Controller.php:423
+#: includes/API/V2/Sessions_Controller.php:424
 msgid "You are not allowed to open the drawer without a sale."
 msgstr ""
 
 #. translators: %s: name of the request field that was rejected.
-#: includes/API/V2/Sessions_Controller.php:507
+#: includes/API/V2/Sessions_Controller.php:508
 #, php-format
 msgid "Invalid parameter: %s"
 msgstr ""
 
-#: includes/API/V2/Sessions_Controller.php:509
+#: includes/API/V2/Sessions_Controller.php:510
 msgid "The session request could not be completed."
 msgstr ""
 
@@ -1382,7 +1382,7 @@ msgstr ""
 #. translators: POS payment gateway label shown during checkout.
 #. translators: Sample receipt label or value used in receipt template previews.
 #: includes/Gateways/Cash.php:28
-#: includes/Services/Permission_Registry.php:352
+#: includes/Services/Permission_Registry.php:355
 #: includes/Services/Preview_Receipt_Builder.php:817
 #: includes/Services/Receipt_I18n_Labels.php:60
 msgid "Cash"
@@ -1441,14 +1441,14 @@ msgstr ""
 
 #. translators: POS order status label.
 #: includes/Orders.php:124
-#: includes/Orders.php:1245
+#: includes/Orders.php:1253
 msgctxt "Order status"
 msgid "POS - Open"
 msgstr ""
 
 #. translators: POS order status label.
 #: includes/Orders.php:125
-#: includes/Orders.php:1263
+#: includes/Orders.php:1271
 msgctxt "Order status"
 msgid "POS - Partial Payment"
 msgstr ""
@@ -1460,7 +1460,7 @@ msgid "Order status set by %s; no payment was taken at the till."
 msgstr ""
 
 #. translators: %s is the number of orders with POS - Open status.
-#: includes/Orders.php:1251
+#: includes/Orders.php:1259
 #, php-format
 msgid "POS - Open <span class=\"count\">(%s)</span>"
 msgid_plural "POS - Open <span class=\"count\">(%s)</span>"
@@ -1468,7 +1468,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s is the number of orders with POS - Partial Payment status.
-#: includes/Orders.php:1269
+#: includes/Orders.php:1277
 #, php-format
 msgid "POS - Partial Payment <span class=\"count\">(%s)</span>"
 msgid_plural "POS - Partial Payment <span class=\"count\">(%s)</span>"
@@ -2169,170 +2169,165 @@ msgstr ""
 msgid "Cash payment received — amount tendered: %1$s, change given: %2$s."
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:347
+#: includes/Services/Permission_Registry.php:350
 msgid "Using the POS"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:348
+#: includes/Services/Permission_Registry.php:351
 msgid "Selling"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:349
+#: includes/Services/Permission_Registry.php:352
 msgid "After the sale"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:350
-#: includes/Services/Permission_Registry.php:395
+#: includes/Services/Permission_Registry.php:353
+#: includes/Services/Permission_Registry.php:398
 msgid "Customers"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:351
+#: includes/Services/Permission_Registry.php:354
 msgid "Products"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:353
+#: includes/Services/Permission_Registry.php:356
 msgid "Pages"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:364
+#: includes/Services/Permission_Registry.php:367
 msgid "Use the POS"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:365
+#: includes/Services/Permission_Registry.php:368
 msgid "Manage POS settings in WP Admin"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:366
+#: includes/Services/Permission_Registry.php:369
 msgid "Give a discount (cart or line)"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:367
+#: includes/Services/Permission_Registry.php:370
 msgid "Change a line's price"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:368
+#: includes/Services/Permission_Registry.php:371
 msgid "Apply a coupon"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:369
+#: includes/Services/Permission_Registry.php:372
 msgid "Add a custom item, fee or shipping"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:370
+#: includes/Services/Permission_Registry.php:373
 msgid "Change tax or mark a sale tax exempt"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:371
+#: includes/Services/Permission_Registry.php:374
 msgid "Void an open sale"
 msgstr ""
 
 #. translators: Fiscal receipt heading for a refund document (credit note).
-#: includes/Services/Permission_Registry.php:372
+#: includes/Services/Permission_Registry.php:375
 #: includes/Services/Receipt_I18n_Labels.php:299
 msgid "Refund"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:373
+#: includes/Services/Permission_Registry.php:376
 msgid "Reopen or edit a completed sale"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:374
+#: includes/Services/Permission_Registry.php:377
 msgid "Change an order's status"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:375
+#: includes/Services/Permission_Registry.php:378
 msgid "Reassign a sale's cashier"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:376
+#: includes/Services/Permission_Registry.php:379
 msgid "See other cashiers' sales"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:377
+#: includes/Services/Permission_Registry.php:380
 msgid "Add a customer"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:378
+#: includes/Services/Permission_Registry.php:381
 msgid "Edit a customer"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:379
+#: includes/Services/Permission_Registry.php:382
 msgid "See customer contact details"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:380
+#: includes/Services/Permission_Registry.php:383
 msgid "Edit products"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:381
+#: includes/Services/Permission_Registry.php:384
 msgid "Change stock levels"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:382
+#: includes/Services/Permission_Registry.php:385
 msgid "Delete products"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:383
+#: includes/Services/Permission_Registry.php:386
 msgid "See cost, profit and margin"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:384
+#: includes/Services/Permission_Registry.php:387
 msgid "Manage coupons"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:385
+#: includes/Services/Permission_Registry.php:388
 msgid "Delete coupons"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:386
+#: includes/Services/Permission_Registry.php:389
 msgid "Manage categories"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:387
+#: includes/Services/Permission_Registry.php:390
 msgid "Open and close the register, cash in and out"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:388
+#: includes/Services/Permission_Registry.php:391
 msgid "Open the drawer without a sale"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:389
+#: includes/Services/Permission_Registry.php:392
 msgid "See expected cash"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:390
+#: includes/Services/Permission_Registry.php:393
 msgid "Approve a variance or recount"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:391
+#: includes/Services/Permission_Registry.php:394
 msgid "Reports"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:392
+#: includes/Services/Permission_Registry.php:395
 msgid "POS settings"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:393
+#: includes/Services/Permission_Registry.php:396
 msgid "Store health and logs"
 msgstr ""
 
-#: includes/Services/Permission_Registry.php:394
+#: includes/Services/Permission_Registry.php:397
 msgid "Orders"
 msgstr ""
 
 #. translators: Shown under a permission on the Access screen.
-#: includes/Services/Permission_Registry.php:405
+#: includes/Services/Permission_Registry.php:408
 msgid "When off: your store stops sending cost, profit and margin to this role's tills."
 msgstr ""
 
 #. translators: Shown under a permission on the Access screen.
-#: includes/Services/Permission_Registry.php:407
-msgid "The till keeps the data. For a real limit, switch off See other cashiers' sales."
-msgstr ""
-
-#. translators: Shown under a permission on the Access screen.
-#: includes/Services/Permission_Registry.php:409
-msgid "The till keeps the data. To withhold contact details, switch off See customer contact details."
+#: includes/Services/Permission_Registry.php:410
+msgid "Not enforced yet. Coming in a later update."
 msgstr ""
 
 #: includes/Services/Permission_Rules.php:536
