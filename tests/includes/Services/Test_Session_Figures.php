@@ -859,6 +859,27 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 1, Session_Figures::for_session( $second )->sales_count() );
 	}
 
+	/** The till merges the count by order: every order the sales count counted is listed, legs or not. */
+	public function test_sale_order_ids_lists_every_order_the_sales_count_counted(): void {
+		// Arrange: a sale paid in the first session and completed again in the second, a sale paid
+		// and completed in the second, and a pre-deploy sale with second-session legs and no history.
+		$first        = $this->closure_session( null, 'open' );
+		$second       = $this->closure_session( null, 'open' );
+		$paid_earlier = $this->completed_in( $first );
+		$this->recomplete_in( $paid_earlier, $second );
+		$here   = $this->completed_in( $second );
+		$legacy = $this->closure_ledger( $second );
+
+		// Act.
+		$figures = Session_Figures::for_session( $second );
+
+		// Assert.
+		$this->assertSame( 3, $figures->sales_count() );
+		$this->assertEqualsCanonicalizing( array( $paid_earlier->get_id(), $here->get_id(), $legacy->get_id() ), $figures->sale_order_ids() );
+		$this->assertEqualsCanonicalizing( array( $here->get_id(), $legacy->get_id() ), $figures->order_ids() );
+		$this->assertSame( array( $paid_earlier->get_id() ), Session_Figures::for_session( $first )->sale_order_ids() );
+	}
+
 	/** An order completed before the history existed still counts once in its session. */
 	public function test_a_pre_deploy_sale_without_history_still_counts_one(): void {
 		// Arrange: captured session legs, no completion history.
