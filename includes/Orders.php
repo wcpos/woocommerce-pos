@@ -1163,6 +1163,7 @@ class Orders {
 	 * instead. The v1 controller corrected this per-dispatch (issue #1403 row 2); this
 	 * global, request-gated registration serves both the v1 routes and the v2 push's
 	 * inner wc/v3 forward (which carries the X-WCPOS header) with one implementation.
+	 * A negative fee carrying date_paid_gmt item meta is a 1.x partial payment and carries no tax.
 	 * Static so V1\Orders_Controller can delegate without constructing the service.
 	 *
 	 * @param \WC_Order_Item_Fee $fee_item          The fee item.
@@ -1189,6 +1190,13 @@ class Orders {
 		// .claude/research/2026-08-06-wc-negative-fee-tax.md.
 		// wcpos_is_pos_order() safely returns false for any non-order input.
 		if ( ! wcpos_is_pos_order( $fee_item->get_order() ) && ! wcpos_request() ) {
+			return;
+		}
+
+		// WCPOS 1.x Cash recorded a partial payment as a negative fee.
+		if ( '' !== (string) $fee_item->get_meta( 'date_paid_gmt', true ) ) {
+			$fee_item->set_tax_status( 'none' );
+			$fee_item->set_taxes( array() );
 			return;
 		}
 
