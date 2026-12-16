@@ -50,6 +50,6 @@ The test file already has 29 phpcs errors on `next`. Do not run phpcs on it, and
 
 ## Stop rule
 
-Stop and report if any code outside `Permission_Registry.php` reads `tier`, or if another test asserts `'store'` for this capability outside the in-scope file.
+Stop and report if any PHP code outside `Permission_Registry.php` reads `tier` (the `row.tier === 'till'` check in `index.tsx` is the expected reader and is not a stop), or if another test asserts `'store'` for this capability outside the in-scope file.
 
 Do not commit, push or open a PR.
