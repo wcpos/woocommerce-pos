@@ -28,6 +28,9 @@ final class Permission_Registry {
 	/**
 	 * Get entries without loading translations during activation.
 	 *
+	 * Tier is one of `store` (the store refuses the action), `till` (the till only hides it),
+	 * or `none` (not enforced yet).
+	 *
 	 * @return array[] Capability, row, group, kind, tier, defaults, introduced, split_from, and an optional
 	 *                 requires: capabilities a role must also hold to receive the marker grant.
 	 */
@@ -110,7 +113,7 @@ final class Permission_Registry {
 				'row'        => 'pos_settings',
 				'group'      => 'pages',
 				'kind'       => 'page',
-				'tier'       => 'till',
+				'tier'       => 'none',
 				'defaults'   => $all,
 				'introduced' => '2.1.0',
 				'split_from' => null,
@@ -130,7 +133,7 @@ final class Permission_Registry {
 				'row'        => 'orders_page',
 				'group'      => 'pages',
 				'kind'       => 'page',
-				'tier'       => 'till',
+				'tier'       => 'none',
 				'defaults'   => $all,
 				'introduced' => '2.1.0',
 				'split_from' => null,
@@ -140,7 +143,7 @@ final class Permission_Registry {
 				'row'        => 'customers_page',
 				'group'      => 'pages',
 				'kind'       => 'page',
-				'tier'       => 'till',
+				'tier'       => 'none',
 				'defaults'   => $all,
 				'introduced' => '2.1.0',
 				'split_from' => null,
@@ -240,7 +243,7 @@ final class Permission_Registry {
 				'row'        => 'view_others_sales',
 				'group'      => 'after_sale',
 				'kind'       => 'scope',
-				'tier'       => 'store',
+				'tier'       => 'till',
 				'defaults'   => $all,
 				'introduced' => '2.1.0',
 				'split_from' => null,
@@ -404,9 +407,10 @@ final class Permission_Registry {
 		/* translators: Shown under a permission on the Access screen. */
 		$rows['view_costs']['note'] = __( "When off: your store stops sending cost, profit and margin to this role's tills.", 'woocommerce-pos' );
 		/* translators: Shown under a permission on the Access screen. */
-		$rows['orders_page']['note'] = __( "The till keeps the data. For a real limit, switch off See other cashiers' sales.", 'woocommerce-pos' );
-		/* translators: Shown under a permission on the Access screen. */
-		$rows['customers_page']['note'] = __( 'The till keeps the data. To withhold contact details, switch off See customer contact details.', 'woocommerce-pos' );
+		$unenforced_note                = __( 'Not enforced yet. Coming in a later update.', 'woocommerce-pos' );
+		$rows['pos_settings']['note']   = $unenforced_note;
+		$rows['orders_page']['note']    = $unenforced_note;
+		$rows['customers_page']['note'] = $unenforced_note;
 		return $rows;
 	}
 

@@ -83,6 +83,16 @@ const TABLE: AccessTable = {
 			administrator_locked: false,
 		},
 		{
+			id: 'orders_page',
+			label: 'Orders',
+			group: 'pages',
+			tier: 'none',
+			kind: 'page',
+			capabilities: ['wcpos_test_orders_page'],
+			note: 'Not enforced yet. Coming in a later update.',
+			administrator_locked: false,
+		},
+		{
 			id: 'customers_page',
 			label: 'Customers page',
 			group: 'pages',
@@ -141,6 +151,7 @@ function makeCapabilities(granted: string[] = []): CapabilityGroups {
 			'access_woocommerce_pos',
 			'manage_woocommerce_pos',
 			'view_woocommerce_pos_costs',
+			'wcpos_test_orders_page',
 			'wcpos_test_customers_page',
 		]),
 		wc: toMap([...PRODUCT_EDIT_CAPS, ...PRODUCT_DELETE_CAPS, 'create_customers']),
@@ -354,6 +365,16 @@ describe('Access screen promise table', () => {
 			'https://docs.wcpos.com/manage-store/staff-permissions/enforced-or-hidden'
 		);
 		expect(screen.queryByTestId('access-row-line-edit_products')).not.toBeInTheDocument();
+	});
+
+	it('shows a not-enforced page row as a plain note without the till lead or link', () => {
+		seed(makeCapabilities());
+		render(<Access />);
+
+		const line = screen.getByTestId('access-row-line-orders_page');
+		expect(line.textContent).toBe('Not enforced yet. Coming in a later update.');
+		expect(line).not.toHaveTextContent('Only hidden at the till.');
+		expect(within(line).queryByRole('link')).not.toBeInTheDocument();
 	});
 
 	it('marks only rows with a member differing from its default', () => {
