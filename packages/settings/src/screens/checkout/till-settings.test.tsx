@@ -222,6 +222,51 @@ describe('Till settings', () => {
 		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['5', '10', '15']);
 	});
 
+	it('restores the stored list after a failed save once focus has left', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		const { rerender } = render(<TillSettings />);
+		const third = discountInput(3);
+
+		fireEvent.focus(third);
+		fireEvent.change(third, { target: { value: '' } });
+		fireEvent.blur(third, { relatedTarget: null });
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate.mock.calls[0][0]).toEqual({ till_quick_discounts: [5, 10] });
+
+		act(() => mutate.mock.calls[0][1].onSettled(undefined, new Error('nope')));
+		rerender(<TillSettings />);
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['5', '10', '15']);
+	});
+
+	it('takes a new stored list after focus has left the group', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		const { rerender } = render(<TillSettings />);
+		const second = discountInput(2);
+
+		fireEvent.focus(second);
+		fireEvent.blur(second, { relatedTarget: null });
+		expect(mutate).not.toHaveBeenCalled();
+
+		settings = { till_quick_discounts: [1, 2, 3] };
+		rerender(<TillSettings />);
+		expect([1, 2, 3].map((number) => discountInput(number).value)).toEqual(['1', '2', '3']);
+	});
+
+	it('saves when Tab leaves the last key for a control outside the group', () => {
+		settings = { till_quick_discounts: [5, 10, 15] };
+		render(<TillSettings />);
+		const fourth = discountInput(4);
+		const receiptSwitch = screen.getByRole('switch', {
+			name: 'Automatically show receipt after checkout',
+		});
+
+		fireEvent.focus(fourth);
+		fireEvent.change(fourth, { target: { value: '50' } });
+		fireEvent.blur(fourth, { relatedTarget: receiptSwitch });
+		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(mutate.mock.calls[0][0]).toEqual({ till_quick_discounts: [5, 10, 15, 50] });
+	});
+
 	it('keeps an edit made while a discount save is in flight', () => {
 		settings = { till_quick_discounts: [5, 10, 15] };
 		const { rerender } = render(<TillSettings />);
