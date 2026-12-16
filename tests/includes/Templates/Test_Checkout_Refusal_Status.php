@@ -17,10 +17,13 @@ use WCPOS\WooCommercePOS\Templates\Received;
  * Every refusal answers a 4xx, never wp_die()'s default 500: 404 for no such order (the
  * router's own missing-order answer), 409 for an order already paid (the payment contract's
  * `wcpos_order_already_paid`), 403 for a payer who may not pay it (the key and token gates).
+ * Each runs in its own process: the pay page's get_template() defines WOOCOMMERCE_CHECKOUT.
  *
  * @internal
  *
  * @coversNothing
+ * @runTestsInSeparateProcesses
+ * @preserveGlobalState disabled
  */
 class Test_Checkout_Refusal_Status extends WC_Unit_Test_Case {
 	/**
