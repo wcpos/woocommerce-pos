@@ -47,6 +47,33 @@ final class Cashier_Pin {
 	private const VERSION = 1;
 
 	/**
+	 * Cashier PINs ship dormant in 2.1.0 and are announced in 2.1.1 (2.1.0 gap list C1, M7): until this is true the
+	 * settings API cannot turn them on, /wcpos/v1/auth/pin refuses and no pin_verifier is served, whatever a store reports.
+	 */
+	private const RELEASED = false;
+
+	/**
+	 * Test seam over RELEASED; null follows the constant.
+	 *
+	 * @var bool|null
+	 */
+	private static $released_for_tests = null;
+
+	/** Whether Cashier PINs are released in this version. */
+	public static function released(): bool {
+		return self::$released_for_tests ?? self::RELEASED;
+	}
+
+	/**
+	 * Test seam: force the release switch; null restores RELEASED.
+	 *
+	 * @param bool|null $released Forced value, or null.
+	 */
+	public static function set_released_for_tests( ?bool $released ): void {
+		self::$released_for_tests = $released;
+	}
+
+	/**
 	 * Whether a PIN is 4 to 6 ASCII digits, untrimmed.
 	 *
 	 * @param string $pin PIN as typed.

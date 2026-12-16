@@ -3,6 +3,7 @@
 namespace WCPOS\WooCommercePOS\Tests\Abstracts;
 
 use WCPOS\WooCommercePOS\Abstracts\Store;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Settings;
 use WP_UnitTestCase;
 use const WCPOS\WooCommercePOS\TRANSLATION_VERSION;
@@ -80,6 +81,7 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 	}
 
 	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
 		if ( null === $this->original_tax_based_on ) {
 			delete_option( 'woocommerce_tax_based_on' );
 		} else {
@@ -297,6 +299,7 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 	 * settings: off and `never` by default, the saved values once set.
 	 */
 	public function test_store_cashier_pins_and_lock_after_reach_store_record(): void {
+		Cashier_Pin::set_released_for_tests( true );
 		$original = get_option( 'woocommerce_pos_settings_checkout', null );
 		delete_option( 'woocommerce_pos_settings_checkout' );
 
@@ -331,6 +334,7 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 	 * (WP-CLI writes the string "false", a DB edit an int) serves PINs off.
 	 */
 	public function test_store_cashier_pins_fails_closed_on_non_boolean_stored_values(): void {
+		Cashier_Pin::set_released_for_tests( true );
 		$original = get_option( 'woocommerce_pos_settings_checkout', null );
 		$settings = \is_array( $original ) ? $original : array();
 

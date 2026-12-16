@@ -28,7 +28,37 @@ class Test_Auth_Pin_Verifier extends WP_UnitTestCase {
 	/** An administrator to set PINs. */
 	public function setUp(): void {
 		parent::setUp();
+		Cashier_Pin::set_released_for_tests( true );
 		$this->admin = self::factory()->user->create( array( 'role' => 'administrator' ) );
+	}
+
+	/** Put the release switch back. */
+	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
+		parent::tearDown();
+	}
+
+	/** A store override cannot expose an existing verifier before release. */
+	public function test_user_data_pin_verifier_null_while_unreleased_even_when_the_store_reports_pins_on(): void {
+		Cashier_Pin::set_released_for_tests( false );
+		$cashier = $this->cashier();
+		Cashier_Pin::set( $cashier->ID, '2468', $this->admin );
+		$enable_pins = static function ( $settings ) {
+			$settings['till_cashier_pins'] = true;
+			return $settings;
+		};
+		add_filter( 'wcpos_checkout_settings', $enable_pins );
+		try {
+			$this->assertTrue( wcpos_get_store()->get_cashier_pins() );
+			$this->assertNotNull( Cashier_Pin::verifier( $cashier->ID ) );
+
+			$data = Auth::instance()->get_user_data( $cashier );
+
+			$this->assertArrayHasKey( 'pin_verifier', $data );
+			$this->assertNull( $data['pin_verifier'] );
+		} finally {
+			remove_filter( 'wcpos_checkout_settings', $enable_pins );
+		}
 	}
 
 	/** No PIN, or PINs off for every store: the key is present and null. */

@@ -14,6 +14,7 @@ namespace WCPOS\WooCommercePOS\Tests\API;
 use WC_Payment_Gateway;
 use WC_Payment_Gateways;
 use WCPOS\WooCommercePOS\Interfaces\Settings_Section_Interface;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Settings as SettingsService;
 use WCPOS\WooCommercePOS\Services\Settings\Payment_Gateways_Section;
 use WCPOS\WooCommercePOS\Services\Settings\Section_Registry;
@@ -156,6 +157,7 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 	 * Tear down test fixtures.
 	 */
 	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
 		remove_action( 'wcpos_register_settings_sections', array( $this, 'register_unsafe_section' ) );
 		remove_action( 'wcpos_register_settings_sections', array( $this, 'register_colliding_sections' ) );
 		remove_filter( 'wcpos_logging', array( $this, 'capture_route_warning' ), 10 );
@@ -1507,6 +1509,7 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 	 * the v2 checkout route and leaves the stored value as it was.
 	 */
 	public function test_checkout_section_lock_after_rejects_unknown_value_on_the_route(): void {
+		Cashier_Pin::set_released_for_tests( true );
 		$route = '/wcpos/v2/settings/checkout';
 		$this->assertSame(
 			200,
@@ -1530,5 +1533,30 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 		$stored = get_option( 'woocommerce_pos_settings_checkout' );
 		$this->assertTrue( $stored['till_cashier_pins'] );
 		$this->assertSame( '5', $stored['till_lock_after'] );
+	}
+
+	/** Neither settings route can enable unreleased PINs. */
+	public function test_checkout_cashier_pins_cannot_be_turned_on_through_the_settings_api(): void {
+		foreach ( array( '/wcpos/v1/settings/checkout', '/wcpos/v2/settings/checkout' ) as $route ) {
+			$response = $this->post_settings( $route, array( 'till_cashier_pins' => true ) );
+			$read     = $this->server->dispatch( $this->wp_rest_get_request( $route ) );
+
+			$this->assertSame( 200, $response->get_status() );
+			$this->assertFalse( $response->get_data()['till_cashier_pins'] );
+			$this->assertFalse( get_option( 'woocommerce_pos_settings_checkout' )['till_cashier_pins'] );
+			$this->assertFalse( $read->get_data()['till_cashier_pins'] );
+			$this->assertFalse( SettingsService::instance()->till_settings()['till_cashier_pins'] );
+		}
+	}
+
+	/** A previously enabled option reads off throughout the checkout settings view. */
+	public function test_checkout_cashier_pins_stored_on_reads_off(): void {
+		update_option( 'woocommerce_pos_settings_checkout', array( 'till_cashier_pins' => true ) );
+
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/settings/checkout' ) );
+
+		$this->assertFalse( $response->get_data()['till_cashier_pins'] );
+		$this->assertFalse( SettingsService::instance()->till_settings()['till_cashier_pins'] );
+		$this->assertFalse( wcpos_get_store()->get_cashier_pins() );
 	}
 }

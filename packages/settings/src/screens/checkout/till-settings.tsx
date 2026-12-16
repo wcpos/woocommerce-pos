@@ -206,12 +206,6 @@ function TillSettings() {
 			</Table>
 			{/* Store-only: a cashier never changes these, so they have no Cashiers can change switch. */}
 			<div className="wcpos:mt-4 wcpos:flex wcpos:flex-col wcpos:gap-4">
-				<Toggle
-					label={t('checkout.till_cashier_pins')}
-					description={t('checkout.till_cashier_pins_help')}
-					checked={data?.till_cashier_pins ?? false}
-					onChange={(checked: boolean) => mutate({ till_cashier_pins: checked })}
-				/>
 				<div>
 					<label
 						htmlFor={lockAfterId}

@@ -75,6 +75,7 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 
 	/** An administrator with a PIN, a till cashier, Cashier PINs on. */
 	public function setUp(): void {
+		Cashier_Pin::set_released_for_tests( true );
 		$this->globals = $_SERVER;
 		if ( false !== strpos( $this->getName( false ), 'consent' ) ) {
 			// The consent route registers only on a WCPOS request.
@@ -95,6 +96,7 @@ class Test_Pin_Session_Ceiling extends WCPOS_REST_Unit_Test_Case {
 
 	/** Drop the token, the counters and any role change. */
 	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
 		unset( $_SERVER['HTTP_AUTHORIZATION'], $_COOKIE['wcpos_web_session_jti'] );
 		AuthService::instance()->authenticate_request();
 		$role = get_role( 'cashier' );

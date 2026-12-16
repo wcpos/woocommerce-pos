@@ -257,7 +257,7 @@ class Auth extends WP_REST_Controller {
 			return new WP_Error( $code, $message, array( 'status' => $status ) );
 		};
 
-		if ( ! $store instanceof Store || ! $store->get_cashier_pins() ) {
+		if ( ! Cashier_Pin::released() || ! $store instanceof Store || ! $store->get_cashier_pins() ) {
 			return $refuse( 'wcpos_pin_disabled', __( 'Cashier PINs are off for this store.', 'woocommerce-pos' ), 403 );
 		}
 
