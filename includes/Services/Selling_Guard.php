@@ -130,7 +130,7 @@ final class Selling_Guard {
 			if ( $missing && ! $paid ) {
 				$forward['line_items'][ $i ] = self::restore_line( $line, $view, $ref, array() );
 				$amount = is_numeric( $lines[ $i ]['total'] ?? null ) ? $lines[ $i ]['total'] : ( $line['subtotal'] ?? null );
-				if ( is_numeric( $amount ) ) {
+				if ( is_numeric( $amount ) && 0 !== self::cmp( $amount, $forward['line_items'][ $i ]['total'] ) ) {
 					$item = $view['item'] ?? self::product( $view );
 					$corrections[] = array(
 						'item'        => $item ? $item->get_name() : '',

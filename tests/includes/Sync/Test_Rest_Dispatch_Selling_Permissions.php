@@ -2253,4 +2253,18 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 		$notes = wc_get_order_notes( array( 'order_id' => $order_id ) );
 		$this->assertCount( 1, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
 	}
+
+	public function test_selling_regular_price_correction_at_same_total_writes_no_correction_note(): void {
+		$order_id = $this->make_pos_order( 'pos-open', 1 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::PRICES );
+
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item_id, '10', '12', 1 ) ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array( $this->refusal( self::PRICES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( '10.00', $this->subtotal( $order_id ) );
+		$notes = wc_get_order_notes( array( 'order_id' => $order_id ) );
+		$this->assertCount( 0, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
+	}
 }
