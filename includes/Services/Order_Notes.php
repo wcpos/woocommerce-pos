@@ -41,6 +41,39 @@ class Order_Notes {
 		);
 	}
 
+	/** Add an internal note for a corrected price, returning its text only once. */
+	public static function add_selling_correction_note( WC_Order $order, array $correction, int $user_id ): ?string {
+		$labels = array(
+			Selling_Guard::DISCOUNTS => __( 'discounts', 'woocommerce-pos' ),
+			Selling_Guard::PRICES    => __( 'price changes', 'woocommerce-pos' ),
+		);
+		$words = array_map( static fn( $cap ) => $labels[ $cap ] ?? $cap, $correction['permissions'] );
+		$money = static fn( $amount ) => html_entity_decode( wp_strip_all_tags( wc_price( $amount, array( 'currency' => $order->get_currency() ) ) ), ENT_QUOTES, 'UTF-8' );
+		$text  = sprintf(
+			/* translators: 1: cashier, 2: quantity, 3: item, 4: refused line total, 5: missing permissions, 6: kept line total. */
+			__( '%1$s rang %2$s × %3$s at %4$s; not permitted (%5$s); kept the store price %6$s.', 'woocommerce-pos' ),
+			self::cashier_name( $user_id ),
+			$correction['quantity'],
+			$correction['item'],
+			$money( $correction['refused'] ),
+			implode( ', ', $words ),
+			$money( $correction['kept'] )
+		);
+		$notes = wc_get_order_notes(
+			array(
+				'order_id' => $order->get_id(),
+				'type'     => 'internal',
+			)
+		);
+		foreach ( $notes as $note ) {
+			if ( html_entity_decode( wp_strip_all_tags( $note->content ), ENT_QUOTES, 'UTF-8' ) === $text ) {
+				return null;
+			}
+		}
+		$order->add_order_note( $text, 0, true );
+		return $text;
+	}
+
 	/** Resolve a cashier display name. */
 	public static function cashier_name( $user_id ): string {
 		$user = get_userdata( (int) $user_id );

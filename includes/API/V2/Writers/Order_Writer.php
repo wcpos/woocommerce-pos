@@ -340,6 +340,24 @@ class Order_Writer extends Null_Writer {
 			}
 		}
 		$this->report_kept_selling_changes( $id, $context['selling_refused'] ?? array() );
+		$this->report_selling_corrections( $id, $context['selling_corrections'] ?? array() );
+	}
+
+	/** Log each open-sale price correction when its internal note is new. */
+	private function report_selling_corrections( int $id, array $corrections ): void {
+		if ( ! $corrections ) {
+			return;
+		}
+		$order = wc_get_order( $id );
+		if ( ! $order instanceof \WC_Order ) {
+			return;
+		}
+		foreach ( $corrections as $entry ) {
+			$text = Order_Notes::add_selling_correction_note( $order, $entry, get_current_user_id() );
+			if ( is_string( $text ) ) {
+				Logger::warning( sprintf( 'WCPOS order #%d: %s', $id, $text ), array( 'order_id' => $id ) );
+			}
+		}
 	}
 
 	/**
@@ -790,6 +808,7 @@ class Order_Writer extends Null_Writer {
 			'fill_provenance' => $fill_provenance,
 			'provenance_refused' => $provenance_refused,
 			'selling_refused' => $judged['refused'],
+			'selling_corrections' => $judged['corrections'] ?? array(),
 		);
 		if ( null !== $restart_gmt ) {
 			$context['restart_gmt'] = $restart_gmt;
