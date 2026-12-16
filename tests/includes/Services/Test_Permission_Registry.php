@@ -424,10 +424,10 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 	/** Page permissions expose their enforcement tier and limitations on the Access screen. */
 	public function test_page_permissions_are_page_rows_introduced_in_two_point_two(): void {
 		$expected = array(
-			'view_woocommerce_pos_settings'       => array( 'pos_settings', 'till', 'POS settings' ),
+			'view_woocommerce_pos_settings'       => array( 'pos_settings', 'none', 'POS settings' ),
 			'view_woocommerce_pos_health'         => array( 'health', 'store', 'Store health and logs' ),
-			'view_woocommerce_pos_orders_page'    => array( 'orders_page', 'till', 'Orders' ),
-			'view_woocommerce_pos_customers_page' => array( 'customers_page', 'till', 'Customers' ),
+			'view_woocommerce_pos_orders_page'    => array( 'orders_page', 'none', 'Orders' ),
+			'view_woocommerce_pos_customers_page' => array( 'customers_page', 'none', 'Customers' ),
 		);
 
 		$entries = array_column( Permission_Registry::entries(), null, 'capability' );
@@ -444,11 +444,28 @@ class Test_Permission_Registry extends WP_UnitTestCase {
 			$this->assertSame( null, $entry['split_from'] );
 			$this->assertSame( $label, $rows[ $row ]['label'] );
 		}
-		$this->assertSame( null, $rows['pos_settings']['note'] );
+		foreach ( array( 'pos_settings', 'orders_page', 'customers_page' ) as $row ) {
+			$this->assertSame( 'Not enforced yet. Coming in a later update.', $rows[ $row ]['note'], $row );
+		}
 		$this->assertSame( null, $rows['health']['note'] );
-		$this->assertSame( "The till keeps the data. For a real limit, switch off See other cashiers' sales.", $rows['orders_page']['note'] );
-		$this->assertSame( 'The till keeps the data. To withhold contact details, switch off See customer contact details.', $rows['customers_page']['note'] );
-		$this->assertSame( 'till', $rows['orders_page']['tier'] );
+		$this->assertSame( 'none', $rows['orders_page']['tier'] );
+	}
+
+	/** Unenforced page permissions stay granted by default and switchable on the Access screen. */
+	public function test_unenforced_page_rows_keep_their_default_grants(): void {
+		$entries = array_column( Permission_Registry::entries(), null, 'capability' );
+		$rows    = array_column( Permission_Registry::access_screen()['rows'], null, 'id' );
+		$pages   = array(
+			'pos_settings'   => 'view_woocommerce_pos_settings',
+			'orders_page'    => 'view_woocommerce_pos_orders_page',
+			'customers_page' => 'view_woocommerce_pos_customers_page',
+		);
+		foreach ( $pages as $row => $capability ) {
+			$this->assertSame( array( 'administrator', 'shop_manager', 'cashier' ), $entries[ $capability ]['defaults'] );
+			$this->assertArrayHasKey( $row, $rows );
+			$this->assertFalse( $rows[ $row ]['administrator_locked'] );
+			$this->assertSame( array( $capability ), $rows[ $row ]['capabilities'] );
+		}
 	}
 
 	/** A capability exposed by an extension is served when the cashier holds it. */
