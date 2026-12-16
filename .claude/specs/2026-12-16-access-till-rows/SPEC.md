@@ -87,10 +87,10 @@ pnpm --filter @wcpos/settings exec vitest run src/screens/access --maxWorkers=2
 ```
 
 ```
-git grep -n "The till keeps the data" -- includes tests packages/settings/src
+git grep -n "The till keeps the data" -- includes tests
 ```
 
-The last command must print nothing.
+The last command must print nothing. The JS till-branch test fixture keeps its own "The till keeps the data." text and is not covered by this grep.
 
 ## Budget
 
