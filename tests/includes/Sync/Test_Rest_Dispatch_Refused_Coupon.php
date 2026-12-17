@@ -313,7 +313,19 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertSame( $item_id, $item->get_id() );
 	}
 
-	public function test_tax_inclusive_store_keeps_the_tills_total(): void {
+	public static function expired_or_deleted(): array {
+		return array(
+			'expired' => array( false ),
+			'deleted' => array( true ),
+		);
+	}
+
+	/**
+	 * One tax rate: a deleted coupon converts there too.
+	 *
+	 * @dataProvider expired_or_deleted
+	 */
+	public function test_tax_inclusive_store_keeps_the_tills_total( bool $deleted ): void {
 		update_option( 'woocommerce_calc_taxes', 'yes' );
 		update_option( 'woocommerce_prices_include_tax', 'yes' );
 		update_option( 'woocommerce_tax_based_on', 'base' );
@@ -328,7 +340,7 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 				'shipping' => true,
 			)
 		);
-		$this->coupon(
+		$coupon = $this->coupon(
 			'offline12',
 			array(
 				'discount_type' => 'fixed_cart',
@@ -336,6 +348,9 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 				'date_expires'  => time() - DAY_IN_SECONDS,
 			)
 		);
+		if ( $deleted ) {
+			$coupon->delete( true );
+		}
 		$product = $this->product( '120' );
 		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '100', '100' ) ) );
 
@@ -437,6 +452,197 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
 		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
+	}
+
+	/**
+	 * A deleted coupon's type is unknown. On lines taxed differently a fixed_cart replay of the till's
+	 * 15.00 records 152.75 where a 10% coupon charged 153.00, so it keeps today's refusal.
+	 */
+	public function test_deleted_coupon_on_two_tax_rates_keeps_todays_refusal(): void {
+		list( $id, $a, $b, $line_ids ) = $this->two_rate_cart( 'no', '50' );
+		$this->coupon( 'gone10' )->delete( true );
+
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $a, '100', '90', $line_ids[0] ), $this->line( $b, '50', '45', $line_ids[1] ) ),
+				'coupon_lines' => array( $this->claimed( 'gone10', '15', '2' ) ),
+			),
+			$id
+		);
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
+	}
+
+	/** A cart saved at $16, a $10 line and the coupon added offline: the till's $26 is what is judged. */
+	private function offline_sale_with_added_line( array $coupon_line ): array {
+		$product = $this->product( '16' );
+		$added   = $this->product( '10' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '16', '16' ) ) );
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $product, '16', '14.4', $line_ids[0] ), $this->line( $added, '10', '9' ) ),
+				'coupon_lines' => array( $coupon_line ),
+			),
+			$id
+		);
+		return array( $id, $response );
+	}
+
+	public function test_expired_percent_with_a_line_added_offline_becomes_a_named_manual_discount(): void {
+		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+
+		list( $id, $response ) = $this->offline_sale_with_added_line( $this->claimed( 'offline10', '2.6' ) );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assert_named_discount( $id, 'offline10', 'percent', '10', '2.60', '23.40' );
+	}
+
+	/** The $20 minimum spend fails on the stored $16 but the till's $26 meets it: the real coupon applies. */
+	public function test_minimum_spend_met_by_a_line_added_offline_applies_the_real_coupon(): void {
+		$coupon = $this->coupon(
+			'min20',
+			array(
+				'discount_type'  => 'fixed_cart',
+				'amount'         => 2,
+				'minimum_amount' => 20,
+			)
+		);
+
+		list( $id, $response ) = $this->offline_sale_with_added_line( $this->claimed( 'min20', '2' ) );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$item = $this->single_coupon( $id );
+		$this->assertSame( 'min20', $item->get_code() );
+		$this->assertSame( '', $item->get_meta( '_wcpos_refused_coupon', true ) );
+		$this->assertSame( '24.00', wc_format_decimal( wc_get_order( $id )->get_total(), 2 ) );
+		$this->assertSame( 1, ( new WC_Coupon( $coupon->get_id() ) )->get_usage_count() );
+	}
+
+	/**
+	 * The till applied a then-scoped 20% to line A only (20.00 off, 2.00 tax off); the expired coupon is now
+	 * an unscoped 10%. The aggregate matches, but 10% on both lines records 207.00 against the till's 208.00.
+	 */
+	public function test_percent_matching_only_in_aggregate_on_two_tax_rates_keeps_todays_refusal(): void {
+		list( $id, $a, $b, $line_ids ) = $this->two_rate_cart( 'no' );
+		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $a, '100', '80', $line_ids[0] ), $this->line( $b, '100', '100', $line_ids[1] ) ),
+				'coupon_lines' => array( $this->claimed( 'offline10', '20', '2' ) ),
+			),
+			$id
+		);
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
+	}
+
+	public static function coupon_edits(): array {
+		return array(
+			'percent raised' => array(
+				array(
+					'amount'       => 20,
+					'date_expires' => time() - DAY_IN_SECONDS,
+				),
+			),
+			're-enabled'     => array( array( 'date_expires' => null ) ),
+		);
+	}
+
+	/**
+	 * A claim converted before stays its stored discount on a re-push, whatever the coupon became since.
+	 *
+	 * @dataProvider coupon_edits
+	 */
+	public function test_repush_after_the_coupon_is_edited_is_a_no_op( array $edit ): void {
+		$coupon = $this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+		list( $id, $payload, $first ) = $this->offline_sale( array( $this->claimed( 'offline10', '1.6' ) ) );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+		$item_id = $this->single_coupon( $id )->get_id();
+		$coupon->set_props( $edit );
+		$coupon->save();
+
+		$again = $this->push( $payload, $id );
+
+		$this->assertSame( 200, $again->get_status(), wp_json_encode( $again->get_data() ) );
+		$this->assertSame( $item_id, $this->assert_named_discount( $id, 'offline10', 'percent', '10', '1.60', '14.40' )->get_id() );
+		$this->assertSame( 0, ( new WC_Coupon( $coupon->get_id() ) )->get_usage_count() );
+	}
+
+	/** The converted discount keeps the claimed line's POS uuid, so the till can pair the ack. */
+	public function test_named_discount_keeps_the_claimed_lines_uuid(): void {
+		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+		$line                = $this->claimed( 'offline10', '1.6' );
+		$line['meta_data'][] = array(
+			'key'   => '_woocommerce_pos_uuid',
+			'value' => '7c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5',
+		);
+
+		list( $id, , $response ) = $this->offline_sale( array( $line ) );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( '7c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5', $this->single_coupon( $id )->get_meta( '_woocommerce_pos_uuid', true ) );
+	}
+
+	/** Adding a coupon re-applies the set: the named discount keeps its stored name, not the till's echo. */
+	public function test_named_discount_keeps_its_name_when_another_coupon_is_added(): void {
+		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+		$this->coupon( 'valid5', array( 'amount' => 5 ) );
+		list( $id, $payload, $first ) = $this->offline_sale( array( $this->claimed( 'offline10', '1.6' ) ) );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+		$echo = $first->get_data()['document']['coupon_lines'][0];
+		$uuid = $this->single_coupon( $id )->get_meta( '_woocommerce_pos_uuid', true );
+
+		$payload['coupon_lines'] = array( $echo, array( 'code' => 'valid5' ) );
+		$again                   = $this->push( $payload, $id );
+
+		$this->assertSame( 200, $again->get_status(), wp_json_encode( $again->get_data() ) );
+		$items = array();
+		foreach ( wc_get_order( $id )->get_coupons() as $item ) {
+			$items[ $item->get_code() ] = $item;
+		}
+		$codes = array_keys( $items );
+		sort( $codes );
+		$this->assertSame( array( 'pos-discount', 'valid5' ), $codes );
+		$named = $items['pos-discount']->get_meta( '_wcpos_refused_coupon', true );
+		$this->assertSame( 'offline10', $named['code'] ?? null );
+		$this->assertSame( $uuid, $items['pos-discount']->get_meta( '_woocommerce_pos_uuid', true ) );
+	}
+
+	/** A name the till posts on its own quick discount is server meta: it is not stored. */
+	public function test_posted_refusal_name_on_a_quick_discount_is_not_stored(): void {
+		list( $id, , $response ) = $this->offline_sale(
+			array(
+				array(
+					'code'      => 'till-discount',
+					'meta_data' => array(
+						array(
+							'key'   => '_wcpos_quick_discount',
+							'value' => array(
+								'discount_type' => 'fixed_cart',
+								'amount'        => '1.6',
+							),
+						),
+						array(
+							'key'   => '_wcpos_refused_coupon',
+							'value' => array(
+								'code'   => 'forged',
+								'reason' => 'Not the store.',
+							),
+						),
+					),
+				),
+			)
+		);
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$item = $this->single_coupon( $id );
+		$this->assertSame( 'till-discount', $item->get_code() );
+		$this->assertSame( '', $item->get_meta( '_wcpos_refused_coupon', true ) );
 	}
 
 	/** Each property that makes a coupon's discount differ line by line. */

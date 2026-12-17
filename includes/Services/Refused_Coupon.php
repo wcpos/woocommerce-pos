@@ -8,6 +8,7 @@
 namespace WCPOS\WooCommercePOS\Services;
 
 use WCPOS\WooCommercePOS\Sync\Meta_Entry;
+use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 
 /**
  * Owner ruling 2026-12-11: "Keep the discount, name it." On UPDATE, a claimed coupon line the store
@@ -32,70 +33,147 @@ final class Refused_Coupon {
 	 * @return array The payload, unchanged unless a claimed line was refused.
 	 */
 	public static function convert_claims( \WC_Order $order, array $payload ): array {
-		$lines = isset( $payload['coupon_lines'] ) && is_array( $payload['coupon_lines'] ) ? $payload['coupon_lines'] : array();
-		if ( array() === array_filter( $lines, array( self::class, 'is_claimed' ) ) ) {
-			return $payload;
-		}
+		$lines  = isset( $payload['coupon_lines'] ) && is_array( $payload['coupon_lines'] ) ? $payload['coupon_lines'] : array();
 		$stored = array();
+		$kept   = array();
 		$named  = array();
 		foreach ( $order->get_coupons() as $item ) {
-			$stored[ Quick_Discount::normalize_code( $item->get_code() ) ] = true;
-			$refused = $item->get_meta( self::META_KEY, true );
-			if ( is_array( $refused ) && is_string( $refused['code'] ?? null ) ) {
-				$named[ Quick_Discount::normalize_code( $refused['code'] ) ] = $item->get_code();
+			$code            = Quick_Discount::normalize_code( $item->get_code() );
+			$stored[ $code ] = true;
+			$refused         = $item->get_meta( self::META_KEY, true );
+			$intent          = Quick_Discount::intent_from_item( $item );
+			if ( is_array( $refused ) && is_string( $refused['code'] ?? null ) && null !== $intent ) {
+				$kept[ $code ] = $refused;
+				$named[ Quick_Discount::normalize_code( $refused['code'] ) ] = array( $item->get_code(), $intent, $refused );
 			}
 		}
-		$taken = $stored;
+		$taken   = $stored;
+		$coupons = 0;
 		foreach ( $lines as $line ) {
 			if ( is_array( $line ) && is_string( $line['code'] ?? null ) ) {
 				$taken[ Quick_Discount::normalize_code( $line['code'] ) ] = true;
+				++$coupons;
 			}
 		}
+		// The till's lines, as wc/v3 will judge the coupon on them; deletion markers carry no subtotal.
+		$posted = array_filter(
+			is_array( $payload['line_items'] ?? null ) ? $payload['line_items'] : array(),
+			static function ( $line ) {
+				return is_array( $line ) && is_numeric( $line['subtotal'] ?? null );
+			}
+		);
+		$subtotal  = $posted ? array_sum( array_map( 'floatval', array_column( $posted, 'subtotal' ) ) ) : (float) $order->get_subtotal();
 		$discounts = null;
+		$within    = static function () {
+			return false;
+		};
 		foreach ( $lines as $i => $line ) {
-			$code = self::is_claimed( $line ) && is_string( $line['code'] ?? null ) ? Quick_Discount::normalize_code( $line['code'] ) : '';
+			$code = is_array( $line ) && is_string( $line['code'] ?? null ) ? Quick_Discount::normalize_code( $line['code'] ) : '';
+			// A kept named discount carries its stored name: the till's echo of it is stripped as server meta.
+			if ( isset( $kept[ $code ] ) && is_array( $line['meta_data'] ?? array() ) ) {
+				$payload['coupon_lines'][ $i ]['meta_data'][] = array(
+					'key'   => self::META_KEY,
+					'value' => $kept[ $code ],
+				);
+				continue;
+			}
 			// A code already on the order is not re-validated by wc/v3: it stays the real coupon.
-			if ( '' === $code || isset( $stored[ $code ] ) || null !== Quick_Discount::intent_from_line( $line ) ) {
+			if ( '' === $code || ! self::is_claimed( $line ) || isset( $stored[ $code ] ) || null !== Quick_Discount::intent_from_line( $line ) ) {
+				continue;
+			}
+			// A claim converted before maps to its stored discount, whatever the coupon has become since.
+			if ( isset( $named[ $code ] ) ) {
+				$payload['coupon_lines'][ $i ] = self::named_line( $line, ...$named[ $code ] );
 				continue;
 			}
 			$discounts = $discounts ?? new \WC_Discounts( $order );
 			$coupon    = new \WC_Coupon( $code );
-			$valid     = $discounts->is_coupon_valid( $coupon );
+			// Spend limits read the stored subtotal, not the till's lines: wc/v3 judges those after the write.
+			add_filter( 'woocommerce_coupon_validate_minimum_amount', $within, PHP_INT_MAX );
+			add_filter( 'woocommerce_coupon_validate_maximum_amount', $within, PHP_INT_MAX );
+			$valid = $discounts->is_coupon_valid( $coupon );
+			remove_filter( 'woocommerce_coupon_validate_minimum_amount', $within, PHP_INT_MAX );
+			remove_filter( 'woocommerce_coupon_validate_maximum_amount', $within, PHP_INT_MAX );
 			// The till's amount, gross on a tax-inclusive store as a fixed_cart amount is there.
 			$amount = (float) ( $line['discount'] ?? 0 ) + ( $order->get_prices_include_tax() ? (float) ( $line['discount_tax'] ?? 0 ) : 0 );
 			if ( ! is_wp_error( $valid ) || $amount <= 0 || ! self::spreads_uniformly( $coupon ) ) {
 				continue;
 			}
-			// A percent replays at the store's percent only if it reproduces the till's discount; WooCommerce
-			// rounds each line's discount, so allow a cent a line. Further off, the percent changed since sync.
+			// A percent replays at the store's percent only if it reproduces the till's discount on the pushed
+			// lines; WooCommerce rounds each line's discount, so allow a cent a line.
 			$percent = 'percent' === $coupon->get_discount_type();
-			$drift   = abs( (float) $coupon->get_amount() * (float) $order->get_subtotal() / 100 - (float) ( $line['discount'] ?? 0 ) );
-			if ( $percent && $drift > count( $order->get_items() ) * pow( 10, -wc_get_price_decimals() ) ) {
+			$cent    = pow( 10, -wc_get_price_decimals() );
+			$drift   = abs( (float) $coupon->get_amount() * $subtotal / 100 - (float) ( $line['discount'] ?? 0 ) );
+			if ( $percent && $drift > count( $posted ? $posted : $order->get_items() ) * $cent ) {
 				continue;
 			}
-			$minted = $named[ $code ] ?? self::mint( $taken );
-			$taken[ Quick_Discount::normalize_code( $minted ) ] = true;
-			$payload['coupon_lines'][ $i ] = array(
-				'code'      => $minted,
-				'meta_data' => array(
-					array(
-						'key'   => Quick_Discount::META_KEY,
-						'value' => array(
-							'discount_type' => $percent ? 'percent' : 'fixed_cart',
-							'amount'        => $percent ? wc_format_decimal( $coupon->get_amount() ) : wc_format_decimal( $amount, wc_get_price_decimals() ),
-						),
-					),
-					array(
-						'key'   => self::META_KEY,
-						'value' => array(
-							'code'   => $code,
-							'reason' => wp_strip_all_tags( html_entity_decode( $valid->get_error_message(), ENT_QUOTES ) ),
-						),
-					),
-				),
+			// On lines taxed differently, where the discount sits moves the tax: only a percent that matches the
+			// till line by line, as the order's one coupon, converts. A deleted coupon reads as fixed_cart.
+			if ( ! self::taxed_alike( $order, $posted ) && ! ( $percent && 1 === $coupons && self::matches_by_line( $posted, (float) $coupon->get_amount(), $cent ) ) ) {
+				continue;
+			}
+			$minted           = self::mint( $taken );
+			$taken[ $minted ] = true;
+			$intent           = array(
+				'discount_type' => $percent ? 'percent' : 'fixed_cart',
+				'amount'        => $percent ? wc_format_decimal( $coupon->get_amount() ) : wc_format_decimal( $amount, wc_get_price_decimals() ),
 			);
+			$refusal          = array(
+				'code'   => $code,
+				'reason' => wp_strip_all_tags( html_entity_decode( $valid->get_error_message(), ENT_QUOTES ) ),
+			);
+			$payload['coupon_lines'][ $i ] = self::named_line( $line, $minted, $intent, $refusal );
 		}
 		return $payload;
+	}
+
+	/**
+	 * The quick-discount line that replaces a claimed line, keeping the till's POS uuid for pairing.
+	 *
+	 * @param array  $line    The claimed line as posted.
+	 * @param string $code    The quick discount's code.
+	 * @param array  $intent  Its quick-discount intent.
+	 * @param array  $refused The refused code and reason.
+	 */
+	private static function named_line( array $line, string $code, array $intent, array $refused ): array {
+		$meta = array(
+			array(
+				'key'   => Quick_Discount::META_KEY,
+				'value' => $intent,
+			),
+			array(
+				'key'   => self::META_KEY,
+				'value' => $refused,
+			),
+		);
+		$uuid = Pos_Uuid::read_valid_uuid_from_meta( is_array( $line['meta_data'] ?? null ) ? $line['meta_data'] : array() );
+		if ( '' !== $uuid ) {
+			$meta[] = array(
+				'key'   => Pos_Uuid::META_KEY,
+				'value' => $uuid,
+			);
+		}
+		return array(
+			'code'      => $code,
+			'meta_data' => $meta,
+		);
+	}
+
+	/**
+	 * Whether each pushed line's discount (subtotal less total) is the percent of its subtotal, to a cent.
+	 *
+	 * @param array $posted  The till's lines that carry a subtotal.
+	 * @param float $percent The store's percent.
+	 * @param float $cent    The smallest price unit.
+	 */
+	private static function matches_by_line( array $posted, float $percent, float $cent ): bool {
+		foreach ( $posted as $line ) {
+			$subtotal = (float) $line['subtotal'];
+			if ( ! is_numeric( $line['total'] ?? null ) || abs( $subtotal - (float) $line['total'] - $percent * $subtotal / 100 ) > $cent ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -123,6 +201,25 @@ final class Refused_Coupon {
 		$scope = array( $coupon->get_product_ids(), $coupon->get_excluded_product_ids(), $coupon->get_product_categories(), $coupon->get_excluded_product_categories() );
 		return in_array( $coupon->get_discount_type(), array( 'percent', 'fixed_cart' ), true ) && array() === array_filter( $scope )
 			&& ! $coupon->get_exclude_sale_items() && ! $coupon->get_limit_usage_to_x_items();
+	}
+
+	/**
+	 * Whether every stored and posted line has one tax status and class (or tax is off), so any split of
+	 * one amount over the lines records the same tax.
+	 *
+	 * @param \WC_Order $order  The stored order.
+	 * @param array     $posted The till's lines that carry a subtotal.
+	 */
+	private static function taxed_alike( \WC_Order $order, array $posted ): bool {
+		$kinds = array();
+		foreach ( $order->get_items() as $item ) {
+			$kinds[ $item->get_tax_status() . '|' . $item->get_tax_class() ] = true;
+		}
+		foreach ( $posted as $line ) {
+			$product = wc_get_product( (int) ( empty( $line['variation_id'] ) ? ( $line['product_id'] ?? 0 ) : $line['variation_id'] ) );
+			$kinds[ $product ? $product->get_tax_status() . '|' . $product->get_tax_class() : 'taxable|' . ( is_string( $line['tax_class'] ?? null ) ? $line['tax_class'] : '' ) ] = true;
+		}
+		return ! wc_tax_enabled() || count( $kinds ) < 2;
 	}
 
 	/**

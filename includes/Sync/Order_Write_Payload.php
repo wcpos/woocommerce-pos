@@ -67,8 +67,8 @@ final class Order_Write_Payload {
 	/** Plain item meta the stock helper reads as its baseline (wc_maybe_adjust_line_item_product_stock). */
 	private const STOCK_BASELINE_ITEM_META = array( '_reduced_stock', '_restock_refunded_items' );
 
-	/** Item meta only the server writes: the Tip fee's row mark (ADR 0040 rule 2). */
-	private const SERVER_ITEM_META = array( Ledger::TIP_FEE_META_KEY );
+	/** Item meta only the server writes: the Tip fee's row mark (ADR 0040 rule 2), a refused coupon's name. */
+	private const SERVER_ITEM_META = array( Ledger::TIP_FEE_META_KEY, Refused_Coupon::META_KEY );
 
 	/**
 	 * Shape a CREATE payload for the wc/v3 forward.
