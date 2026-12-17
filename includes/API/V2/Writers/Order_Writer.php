@@ -535,8 +535,9 @@ class Order_Writer extends Null_Writer {
 	 *
 	 * wc/v3 applies coupon_lines by code and drops their meta_data, so the store minted a fresh
 	 * uuid on the next read and the till, which pairs acked lines by that uuid alone, could not
-	 * find its line. A code appears once per order. A line posted without a uuid keeps the one
-	 * the store makes; an unchanged coupon set never reaches wc/v3, so its lines are not touched.
+	 * find its line. A code appears once per order; a uuid posted on two codes would make two lines
+	 * look like one, so it is not kept. A line posted without a usable uuid keeps the one the store
+	 * makes; an unchanged coupon set never reaches wc/v3, so its lines are not touched.
 	 *
 	 * @param \WC_Order $order  The saved order.
 	 * @param mixed     $posted The forwarded coupon_lines.
@@ -548,9 +549,10 @@ class Order_Writer extends Null_Writer {
 				$uuids[ wc_strtolower( wc_format_coupon_code( $line['code'] ) ) ] = Pos_Uuid::read_valid_uuid_from_meta( $line['meta_data'] );
 			}
 		}
+		$posted_count = array_count_values( array_filter( $uuids ) );
 		foreach ( $order->get_coupons() as $item ) {
 			$uuid = $uuids[ wc_strtolower( $item->get_code() ) ] ?? '';
-			if ( '' !== $uuid && $uuid !== $item->get_meta( Pos_Uuid::META_KEY, true ) ) {
+			if ( '' !== $uuid && 1 === $posted_count[ $uuid ] && $uuid !== $item->get_meta( Pos_Uuid::META_KEY, true ) ) {
 				$item->update_meta_data( Pos_Uuid::META_KEY, $uuid );
 				$item->save();
 			}

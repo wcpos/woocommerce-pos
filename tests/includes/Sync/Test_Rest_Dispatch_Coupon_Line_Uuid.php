@@ -208,6 +208,37 @@ class Test_Rest_Dispatch_Coupon_Line_Uuid extends Sync_REST_Store_Test_Case {
 		$this->assertSame( $acked, self::stored_uuids( $order_id ) );
 	}
 
+	/** One uuid posted on two codes would make two lines look like one: neither keeps it. */
+	public function test_a_uuid_posted_on_two_coupon_codes_is_kept_on_neither(): void {
+		$created  = $this->create_couponed_order()->get_data()['document'];
+		$order_id = (int) $created['id'];
+		$this->make_coupon( 'pin20', 2.00 );
+
+		$response = $this->push_envelope(
+			'update',
+			array(
+				'coupon_lines' => array(
+					array(
+						'code'      => 'pin10',
+						'meta_data' => self::uuid_meta( self::NEW_UUID ),
+					),
+					array(
+						'code'      => 'pin20',
+						'meta_data' => self::uuid_meta( self::NEW_UUID ),
+					),
+				),
+				'meta_data'    => self::uuid_meta( self::REC ),
+			),
+			$this->order_revision( $order_id )
+		);
+
+		$this->assertSame( 200, $response->get_status() );
+		$acked = self::acked_uuids( $response );
+		$this->assertCount( 2, array_unique( $acked ) );
+		$this->assertNotContains( self::NEW_UUID, $acked );
+		$this->assertSame( $acked, self::stored_uuids( $order_id ) );
+	}
+
 	/** Line items, fees and shipping lines already keep a posted uuid: wc/v3 applies their meta_data. */
 	public function test_new_product_fee_and_shipping_lines_keep_their_posted_uuids(): void {
 		$created  = $this->create_couponed_order()->get_data()['document'];
