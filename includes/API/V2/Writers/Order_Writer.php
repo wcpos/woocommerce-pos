@@ -407,8 +407,9 @@ class Order_Writer extends Null_Writer {
 				$order->set_created_via( 'woocommerce-pos' );
 			}
 		};
-		$qd = new Quick_Discount();
-		$persist_discount = static function ( $order, $request, $creating ) use ( $qd, $context, $prepared ) {
+		$qd               = new Quick_Discount();
+		$written_id       = 0;
+		$persist_discount = static function ( $order, $request, $creating ) use ( $qd, $context, $prepared, &$written_id ) {
 			// save_object() reloads the order before this action: compare IDs, not objects.
 			$intent  = Order_Write_Intent::current();
 			$subject = null !== $intent ? $intent->subject() : null;
@@ -416,7 +417,7 @@ class Order_Writer extends Null_Writer {
 			if ( $order instanceof \WC_Order && $id === $order->get_id()
 				&& $request->get_route() === $prepared['route'] && ( 'create' === $context['operation'] ) === $creating ) {
 				$qd->persist( $order );
-				self::keep_posted_coupon_uuids( $order, $prepared['payload']['coupon_lines'] ?? null );
+				$written_id = $order->get_id();
 			}
 		};
 		// wc/v3 adjusts a set line's stock only on processing/completed/on-hold (and restores a removed
@@ -452,6 +453,10 @@ class Order_Writer extends Null_Writer {
 			$order   = ! empty( $context['recalculate_coupons'] ) && $written ? wc_get_order( $context['id'] ) : null;
 			if ( $order instanceof \WC_Order ) {
 				$order->recalculate_coupons();
+			}
+			$order = $written && $written_id ? wc_get_order( $written_id ) : null;
+			if ( $order instanceof \WC_Order ) {
+				self::keep_posted_coupon_uuids( $order, $prepared['payload']['coupon_lines'] ?? null );
 			}
 			return $response;
 		} finally {
