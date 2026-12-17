@@ -64,7 +64,7 @@ final class Selling_Guard {
 	 * @param array          $forward The shaped forward payload.
 	 * @param bool           $paid    Whether the stored sale carries a payment.
 	 * @param int            $create_store On a create, the till store the sale is stamped with (the forward's `_pos_store` is stripped).
-	 * @return array{forward: array, refused: list<array{permission: string, code: string, message: string, kept: bool}>}|\WP_Error
+	 * @return array{forward: array, refused: list<array{permission: string, code: string, message: string, kept: bool}>, corrections: list<array{item: string, quantity: string, permissions: list<string>, refused: string, kept: string}>}|\WP_Error
 	 */
 	public static function judge( ?\WC_Order $stored, array $forward, bool $paid, int $create_store = 0 ) {
 		$invalid = self::invalid_money( $forward );
@@ -74,9 +74,11 @@ final class Selling_Guard {
 		$judged  = self::judge_taxes( $stored, $forward, $paid, $create_store );
 		$state   = $judged['state'];
 		$entries = array();
+		$corrections = array();
 		foreach ( array( 'judge_coupons', 'judge_prices', 'judge_custom_lines', null ) as $judge ) {
 			$forward = $judged['forward'];
 			$entries = array_column( $judged['refused'], null, 'permission' ) + $entries;
+			$corrections = array_merge( $corrections, $judged['corrections'] ?? array() );
 			$judged  = null === $judge ? null : self::$judge( $stored, $forward, $paid, $state, $create_store );
 			if ( is_wp_error( $judged ) ) {
 				return $judged;
@@ -85,6 +87,7 @@ final class Selling_Guard {
 		return array(
 			'forward' => $forward,
 			'refused' => array_values( array_filter( array_replace( array_fill_keys( self::REGISTRY_ORDER, null ), $entries ) ) ),
+			'corrections' => $corrections,
 		);
 	}
 
@@ -96,9 +99,10 @@ final class Selling_Guard {
 	 * @param bool           $paid    Whether the stored sale carries a payment.
 	 * @param Tax_State      $state   The sale's tax state (judge()).
 	 * @param int            $create_store The till store on a create (judge()).
-	 * @return array|\WP_Error A line whose net would move with its quantity (line_model()) is a 422 on an open sale.
+	 * @return array{forward: array, refused: list<array{permission: string, code: string, message: string, kept: bool}>, corrections: list<array{item: string, quantity: string, permissions: list<string>, refused: string, kept: string}>}|\WP_Error A line whose net would move with its quantity (line_model()) is a 422 on an open sale.
 	 */
 	public static function judge_prices( ?\WC_Order $stored, array $forward, bool $paid, Tax_State $state, int $create_store = 0 ) {
+		$corrections = array();
 		$refused = array();
 		$store   = self::store_id( $stored, $create_store );
 		$recalc  = self::recalc( $stored, $forward );
@@ -125,10 +129,21 @@ final class Selling_Guard {
 			}
 			if ( $missing && ! $paid ) {
 				$forward['line_items'][ $i ] = self::restore_line( $line, $view, $ref, array() );
+				$amount = is_numeric( $lines[ $i ]['total'] ?? null ) ? $lines[ $i ]['total'] : ( $line['subtotal'] ?? null );
+				if ( is_numeric( $amount ) && 0 !== self::cmp( $amount, $forward['line_items'][ $i ]['total'] ) ) {
+					$item = $view['item'] ?? self::product( $view );
+					$corrections[] = array(
+						'item'        => $item ? $item->get_name() : '',
+						'quantity'    => self::qty( $line['quantity'] ?? $view['qty'] ),
+						'permissions' => array_values( $missing ),
+						'refused'     => (string) $amount,
+						'kept'        => (string) $forward['line_items'][ $i ]['total'],
+					);
+				}
 				$forward                     = self::remove_rebound( $forward, $view );
 			}
 		}
-		return self::result( $forward, $refused, $paid );
+		return self::result( $forward, $refused, $paid ) + array( 'corrections' => $corrections );
 	}
 
 	/**

@@ -61,6 +61,9 @@ class Order_Writer extends Null_Writer {
 	 */
 	private array $late_provenance_refusals = array();
 
+	/** @var array Selling corrections to report after the create's identity proof. */
+	private array $create_corrections = array();
+
 	/** Construct the order writer. */
 	public function __construct( object $store, ?Order_Write_Payload $order_payload = null ) {
 		$this->store         = $store;
@@ -94,6 +97,8 @@ class Order_Writer extends Null_Writer {
 		if ( is_wp_error( $judged ) ) {
 			return $judged;
 		}
+		$this->create_corrections = $judged['corrections'] ?? array();
+
 		$forward = $judged['forward'];
 		if ( isset( $till_meta['_wcpos_sale_time'] ) ) {
 			$till_meta['_wcpos_sale_received_gmt'] = gmdate( 'Y-m-d\TH:i:s\Z' );
@@ -305,6 +310,8 @@ class Order_Writer extends Null_Writer {
 		if ( $order ) {
 			Order_Notes::add_creation_note( $order, get_current_user_id(), $order->get_meta( '_pos_store' ) );
 		}
+		$this->report_selling_corrections( $id, $this->create_corrections );
+		$this->create_corrections = array();
 	}
 
 	/** Restore audit metadata and tax IDs after recovery. */
@@ -340,6 +347,24 @@ class Order_Writer extends Null_Writer {
 			}
 		}
 		$this->report_kept_selling_changes( $id, $context['selling_refused'] ?? array() );
+		$this->report_selling_corrections( $id, $context['selling_corrections'] ?? array() );
+	}
+
+	/** Log each open-sale price correction when its internal note is new. */
+	private function report_selling_corrections( int $id, array $corrections ): void {
+		if ( ! $corrections ) {
+			return;
+		}
+		$order = wc_get_order( $id );
+		if ( ! $order instanceof \WC_Order ) {
+			return;
+		}
+		foreach ( $corrections as $entry ) {
+			$text = Order_Notes::add_selling_correction_note( $order, $entry, get_current_user_id() );
+			if ( is_string( $text ) ) {
+				Logger::warning( sprintf( 'WCPOS order #%d: %s', $id, $text ), array( 'order_id' => $id ) );
+			}
+		}
 	}
 
 	/**
@@ -790,6 +815,7 @@ class Order_Writer extends Null_Writer {
 			'fill_provenance' => $fill_provenance,
 			'provenance_refused' => $provenance_refused,
 			'selling_refused' => $judged['refused'],
+			'selling_corrections' => $judged['corrections'] ?? array(),
 		);
 		if ( null !== $restart_gmt ) {
 			$context['restart_gmt'] = $restart_gmt;

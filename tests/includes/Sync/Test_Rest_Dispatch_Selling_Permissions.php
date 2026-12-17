@@ -2102,4 +2102,262 @@ class Test_Rest_Dispatch_Selling_Permissions extends Sync_REST_Store_Test_Case {
 
 		return $this->server->dispatch( $record );
 	}
+
+	private function correction_note( string $cashier, string $qty, string $item, string $refused, string $kept, string $words ): string {
+		return sprintf( '%1$s rang %2$s × %3$s at %4$s; not permitted (%5$s); kept the store price %6$s.', $cashier, $qty, $item, $refused, $words, $kept );
+	}
+
+	public function test_selling_price_correction_on_open_sale_writes_one_note_and_one_log_line(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 1, '12', '12' );
+		$item     = $this->first_item( $order_id );
+		$expected = $this->correction_note( wp_get_current_user()->display_name, '1', $item->get_name(), '$11.00', '$12.00', 'discounts' );
+		$prefix   = sprintf( 'WCPOS order #%d: ', $order_id ) . $expected;
+		$this->deny( self::DISCOUNTS );
+		$logged  = array();
+		$capture = $this->capture_log( $logged );
+
+		// Act.
+		try {
+			$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item->get_id(), '11', '12', 1 ) ) ) );
+		} finally {
+			remove_filter( 'wcpos_logging', $capture, 10 );
+		}
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( '12.00', $this->subtotal( $order_id ) );
+		$notes = $this->notes_starting( $order_id, $expected );
+		$this->assertCount( 1, $notes );
+		$this->assertSame( $expected, $notes[0]->content );
+		$this->assertFalse( $notes[0]->customer_note );
+		$this->assertCount( 1, array_filter( $logged, static fn( $message ) => 0 === strpos( $message, $prefix ) ) );
+	}
+
+	public function test_selling_price_raise_correction_on_open_sale_names_price_changes(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 2 );
+		$item     = $this->first_item( $order_id );
+		$expected = $this->correction_note( wp_get_current_user()->display_name, '2', $item->get_name(), '$24.00', '$20.00', 'price changes' );
+		$this->deny( self::PRICES );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item->get_id(), '12', '10', 2 ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertCount( 1, $this->notes_starting( $order_id, $expected ) );
+	}
+
+	public function test_selling_price_correction_repeat_push_adds_no_second_note(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 1, '12', '12' );
+		$item     = $this->first_item( $order_id );
+		$payload  = array( 'line_items' => array( $this->pos_line( $item->get_id(), '11', '12', 1 ) ) );
+		$expected = $this->correction_note( wp_get_current_user()->display_name, '1', $item->get_name(), '$11.00', '$12.00', 'discounts' );
+		$prefix   = sprintf( 'WCPOS order #%d: ', $order_id );
+		$this->deny( self::DISCOUNTS );
+
+		// Act.
+		$first   = $this->push_update( $order_id, $payload );
+		$logged  = array();
+		$capture = $this->capture_log( $logged );
+		try {
+			$second = $this->push_update( $order_id, $payload );
+		} finally {
+			remove_filter( 'wcpos_logging', $capture, 10 );
+		}
+
+		// Assert.
+		$this->assertSame( 200, $first->get_status() );
+		$this->assertSame( 200, $second->get_status() );
+		$this->assertCount( 1, $this->notes_starting( $order_id, $expected ) );
+		$this->assertCount( 0, array_filter( $logged, static fn( $message ) => 0 === strpos( $message, $prefix ) && false !== strpos( $message, 'rang' ) ) );
+	}
+
+	public function test_selling_price_correction_different_refused_price_adds_one_more_note(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 1, '12', '12' );
+		$item     = $this->first_item( $order_id );
+		$cashier  = wp_get_current_user()->display_name;
+		$this->deny( self::DISCOUNTS );
+
+		// Act.
+		$first  = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item->get_id(), '11', '12', 1 ) ) ) );
+		$second = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item->get_id(), '10', '12', 1 ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $first->get_status() );
+		$this->assertSame( 200, $second->get_status() );
+		$this->assertCount( 2, $this->notes_starting( $order_id, $cashier . ' rang ' ) );
+		foreach ( array( '$11.00', '$10.00' ) as $refused ) {
+			$expected = $this->correction_note( $cashier, '1', $item->get_name(), $refused, '$12.00', 'discounts' );
+			$this->assertCount( 1, $this->notes_starting( $order_id, $expected ) );
+		}
+	}
+
+	public function test_selling_price_edit_with_permission_writes_no_correction_note(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 1, '12', '12' );
+		$item_id  = $this->first_item( $order_id )->get_id();
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item_id, '11', '12', 1 ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( '11.00', $this->subtotal( $order_id ) );
+		$notes = wc_get_order_notes( array( 'order_id' => $order_id ) );
+		$this->assertCount( 0, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
+	}
+
+	public function test_selling_price_change_on_paid_sale_adds_no_correction_note(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 1 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$recorded = $this->record_cash( $order_id, '1.00' );
+		$this->assertSame( 200, $recorded->get_status() );
+		$this->assertSame( 'pos-partial', wc_get_order( $order_id )->get_status() );
+		$this->deny( self::PRICES );
+
+		// Act.
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item_id, '12', '10', 1 ) ) ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertCount( 1, $this->notes_starting( $order_id, 'Kept without permission' ) );
+		$notes = wc_get_order_notes( array( 'order_id' => $order_id ) );
+		$this->assertCount( 0, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
+	}
+
+	public function test_selling_offline_record_after_price_correction_leaves_balance_explained(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 1, '12', '12' );
+		$item     = $this->first_item( $order_id );
+		$expected = $this->correction_note( wp_get_current_user()->display_name, '1', $item->get_name(), '$11.00', '$12.00', 'discounts' );
+		$this->deny( self::DISCOUNTS );
+
+		// Act.
+		$pushed   = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item->get_id(), '11', '12', 1 ) ) ) );
+		$on_push  = $this->notes_starting( $order_id, $expected );
+		$recorded = $this->record_cash( $order_id, '11.00' );
+
+		// Assert.
+		$this->assertSame( 200, $pushed->get_status() );
+		$this->assertCount( 1, $on_push );
+		$this->assertSame( 200, $recorded->get_status() );
+		$order = wc_get_order( $order_id );
+		$this->assertSame( '12.00', $order->get_total() );
+		$this->assertSame( 'pos-partial', $order->get_status() );
+		$this->assertCount( 1, $this->notes_starting( $order_id, $expected ) );
+		$notes = wc_get_order_notes( array( 'order_id' => $order_id ) );
+		$this->assertCount( 1, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
+	}
+
+	public function test_selling_regular_price_correction_at_same_total_writes_no_correction_note(): void {
+		$order_id = $this->make_pos_order( 'pos-open', 1 );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$this->deny( self::PRICES );
+
+		$response = $this->push_update( $order_id, array( 'line_items' => array( $this->pos_line( $item_id, '10', '12', 1 ) ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array( $this->refusal( self::PRICES, false ) ), $response->get_data()['refused'] );
+		$this->assertSame( '10.00', $this->subtotal( $order_id ) );
+		$notes = wc_get_order_notes( array( 'order_id' => $order_id ) );
+		$this->assertCount( 0, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
+	}
+
+	public function test_selling_price_correction_repeat_push_with_entity_in_cashier_name_adds_no_second_note(): void {
+		$user_id = get_current_user_id();
+		wp_update_user( array( 'ID' => $user_id, 'display_name' => 'Tom & Jerry' ) );
+		$this->assertSame( 'Tom &amp; Jerry', get_userdata( $user_id )->display_name );
+		$order_id = $this->make_pos_order( 'pos-open', 1, '12', '12' );
+		$item_id  = $this->first_item( $order_id )->get_id();
+		$payload  = array( 'line_items' => array( $this->pos_line( $item_id, '11', '12', 1 ) ) );
+		$this->deny( self::DISCOUNTS );
+
+		$first  = $this->push_update( $order_id, $payload );
+		$second = $this->push_update( $order_id, $payload );
+		$third  = $this->push_update( $order_id, $payload );
+
+		$this->assertSame( 200, $first->get_status() );
+		$this->assertSame( 200, $second->get_status() );
+		$this->assertSame( 200, $third->get_status() );
+		$notes = wc_get_order_notes( array( 'order_id' => $order_id ) );
+		$this->assertCount( 1, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
+	}
+
+	public function test_selling_price_correction_on_create_writes_one_note_and_one_log_line(): void {
+		// Arrange.
+		$product  = $this->product( '10' );
+		$expected = $this->correction_note( wp_get_current_user()->display_name, '1', $product->get_name(), '$7.00', '$10.00', 'discounts' );
+		$this->deny( self::DISCOUNTS );
+		$logged  = array();
+		$capture = $this->capture_log( $logged );
+
+		// Act.
+		try {
+			$response = $this->push_envelope(
+				'create',
+				array(
+					'line_items' => array( $this->catalogue_line( $product, '7' ) ),
+					'meta_data'  => $this->uuid_meta(),
+				)
+			);
+		} finally {
+			remove_filter( 'wcpos_logging', $capture, 10 );
+		}
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status() );
+		$order_id = (int) $response->get_data()['document']['id'];
+		$notes    = $this->notes_starting( $order_id, $expected );
+		$this->assertCount( 1, $notes );
+		$this->assertSame( $expected, $notes[0]->content );
+		$this->assertFalse( $notes[0]->customer_note );
+		$prefix = sprintf( 'WCPOS order #%d: ', $order_id ) . $expected;
+		$this->assertCount( 1, array_filter( $logged, static fn( $message ) => 0 === strpos( $message, $prefix ) ) );
+	}
+
+	public function test_selling_create_with_nothing_refused_writes_no_correction_note(): void {
+		// Arrange.
+		$product = $this->product( '10' );
+		$this->deny( self::DISCOUNTS );
+
+		// Act.
+		$response = $this->push_envelope(
+			'create',
+			array(
+				'line_items' => array( $this->catalogue_line( $product ) ),
+				'meta_data'  => $this->uuid_meta(),
+			)
+		);
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status() );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$notes = wc_get_order_notes( array( 'order_id' => (int) $response->get_data()['document']['id'] ) );
+		$this->assertCount( 0, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
+	}
+
+	public function test_selling_price_correction_repeat_push_with_ampersand_and_quote_in_item_name_adds_no_second_note(): void {
+		// Arrange.
+		$order_id = $this->make_pos_order( 'pos-open', 1, '12', '12' );
+		$item     = $this->first_item( $order_id );
+		$item->set_name( 'Fish & "Chips"' );
+		$item->save();
+		$this->deny( self::DISCOUNTS );
+		$payload = array( 'line_items' => array( $this->pos_line( $item->get_id(), '11', '12', 1 ) ) );
+
+		// Act.
+		$first  = $this->push_update( $order_id, $payload );
+		$second = $this->push_update( $order_id, $payload );
+
+		// Assert.
+		$this->assertSame( 200, $first->get_status() );
+		$this->assertSame( 200, $second->get_status() );
+		$notes = wc_get_order_notes( array( 'order_id' => $order_id ) );
+		$this->assertCount( 1, array_filter( $notes, static fn( $note ) => false !== strpos( $note->content, ' rang ' ) ) );
+	}
 }
