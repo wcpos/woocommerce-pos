@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-13T06:42:11+00:00\n"
+"POT-Creation-Date: 2026-12-16T18:39:54+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -846,9 +846,9 @@ msgstr ""
 
 #: includes/API/V1/Receipts_Controller.php:360
 #: includes/API/V1/Receipts_Controller.php:368
-#: includes/Templates/Receipt.php:253
 #: includes/Templates/Receipt.php:261
-#: includes/Templates/Receipt.php:272
+#: includes/Templates/Receipt.php:269
+#: includes/Templates/Receipt.php:280
 msgid "Could not generate the receipt PDF."
 msgstr ""
 
@@ -858,7 +858,7 @@ msgstr ""
 
 #: includes/API/V1/Receipts_Controller.php:403
 #: includes/API/V2/Closures_Controller.php:394
-#: includes/Templates/Receipt.php:544
+#: includes/Templates/Receipt.php:552
 msgid "The closure request could not be completed."
 msgstr ""
 
@@ -1357,14 +1357,14 @@ msgstr ""
 
 #. translators: POS order status label.
 #: includes/Orders.php:124
-#: includes/Orders.php:1245
+#: includes/Orders.php:1253
 msgctxt "Order status"
 msgid "POS - Open"
 msgstr ""
 
 #. translators: POS order status label.
 #: includes/Orders.php:125
-#: includes/Orders.php:1263
+#: includes/Orders.php:1271
 msgctxt "Order status"
 msgid "POS - Partial Payment"
 msgstr ""
@@ -1376,7 +1376,7 @@ msgid "Order status set by %s; no payment was taken at the till."
 msgstr ""
 
 #. translators: %s is the number of orders with POS - Open status.
-#: includes/Orders.php:1251
+#: includes/Orders.php:1259
 #, php-format
 msgid "POS - Open <span class=\"count\">(%s)</span>"
 msgid_plural "POS - Open <span class=\"count\">(%s)</span>"
@@ -1384,7 +1384,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s is the number of orders with POS - Partial Payment status.
-#: includes/Orders.php:1269
+#: includes/Orders.php:1277
 #, php-format
 msgid "POS - Partial Payment <span class=\"count\">(%s)</span>"
 msgid_plural "POS - Partial Payment <span class=\"count\">(%s)</span>"
@@ -6209,69 +6209,69 @@ msgstr ""
 msgid "You do not have permission to modify checkout settings."
 msgstr ""
 
-#: includes/Templates/Receipt.php:99
-#: includes/Templates/Receipt.php:108
+#: includes/Templates/Receipt.php:107
+#: includes/Templates/Receipt.php:116
 msgid "You do not have permission to view this receipt."
 msgstr ""
 
-#: includes/Templates/Receipt.php:142
+#: includes/Templates/Receipt.php:150
 msgid "No closure template is enabled."
 msgstr ""
 
-#: includes/Templates/Receipt.php:226
+#: includes/Templates/Receipt.php:234
 msgid "No receipt template is configured."
 msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Templates/Receipt.php:392
+#: includes/Templates/Receipt.php:400
 msgid "Receipt Error"
 msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Templates/Receipt.php:453
+#: includes/Templates/Receipt.php:461
 msgid "Receipt Template Error"
 msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Templates/Receipt.php:454
+#: includes/Templates/Receipt.php:462
 msgid "There was a problem rendering the receipt template. This is usually caused by a syntax error or undefined variable in the template code."
 msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Templates/Receipt.php:460
+#: includes/Templates/Receipt.php:468
 msgid "File:"
 msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Templates/Receipt.php:461
+#: includes/Templates/Receipt.php:469
 msgid "Line:"
 msgstr ""
 
 #. translators: Short WCPOS UI label; keep concise.
-#: includes/Templates/Receipt.php:465
+#: includes/Templates/Receipt.php:473
 msgid "Suggestions:"
 msgstr ""
 
 #. translators: Help text shown on the receipt template fatal error page.
-#: includes/Templates/Receipt.php:467
+#: includes/Templates/Receipt.php:475
 msgid "Check the template file for syntax errors (missing semicolons, brackets, etc.)"
 msgstr ""
 
 #. translators: Help text shown on the receipt template fatal error page.
-#: includes/Templates/Receipt.php:468
+#: includes/Templates/Receipt.php:476
 msgid "Ensure all variables used in the template are defined"
 msgstr ""
 
 #. translators: Help text shown on the receipt template fatal error page.
-#: includes/Templates/Receipt.php:469
+#: includes/Templates/Receipt.php:477
 msgid "Verify that any custom functions or classes exist"
 msgstr ""
 
-#: includes/Templates/Receipt.php:470
+#: includes/Templates/Receipt.php:478
 msgid "Try resetting to the default receipt template"
 msgstr ""
 
-#: includes/Templates/Receipt.php:474
+#: includes/Templates/Receipt.php:482
 msgid "Please contact the site administrator for assistance."
 msgstr ""
 

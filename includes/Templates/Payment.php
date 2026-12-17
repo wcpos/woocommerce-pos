@@ -254,7 +254,7 @@ class Payment {
 
 			// Logged in customer trying to pay for someone else's order.
 			if ( ! current_user_can( 'pay_for_order', $this->order_id ) ) {
-				wp_die( esc_html__( 'This order cannot be paid for. Please contact us if you need assistance.', 'woocommerce-pos' ) );
+				wp_die( esc_html__( 'This order cannot be paid for. Please contact us if you need assistance.', 'woocommerce-pos' ), '', array( 'response' => 403 ) );
 			}
 
 			// We need to reload the gateways here to use the current customer details.
@@ -547,11 +547,11 @@ class Payment {
 		$this->order = wc_get_order( $this->order_id );
 
 		if ( ! $this->order || $this->order->get_id() !== $this->order_id ) {
-			wp_die( esc_html__( 'Sorry, this order is invalid and cannot be paid for.', 'woocommerce-pos' ) );
+			wp_die( esc_html__( 'Sorry, this order is invalid and cannot be paid for.', 'woocommerce-pos' ), '', array( 'response' => 404 ) );
 		}
 
 		if ( $this->order->is_paid() ) {
-			wp_die( esc_html__( 'Sorry, this order has already been paid for.', 'woocommerce-pos' ) );
+			wp_die( esc_html__( 'Sorry, this order has already been paid for.', 'woocommerce-pos' ), '', array( 'response' => 409 ) );
 		}
 
 		$this->coupon_nonce               = wp_create_nonce( 'pos_coupon_action' );
