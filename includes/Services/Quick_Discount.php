@@ -8,6 +8,7 @@
 namespace WCPOS\WooCommercePOS\Services;
 
 use WCPOS\WooCommercePOS\Sync\Meta_Entry;
+use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 
 /**
  * Makes cashier intent available to WooCommerce only during a POS order write.
@@ -30,6 +31,13 @@ final class Quick_Discount {
 	 * @var array<string, array{discount_type:string, amount:string}>
 	 */
 	private $intents = array();
+
+	/**
+	 * Refused-coupon names (Refused_Coupon::META_KEY) and the line's POS uuid, indexed by normalized code.
+	 *
+	 * @var array<string, array{0: array, 1: string}>
+	 */
+	private $refused = array();
 
 	/**
 	 * Read and validate array or JSON intent, distinguishing absent from invalid.
@@ -130,6 +138,11 @@ final class Quick_Discount {
 				add_filter( 'woocommerce_order_recalculate_coupons_coupon_object', array( $this, 'filter_recalculation' ), 10, 2 );
 			}
 			$this->intents[ $code ] = $intent;
+			foreach ( $line['meta_data'] ?? array() as $entry ) {
+				if ( Refused_Coupon::META_KEY === Meta_Entry::key( $entry ) && is_array( Meta_Entry::value( $entry ) ) ) {
+					$this->refused[ $code ] = array( Meta_Entry::value( $entry ), Pos_Uuid::read_valid_uuid_from_meta( $line['meta_data'] ) );
+				}
+			}
 		}
 		return null;
 	}
@@ -219,6 +232,14 @@ final class Quick_Discount {
 			if ( $coupon ) {
 				$item->update_meta_data( 'coupon_info', $coupon->get_short_info() );
 				$item->update_meta_data( self::META_KEY, $this->intents[ $code ] );
+				if ( isset( $this->refused[ $code ] ) ) {
+					list( $refused, $uuid ) = $this->refused[ $code ];
+					$item->update_meta_data( Refused_Coupon::META_KEY, $refused );
+					// The till pairs coupon lines by uuid: the discount keeps the claimed line's.
+					if ( '' !== $uuid ) {
+						$item->update_meta_data( Pos_Uuid::META_KEY, $uuid );
+					}
+				}
 				$item->save();
 			}
 		}
@@ -233,6 +254,7 @@ final class Quick_Discount {
 		remove_filter( 'woocommerce_get_shop_coupon_data', array( $this, 'filter_data' ), 10 );
 		remove_filter( 'woocommerce_order_recalculate_coupons_coupon_object', array( $this, 'filter_recalculation' ), 10 );
 		$this->intents = array();
+		$this->refused = array();
 	}
 
 	/**
@@ -241,7 +263,7 @@ final class Quick_Discount {
 	 * @param string $code Coupon code.
 	 * @return string
 	 */
-	private static function normalize_code( string $code ): string {
+	public static function normalize_code( string $code ): string {
 		return wc_strtolower( wc_format_coupon_code( wc_clean( $code ) ) );
 	}
 }
