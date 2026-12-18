@@ -8,6 +8,7 @@
 namespace WCPOS\WooCommercePOS\Tests\Templates;
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\OrderHelper;
+use Automattic\WooCommerce\Testing\Tools\CodeHacking\Hacks\FunctionsMockerHack;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Receipt_Data_Builder;
 use WCPOS\WooCommercePOS\Templates\Gallery_Registry;
@@ -154,6 +155,59 @@ class Test_Receipt extends WC_REST_Unit_Test_Case {
 		$page = $this->render_receipt_page( $other->get_id(), $params );
 		$this->assertSame( 'Receipt document not found.', $page['error'] );
 		$this->assertSame( 404, $page['status'] );
+	}
+
+	/**
+	 * A missing, wrong or unknown-order key is refused with 403, as the pay and received pages
+	 * refuse theirs, never wp_die()'s default 500. One status for all three, so the answer does
+	 * not tell an unauthenticated caller which order ids exist.
+	 */
+	public function test_receipt_without_a_valid_key_is_refused_with_403(): void {
+		$order    = OrderHelper::create_order();
+		$template = array( 'template' => 'standard-receipt' );
+		$cases    = array(
+			'missing key' => array( $order->get_id(), $template ),
+			'wrong key'   => array( $order->get_id(), $template + array( 'key' => 'wc_order_wrong' ) ),
+			'no order'    => array( $order->get_id() + 1000, $template + array( 'key' => $order->get_order_key() ) ),
+		);
+
+		foreach ( $cases as $label => list( $order_id, $params ) ) {
+			$page = $this->render_receipt_page( $order_id, $params );
+			$this->assertSame( 'You do not have permission to view this receipt.', $page['error'], $label );
+			$this->assertSame( 403, $page['status'], $label );
+		}
+	}
+
+	/**
+	 * The POS reads the receipt page cross-origin (the hosted web app) to show it and print it, so
+	 * the page answers every origin as the plugin's other POS-facing responses do; a refusal too,
+	 * so the app reads the status instead of a network error.
+	 */
+	public function test_receipt_page_allows_any_origin(): void {
+		$order   = OrderHelper::create_order();
+		$headers = array();
+		FunctionsMockerHack::add_function_mocks(
+			array(
+				'header'       => static function ( string $header ) use ( &$headers ) {
+					$headers[] = $header;
+				},
+				// PHPUnit's own output has already "sent" the CLI headers.
+				'headers_sent' => '__return_false',
+			)
+		);
+		try {
+			$template = array( 'template' => 'standard-receipt' );
+			$page     = $this->render_receipt_page( $order->get_id(), $template + array( 'key' => $order->get_order_key() ) );
+			$this->assertNull( $page['error'] );
+			$this->assertContains( 'Access-Control-Allow-Origin: *', $headers );
+
+			$headers = array();
+			$page    = $this->render_receipt_page( $order->get_id(), $template );
+			$this->assertSame( 403, $page['status'] );
+			$this->assertContains( 'Access-Control-Allow-Origin: *', $headers );
+		} finally {
+			FunctionsMockerHack::get_hack_instance()->reset();
+		}
 	}
 
 	/** Build real paid POS and refund line fixtures for all receipt surfaces. */
