@@ -41,7 +41,7 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 	}
 
 	public function tearDown(): void {
-		unset( $_SERVER['HTTP_X_WCPOS'] );
+		unset( $_SERVER['HTTP_X_WCPOS'], $GLOBALS['wp_rest_additional_fields']['shop_order']['stored_value'] );
 		parent::tearDown();
 	}
 
@@ -1016,5 +1016,128 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 
 		// Assert.
 		$this->assert_refused( $response, 'wcpos_refund_not_permitted', 'You are not allowed to refund sales.', $order_id, $revision, $status, 1 );
+	}
+
+	/**
+	 * Register a stand-in for Pro's read-only `stored_value` field on `shop_order` (Pro
+	 * `includes/Stored_Value/Order_Field.php`): the stored-value lines each plugin keeps, for this order only.
+	 */
+	protected function stored_value_lines( int $order_id, array $amounts ): void {
+		register_rest_field(
+			'shop_order',
+			'stored_value',
+			array(
+				'get_callback' => static function ( array $data ) use ( $order_id, $amounts ): array {
+					if ( (int) ( $data['id'] ?? 0 ) !== $order_id ) {
+						return array();
+					}
+					$lines = array();
+					foreach ( $amounts as $n => $amount ) {
+						$lines[] = array(
+							'extension'   => 'fake',
+							'kind'        => 'coupon',
+							'line_id'     => (string) ( 900 + $n ),
+							'code'        => '…FAKE',
+							'display'     => 'Store credit …FAKE',
+							'amount'      => $amount,
+							'order_shape' => 'discount',
+						);
+					}
+					return $lines;
+				},
+				'schema'       => array(
+					'type'     => 'array',
+					'context'  => array( 'view', 'edit' ),
+					'readonly' => true,
+				),
+			)
+		);
+	}
+
+	public function test_void_cancel_open_sale_with_stored_value_without_refund_capability_returns_403(): void {
+		// Arrange: an open sale that holds 10.00 of store credit and no ledger row.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		$this->stored_value_lines( $order_id, array( '10.00' ) );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert: cancelling gives the balance back, so it is a refund.
+		$this->assert_refused( $response, 'wcpos_refund_not_permitted', 'You are not allowed to refund sales.', $order_id, $revision, 'pos-open', 1 );
+	}
+
+	public function test_void_delete_open_sale_with_stored_value_without_refund_capability_returns_403(): void {
+		// Arrange.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		$this->stored_value_lines( $order_id, array( '10.00' ) );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_delete( $order_id );
+
+		// Assert: refused, and the order is not trashed.
+		$this->assert_refused( $response, 'wcpos_refund_not_permitted', 'You are not allowed to refund sales.', $order_id, $revision, 'pos-open', 1 );
+	}
+
+	public function test_void_delete_itemless_sale_with_stored_value_without_capability_returns_403(): void {
+		// Arrange: no items and no ledger row, but 5.00 of store credit, so it is not an empty cart.
+		$order_id = $this->make_order( 'pos-open', 0 );
+		$this->stored_value_lines( $order_id, array( '5.00' ) );
+		$this->deny( Sale_Action_Guard::VOID );
+		$revision = $this->order_revision( $order_id );
+
+		// Act.
+		$response = $this->push_delete( $order_id );
+
+		// Assert: refused, and the order is not trashed.
+		$this->assert_refused( $response, 'wcpos_void_not_permitted', 'You are not allowed to void sales.', $order_id, $revision, 'pos-open', 0 );
+	}
+
+	public function test_void_cancel_open_sale_with_stored_value_with_both_capabilities_cancels(): void {
+		// Arrange.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		$this->stored_value_lines( $order_id, array( '10.00' ) );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::VOID ) );
+		$this->assertTrue( current_user_can( Sale_Action_Guard::REFUND ) );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
+	}
+
+	public function test_void_cancel_with_only_zero_stored_value_lines_with_void_without_refund_cancels(): void {
+		// Arrange: the stored-value lines hold nothing.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		$this->stored_value_lines( $order_id, array( '0.00', '0' ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert: the void capability alone suffices.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
+	}
+
+	public function test_void_cancel_when_another_order_holds_stored_value_with_void_without_refund_cancels(): void {
+		// Arrange: the stored value is on a different order.
+		$order_id = $this->make_order( 'pos-open', 1 );
+		$this->stored_value_lines( $order_id + 1000, array( '10.00' ) );
+		$this->deny( Sale_Action_Guard::REFUND );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled' );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
 	}
 }
