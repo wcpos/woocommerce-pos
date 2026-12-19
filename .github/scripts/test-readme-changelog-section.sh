@@ -66,4 +66,51 @@ set +e; bash "$script" "" "$tmp/readme.txt" >/dev/null 2>&1; rc=$?; set -e
 set +e; bash "$script" 1.10.16 "$tmp/nope.txt" >/dev/null 2>&1; rc=$?; set -e
 [[ $rc -eq 2 ]] || fail "unreadable readme should exit 2, got $rc"
 
-echo "ok: readme-changelog-section.sh (7 checks)"
+# 8. A single entry ends at the Upgrade Notice.
+cat > "$tmp/single.txt" <<'EOF'
+=== WCPOS ===
+Stable tag: 2.0.11
+
+== Changelog ==
+
+= 2.1.0 - 2026/12/19 =
+
+Only entry.
+
+* One bullet.
+
+== Upgrade Notice ==
+
+= 2.1.0 =
+Notice text.
+EOF
+out=$(bash "$script" 2.1.0 "$tmp/single.txt")
+expected=$'Only entry.\n\n* One bullet.'
+[[ "$out" == "$expected" ]] || fail "check 8: 2.1.0 body mismatch: $out"
+
+# 9. Two entries end at the next version and the Upgrade Notice respectively.
+cat > "$tmp/two.txt" <<'EOF'
+=== WCPOS ===
+Stable tag: 2.0.11
+
+== Changelog ==
+
+= 2.1.0 - 2026/12/19 =
+
+* Newer.
+
+= 2.0.11 - 2026/12/11 =
+
+* Older.
+
+== Upgrade Notice ==
+
+= 2.1.0 =
+Notice text.
+EOF
+out=$(bash "$script" 2.1.0 "$tmp/two.txt")
+[[ "$out" == "* Newer." ]] || fail "check 9: 2.1.0 body mismatch: $out"
+out=$(bash "$script" 2.0.11 "$tmp/two.txt")
+[[ "$out" == "* Older." ]] || fail "check 9: 2.0.11 body mismatch: $out"
+
+echo "ok: readme-changelog-section.sh (9 checks)"
