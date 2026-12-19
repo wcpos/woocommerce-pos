@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-19T08:07:57+00:00\n"
+"POT-Creation-Date: 2026-12-19T11:59:33+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -5451,19 +5451,19 @@ msgstr ""
 msgid "The session, register and store must describe the same scope."
 msgstr ""
 
-#: includes/Services/Sale_Action_Guard.php:164
+#: includes/Services/Sale_Action_Guard.php:192
 msgid "You are not allowed to void sales."
 msgstr ""
 
-#: includes/Services/Sale_Action_Guard.php:168
+#: includes/Services/Sale_Action_Guard.php:196
 msgid "You are not allowed to refund sales."
 msgstr ""
 
-#: includes/Services/Sale_Action_Guard.php:172
+#: includes/Services/Sale_Action_Guard.php:200
 msgid "You are not allowed to reopen or edit a completed sale."
 msgstr ""
 
-#: includes/Services/Sale_Action_Guard.php:176
+#: includes/Services/Sale_Action_Guard.php:204
 msgid "You are not allowed to change an order's status."
 msgstr ""
 
