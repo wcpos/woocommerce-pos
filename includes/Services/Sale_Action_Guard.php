@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * 5. `pos-open` on an unlocked sale or on create: the till flow, exempt.
  * 6. Anything else (`pending`, `on-hold`): an order-status change.
  *
- * A void of a sale that holds money gives money back, so it needs the refund capability too,
+ * A void of a sale that holds money or stored value gives money back, so it needs the refund capability too,
  * checked after the void capability.
  */
 final class Sale_Action_Guard {
@@ -98,6 +98,7 @@ final class Sale_Action_Guard {
 
 	/**
 	 * The void judgement for a push delete (trash or force). Null = allowed.
+	 * When WooCommerce refuses a delete, the app's void (`isCannotDelete` in `packages/query/src/mutations/void-order.ts`) turns the raw `woocommerce_rest_cannot_delete` into a cancel push, so a missing delete capability never gets a `*_not_permitted` code here.
 	 *
 	 * @internal Called only by Order_Writer, on the order read under the delete lock.
 	 *
@@ -111,8 +112,9 @@ final class Sale_Action_Guard {
 
 	/**
 	 * A void needs the void capability, and the refund capability as well when the stored sale
-	 * holds money ({@see Sale_State::holds_money()}), checked in that order. A sale whose only
-	 * payment facts are failed or voided rows, or cancelled attempts, needs the void capability alone.
+	 * holds money ({@see Sale_State::holds_money()}), checked in that order. A non-zero stored-value
+	 * line counts as money held. A sale whose only payment facts are failed or voided rows, or
+	 * cancelled attempts, needs the void capability alone.
 	 *
 	 * @param \WC_Order|null  $stored The stored order; null on create.
 	 * @param Sale_State|null $state  Its sale state; null on create.
@@ -121,7 +123,7 @@ final class Sale_Action_Guard {
 		if ( ! current_user_can( self::VOID ) ) {
 			return self::refusal( self::VOID );
 		}
-		if ( $stored && $state && $state->holds_money() ) {
+		if ( $stored && $state && ( $state->holds_money() || self::holds_stored_value( $stored ) ) ) {
 			return self::refund_refusal( $stored );
 		}
 
@@ -131,7 +133,7 @@ final class Sale_Action_Guard {
 	/**
 	 * An empty cart: no stored sale, or an open stored sale with no money and no line, fee or
 	 * shipping item; and, for a push, no line, fee or shipping line in the forward. Removing or
-	 * cancelling one is not a void.
+	 * cancelling one is not a void. A sale with stored value still holds money.
 	 *
 	 * @param \WC_Order|null  $stored  The stored order; null on create.
 	 * @param Sale_State|null $state   Its sale state; null on create.
@@ -139,7 +141,7 @@ final class Sale_Action_Guard {
 	 */
 	private static function is_empty_cart( ?\WC_Order $stored, ?Sale_State $state, ?array $forward ): bool {
 		if ( $stored ) {
-			if ( ! $state || ! $state->open() || $state->has_money() || array() !== $stored->get_items( self::SALE_ITEM_TYPES ) ) {
+			if ( ! $state || ! $state->open() || $state->has_money() || array() !== $stored->get_items( self::SALE_ITEM_TYPES ) || self::holds_stored_value( $stored ) ) {
 				return false;
 			}
 		}
@@ -150,6 +152,32 @@ final class Sale_Action_Guard {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Read Pro's read-only `stored_value` REST field on `shop_order` for gift card and store
+	 * credit lines from each plugin's own records. A non-zero line is money a void gives back.
+	 * Returns false when no plugin registers the field.
+	 *
+	 * @param \WC_Order $order The stored order.
+	 */
+	private static function holds_stored_value( \WC_Order $order ): bool {
+		$get_callback = $GLOBALS['wp_rest_additional_fields']['shop_order']['stored_value']['get_callback'] ?? null;
+		if ( ! is_callable( $get_callback ) ) {
+			return false;
+		}
+
+		$lines = call_user_func( $get_callback, array( 'id' => $order->get_id() ), 'stored_value', new \WP_REST_Request(), 'shop_order' );
+		if ( ! is_array( $lines ) ) {
+			return false;
+		}
+		foreach ( $lines as $line ) {
+			if ( is_array( $line ) && is_numeric( $line['amount'] ?? null ) && 0.0 !== (float) $line['amount'] ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
