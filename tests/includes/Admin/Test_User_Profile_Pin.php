@@ -39,6 +39,7 @@ class Test_User_Profile_Pin extends WP_UnitTestCase {
 	/** Create the users and register the field. */
 	public function setUp(): void {
 		parent::setUp();
+		Cashier_Pin::set_released_for_tests( true );
 		( new Activator() )->single_activate( false );
 		$this->admin   = self::factory()->user->create( array( 'role' => 'administrator' ) );
 		$this->cashier = self::factory()->user->create( array( 'role' => 'cashier' ) );
@@ -52,6 +53,7 @@ class Test_User_Profile_Pin extends WP_UnitTestCase {
 		unset( $GLOBALS['wp_user_roles'] );
 		global $wp_roles;
 		$wp_roles = new \WP_Roles(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore role state after activation.
+		Cashier_Pin::set_released_for_tests( null );
 		parent::tearDown();
 	}
 
@@ -160,6 +162,16 @@ class Test_User_Profile_Pin extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'name="wcpos_pin_remove"', $cashier_html );
 		$this->assertStringNotContainsString( '4821', $cashier_html );
 		$this->assertStringNotContainsString( Cashier_Pin::verifier( $this->cashier )['salt'], $cashier_html );
+	}
+
+	/** Even an administrator sees no PIN field while Cashier PINs are unreleased. */
+	public function test_profile_pin_field_hidden_while_pins_unreleased(): void {
+		Cashier_Pin::set_released_for_tests( false );
+		wp_set_current_user( $this->admin );
+
+		$cashier_html = $this->render( 'edit_user_profile', $this->cashier );
+
+		$this->assertSame( '', $cashier_html );
 	}
 
 	/** A viewer who fails the gate sees no field. */

@@ -357,39 +357,10 @@ describe('Till settings', () => {
 		expect(mutate).toHaveBeenCalledWith({ till_auto_print_receipt: true });
 	});
 
-	it('shows Lock the till at Never by default, with no cashier lock', () => {
+	it('does not offer Lock the till while Cashier PINs are unreleased', () => {
 		render(<TillSettings />);
 
-		const select = screen.getByRole('combobox', { name: 'Lock the till' }) as HTMLSelectElement;
-		expect(select.value).toBe('never');
-		expect(Array.from(select.options).map((option) => [option.value, option.text])).toEqual([
-			['never', 'Never'],
-			['after_sale', 'After each sale'],
-			['1', 'After 1 minute'],
-			['5', 'After 5 minutes'],
-			['15', 'After 15 minutes'],
-			['30', 'After 30 minutes'],
-		]);
-		expect(screen.queryByRole('switch', { name: 'Cashiers can change: Cashier PINs' })).toBeNull();
-		expect(screen.queryByRole('switch', { name: 'Cashiers can change: Lock the till' })).toBeNull();
-	});
-
-	it('reads the stored Lock the till', () => {
-		settings = { till_lock_after: '15' };
-		render(<TillSettings />);
-
-		expect(
-			(screen.getByRole('combobox', { name: 'Lock the till' }) as HTMLSelectElement).value
-		).toBe('15');
-	});
-
-	it('saves Lock the till', () => {
-		render(<TillSettings />);
-
-		fireEvent.change(screen.getByRole('combobox', { name: 'Lock the till' }), {
-			target: { value: 'after_sale' },
-		});
-		expect(mutate).toHaveBeenLastCalledWith({ till_lock_after: 'after_sale' });
-		expect(mutate).toHaveBeenCalledTimes(1);
+		expect(screen.queryByRole('combobox', { name: 'Lock the till' })).toBeNull();
+		expect(screen.queryByText('Lock the till')).toBeNull();
 	});
 });
