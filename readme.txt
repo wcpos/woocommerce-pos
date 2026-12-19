@@ -299,71 +299,23 @@ Full details are in the [privacy policy](https://wcpos.com/privacy).
 
 Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/releases).
 
-= 2.0.11 - 2026/12/11 =
+= 2.1.0 - 2026/12/19 =
 
-A sale a till sends again no longer writes its cashier onto an order that is not that cashier's POS sale, and the refunded-order tax check catches two more cases.
+Staff permissions let you choose, role by role, what cashiers can do at the till, and till settings now apply to every till from one screen in WP Admin.
 
-* A sale a till sends again no longer writes its cashier and till onto another order, such as a web order or another cashier's sale.
-* The check that stops a refunded order from being re-taxed, added in 2.0.6, now also refuses two kinds of change that got past it.
-* Developers: the start-up functions in woocommerce-pos.php (`wcpos_load_env` and three others) are removed; the `Bootstrap` class replaces them.
+POS > Settings > Access is now one table per role, grouped by area, with Restore defaults and a filter for what you have switched off. Rows that are not enforced yet say so on the screen.
 
-= 2.0.10 - 2026/12/09 =
+Nothing changes at the till when you update: each new permission is given to every role that could already do the same thing. Then switch off, role by role, what a role should not do.
 
-A till refund that is not given back in cash no longer leaves the cash count short, and a card or cash refund made in WP Admin now says no money was sent.
-
-* A till refund of an order paid by card or another non-cash method, not given back in cash, no longer leaves the register's cash count short (Pro).
-* Refunding a Card or Cash order in WP Admin now adds an order note: nothing was sent back, so return the money to the customer yourself.
-* The X-report of a register session with many sales loads faster.
-
-= 2.0.9 - 2026/12/06 =
-
-A card reader tip is judged by the tips setting the payment started with, and a register left open for a long time shows its figures again.
-
-* A card reader tip is no longer refused as a wrong amount when the tips setting changes during the payment; the setting it started with counts.
-* After a card payment is declined, the next payment on that order no longer fails with "order changed".
-* With WooCommerce's order data caching on, a payment correction retried after a register closes is no longer counted twice in its figures.
-* A register session left open for a long time shows its figures again instead of failing with an out-of-memory error.
-* If an error interrupts the database update after a WCPOS update, it is logged and tried again instead of being left half done.
-* Developers: the code for the legacy register, closure and cash movement tables (`Legacy_Tables`) is removed; no released version creates them.
-* Also fixes reprint marks, receipt fonts, page caching on some subfolder sites, overlapping payments and PHP 8.5 notices; the full list is on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.0.9).
-
-= 2.0.8 - 2026/12/04 =
-
-Sales with a custom item save again on WooCommerce 11.4, and a cash payment is no longer reported as failed when it was saved.
-
-* Sales with a custom item (a line with no product) save again on WooCommerce 11.4, which refused them.
-* A till is no longer told a cash payment failed when another plugin puts the paid order on hold; the payment was saved.
-* Changing stock at the till (Pro) no longer undoes sales made since the till read it; the change is applied to the current stock.
-* New: a card reader payment cancelled at the till is checked again with the provider later, and a charge made anyway gets an order note (Pro).
-
-= 2.0.7 - 2026/11/29 =
-
-Extensions can now stop a payment before the till takes it, and a stopped card payment stays stopped on every till until it is cancelled.
-
-* Later updates from the card provider about a failed payment are now kept with that payment instead of being dropped.
-* New: extensions can stop a payment before the till takes it; a stopped card payment stays stopped on every till until it is cancelled.
-
-= 2.0.0 - 2026/11/09 =
-
-WCPOS 2.0 gives the POS its own checkout, with cash, split payments and card readers (Pro) at the till, and the till keeps taking cash when the connection drops.
-
-It is a major update with an entirely new interface: [what's new](https://docs.wcpos.com/getting-started/whats-new). Cashiers will need time to learn it, so update when you have time, not during a busy shift.
-
-Sync every till before you upgrade: 2.0 starts a new local database and does not carry over unsent 1.11 sales. Rolling back to 1.11 also starts empty, so sync before you roll back too.
-
-The app and the plugin must both be on 2.0; a 1.11 app asks for an update when it meets a 2.0 plugin. WCPOS 2.0 needs WooCommerce 9.0 or later.
-
-* Checkout opens beside the cart, and cash taken there lands in the register's count; card and other manual payment methods stay on the Legacy tab.
-* Registers track the opening float, cash in and out, and the count at close; Free includes one register, and more registers need Pro.
-* The cashier who opened a register session cannot approve its cash difference.
-* POS Only products are hidden from the online shop; products already marked POS Only are changed once at upgrade.
-* The experimental magnetic card reader is removed, and card terminal extensions (Stripe, SumUp and the others) need WCPOS Pro from 2.0.
-* Developers: hooks are renamed `wcpos_*` (the old names still fire, deprecated) and the 1.x compatibility shims are removed.
-* Also new: a Reports screen, saved closing reports and a customer display (Pro); the full list is on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.0.0).
-
-For testers coming from the 2.0 beta 3: a sale, refund or payment change saved while a register is closing is never lost from the books. Other beta fixes are on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.0.0).
+* Reopening and paying a part-paid order from WCPOS 1.x no longer taxes the earlier payment and gets the balance due wrong.
+* Product costs, and a customer's email, phone, company and street address, are sent only to users allowed to see them.
+* Opening the drawer without a sale and seeing expected cash are permissions of their own, and a report that shows expected cash needs the second.
+* Voiding, refunding, reopening a completed sale and changing an order's status each need permission; voiding a sale that holds money needs Refund too.
+* A discount, coupon, price, custom item, fee, shipping or tax change a cashier may not make is undone before payment, or kept and noted after.
+* POS > Settings > Checkout sets the receipt after checkout and up to 8 quick discount keys for every till, and which ones cashiers can change.
+* Also new: stock, category and store log permissions; also fixes register sales counts, coupon syncing and pay pages; the full list is on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.1.0).
 
 == Upgrade Notice ==
 
-= 2.0.11 =
+= 2.1.0 =
 Coming from 1.11? WCPOS 2.0 is a major update with a new interface: update when you have time, not during a busy shift. Sync every till first: unsent 1.11 sales do not carry over. The app must be on 2.0 too, and 2.0 needs WooCommerce 9.0 or later. https://docs.wcpos.com/getting-started/whats-new
