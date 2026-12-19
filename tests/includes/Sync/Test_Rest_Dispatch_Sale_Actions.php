@@ -1028,7 +1028,7 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 			'stored_value',
 			array(
 				'get_callback' => static function ( array $data ) use ( $order_id, $amounts ): array {
-					if ( $order_id !== (int) ( $data['id'] ?? 0 ) ) {
+					if ( (int) ( $data['id'] ?? 0 ) !== $order_id ) {
 						return array();
 					}
 					$lines = array();
