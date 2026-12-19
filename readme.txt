@@ -305,7 +305,9 @@ Staff permissions let you choose, role by role, what cashiers can do at the till
 
 POS > Settings > Access is now one table per role, grouped by area, with Restore defaults and a filter for what you have switched off. Rows that are not enforced yet say so on the screen.
 
-Nothing changes at the till when you update: each new permission is given to every role that could already do the same thing. Then switch off, role by role, what a role should not do.
+Nothing changes at the till when you update: each new permission is given to every role that could already do the same thing. One change elsewhere: a role with Manage categories can now add and rename categories and tags.
+
+The store checks permissions with the WCPOS app 2.0 too, but only app 2.1 hides the pages and buttons a role cannot use. The till settings and quick discount keys need app 2.1.
 
 * Reopening and paying a part-paid order from WCPOS 1.x no longer taxes the earlier payment and gets the balance due wrong.
 * Product costs, and a customer's email, phone, company and street address, are sent only to users allowed to see them.
@@ -318,4 +320,4 @@ Nothing changes at the till when you update: each new permission is given to eve
 == Upgrade Notice ==
 
 = 2.1.0 =
-Coming from 1.11? WCPOS 2.0 is a major update with a new interface: update when you have time, not during a busy shift. Sync every till first: unsent 1.11 sales do not carry over. The app must be on 2.0 too, and 2.0 needs WooCommerce 9.0 or later. https://docs.wcpos.com/getting-started/whats-new
+WCPOS 2.1 adds staff permissions by role and till settings for every till. Nothing changes at the till until you switch a permission off. Update the WCPOS app to 2.1 too. Coming from 1.11? Sync every till first and read https://docs.wcpos.com/getting-started/whats-new
