@@ -307,7 +307,7 @@ POS > Settings > Access now lists every permission grouped by area, with a filte
 
 Nothing changes at the till when you update: each new permission is given to every role that could already do the same thing. One change elsewhere: a role with Manage categories can now add and rename categories and tags.
 
-The store checks permissions with the WCPOS app 2.0 too, but only app 2.1 hides the pages and buttons a role cannot use. The till settings and quick discount keys need app 2.1.
+The store checks permissions with the WCPOS app 2.0 too, except See other cashiers' sales, which needs app 2.1. App 2.1 also hides the pages and buttons a role cannot use, and the till settings and quick discount keys need it.
 
 * Reopening and paying a part-paid order from WCPOS 1.x no longer taxes the earlier payment and gets the balance due wrong.
 * Product costs, and a customer's email, phone, company and street address, are sent only to users allowed to see them.
