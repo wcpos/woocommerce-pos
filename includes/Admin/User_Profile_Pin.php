@@ -38,11 +38,12 @@ class User_Profile_Pin {
 
 	/**
 	 * Print the section for a POS user, when the viewer may set their PIN.
+	 * Show the field only while Cashier PINs are released.
 	 *
 	 * @param WP_User $user User being edited.
 	 */
 	public function render( $user ): void {
-		if ( ! $user instanceof WP_User || ! $this->can_set( $user->ID ) || ! Cashier::instance()->can_open_pos( $user ) ) {
+		if ( ! Cashier_Pin::released() || ! $user instanceof WP_User || ! $this->can_set( $user->ID ) || ! Cashier::instance()->can_open_pos( $user ) ) {
 			return;
 		}
 		$set_at = Cashier_Pin::set_at( $user->ID );
