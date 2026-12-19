@@ -303,7 +303,7 @@ Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/r
 
 Staff permissions let you choose, role by role, what cashiers can do at the till, and till settings now apply to every till from one screen in WP Admin.
 
-POS > Settings > Access is now one table per role, grouped by area, with Restore defaults and a filter for what you have switched off. Rows that are not enforced yet say so on the screen.
+POS > Settings > Access now lists every permission grouped by area, with a filter for what you have switched off. Rows that are not enforced yet say so on the screen.
 
 Nothing changes at the till when you update: each new permission is given to every role that could already do the same thing. One change elsewhere: a role with Manage categories can now add and rename categories and tags.
 
