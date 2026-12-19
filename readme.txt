@@ -313,7 +313,7 @@ Nothing changes at the till when you update: each new permission is given to eve
 * Voiding, refunding, reopening a completed sale and changing an order's status each need permission; voiding a sale that holds money needs Refund too.
 * A discount, coupon, price, custom item, fee, shipping or tax change a cashier may not make is undone before payment, or kept and noted after.
 * POS > Settings > Checkout sets the receipt after checkout and up to 8 quick discount keys for every till, and which ones cashiers can change.
-* Also new: stock, category and store log permissions; also fixes register sales counts, coupon syncing and pay pages; the full list is on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.1.0).
+* Also new: stock, category and store log permissions; also fixes coupon syncing and the receipt and pay pages; the full list is on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.1.0).
 
 == Upgrade Notice ==
 
