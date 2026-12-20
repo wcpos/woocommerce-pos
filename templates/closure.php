@@ -21,6 +21,9 @@ th:first-child, td:first-child { text-align: left; } h1 { font-size: 18px; } h2 
 <?php // Store before register, the order every gallery closure prints (Paul, 2026-10-31). ?>
 <p><strong><?php echo esc_html( $receipt_data['store']['name'] ?? '' ); ?></strong></p>
 <h1><?php echo esc_html( ! empty( $fiscal['is_x_report'] ) ? __( 'X-report', 'woocommerce-pos' ) : sprintf( /* translators: %s: closure number. */ __( 'Closure %s', 'woocommerce-pos' ), $closure['number'] ?? '' ) ); ?> · <?php echo esc_html( $receipt_data['register']['name'] ?? '' ); ?></h1>
+<?php if ( is_array( $breakdowns['incomplete'] ?? null ) ) : ?>
+<p><strong><?php echo 'no_answer' === ( $breakdowns['incomplete']['reason'] ?? '' ) ? esc_html__( 'The store did not confirm these figures.', 'woocommerce-pos' ) : esc_html__( 'Some sales of this session are missing, so these figures are incomplete.', 'woocommerce-pos' ); ?></strong></p>
+<?php endif; ?>
 <?php
 foreach ( array(
 	'opened' => __( 'Opened', 'woocommerce-pos' ),
