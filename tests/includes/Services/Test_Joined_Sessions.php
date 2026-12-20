@@ -233,6 +233,40 @@ class Test_Joined_Sessions extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( '0.5900', $expected['card'] );
 	}
 
+	/** Two cash payments across the tills settle one sale. */
+	public function test_order_paid_in_both_sessions_counts_once(): void {
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		$order = wc_create_order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->set_status( 'pos-open' );
+		$order->set_total( '1.09' );
+		$order->save();
+		foreach ( array( $open['id'] => '0.50', $joined['id'] => '0.59' ) as $session_id => $amount ) {
+			$origin = array(
+				'register_id' => $open['register_id'],
+				'session_id' => $session_id,
+			);
+			$row = Register_Sale::cash(
+				$order,
+				$origin + array(
+					'method_id' => 'pos_cash',
+					'amount' => $amount,
+				),
+				$origin
+			);
+			$this->assertIsArray( $row );
+		}
+		$this->assertSame( 'completed', wc_get_order( $order->get_id() )->get_status() );
+
+		$figures = Session_Figures::for_session( $open );
+		$this->assertSame( '101.0900', $figures->expected()['cash'] );
+		$this->assertSame( 1, $figures->sales_count() );
+		$this->assertSame( array( $order->get_id() ), $figures->order_ids() );
+		$this->assertSame( array( $order->get_id() ), $figures->sale_order_ids() );
+		$this->assertCount( 2, $figures->ledger_row_ids() );
+	}
+
 	/** The joined till both took the payment and refunded it. */
 	public function test_joined_refund_counts_in_expected_cash(): void {
 		$open = $this->closure_session( null, 'open' );
@@ -259,6 +293,29 @@ class Test_Joined_Sessions extends WCPOS_REST_Unit_Test_Case {
 		$this->move_cash( $joined, 'paid_in', '10' );
 		$this->move_cash( $joined, 'paid_out', '5' );
 		$this->assertSame( '105.0000', Session_Figures::for_session( $open )->expected()['cash'] );
+	}
+
+	/** Voiding a paid-in movement on the joined till restores the open drawer's balance. */
+	public function test_joined_movement_voided_under_its_own_session(): void {
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		$movement = $this->move_cash( $joined, 'paid_in', '10' );
+		$this->assertSame( '110.0000', Session_Figures::for_session( $open )->expected()['cash'] );
+
+		$void = ( new Cash_Movement_Store() )->create(
+			array(
+				'id' => wp_generate_uuid4(),
+				'session_id' => $joined['id'],
+				'type' => 'void',
+				'voids' => $movement['id'],
+				'amount' => '0',
+				'reason' => '',
+				'actor' => get_current_user_id(),
+				'created_at_gmt' => gmdate( 'Y-m-d H:i:s' ),
+			)
+		);
+		$this->assertNotWPError( $void );
+		$this->assertSame( '100.0000', Session_Figures::for_session( $open )->expected()['cash'] );
 	}
 
 	/** A till ahead or behind the store may still send movements. */
@@ -321,6 +378,35 @@ class Test_Joined_Sessions extends WCPOS_REST_Unit_Test_Case {
 		$counting = $this->closure_session();
 		$this->sale( $this->join( $counting ) );
 		$this->assertSame( '101.0900', $this->close_drawer( $counting )['expected']['cash'] );
+	}
+
+	/** A joined sale changes the expected cash after the manager approved the count. */
+	public function test_session_joined_after_the_approval_needs_a_new_one(): void {
+		$threshold = static function () {
+			return '0.50';
+		};
+		add_filter( 'wcpos_session_variance_threshold', $threshold );
+		try {
+			$sessions = new Register_Session_Store();
+			$manager = self::factory()->user->create();
+			$counted = array( 'cash' => '100' );
+			$counting = $sessions->approve( $this->closure_session(), $manager, $counted );
+			$this->assertNotWPError( $counting );
+			$this->assertSame( $manager, $counting['approved_by'] );
+			$this->sale( $this->join( $counting ) );
+
+			$counting = $sessions->get( $counting['id'] );
+			$fields = $this->closure_fields( $counting );
+			$fields['counted'] = $counted;
+			$closures = new Closure_Store();
+			$error = $closures->create( $fields );
+			$this->assertWPError( $error );
+			$this->assertSame( 'wcpos_override_refused', $error->get_error_code() );
+			$this->assertSame( 'counting', $sessions->get( $counting['id'] )['status'] );
+			$this->assertNull( $closures->for_session( $counting['id'] ) );
+		} finally {
+			remove_filter( 'wcpos_session_variance_threshold', $threshold );
+		}
 	}
 
 	/** Both refused tills contribute once, newest sale first. */
