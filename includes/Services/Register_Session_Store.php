@@ -240,10 +240,13 @@ final class Register_Session_Store {
 				'not_closed' => true,
 			)
 		);
-		if ( ! $open || empty( $fields['carried_from_closure_id'] ) ) {
-			$fields['status'] = $open ? 'closed' : 'open';
+		// A register can move stores mid-session, and its sales must stay with their store.
+		$store_id = isset( $fields['store_id'] ) ? (int) $fields['store_id'] : null;
+		$joins = $open && empty( $fields['carried_from_closure_id'] ) && $open[0]['store_id'] === $store_id;
+		if ( ! $open || $joins ) {
+			$fields['status'] = $joins ? 'closed' : 'open';
 			$fields['created_at_gmt'] = current_time( 'mysql', true );
-			if ( $open ) {
+			if ( $joins ) {
 				$fields['joined_session_id'] = $open[0]['id'];
 				$fields['counting_started_at_gmt'] = $fields['created_at_gmt'];
 				$fields['closed_at_gmt'] = $fields['created_at_gmt'];
@@ -271,7 +274,7 @@ final class Register_Session_Store {
 					'user_id' => get_current_user_id(),
 				)
 			);
-			if ( ! empty( $fields['joined_session_id'] ) ) {
+			if ( $joins ) {
 				return $this->joined_refusal( $fields );
 			}
 			return new \WP_Error(

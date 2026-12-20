@@ -242,7 +242,10 @@ class Test_Joined_Sessions extends WCPOS_REST_Unit_Test_Case {
 		$order->set_status( 'pos-open' );
 		$order->set_total( '1.09' );
 		$order->save();
-		foreach ( array( $open['id'] => '0.50', $joined['id'] => '0.59' ) as $session_id => $amount ) {
+		foreach ( array(
+			$open['id'] => '0.50',
+			$joined['id'] => '0.59',
+		) as $session_id => $amount ) {
 			$origin = array(
 				'register_id' => $open['register_id'],
 				'session_id' => $session_id,
@@ -370,6 +373,45 @@ class Test_Joined_Sessions extends WCPOS_REST_Unit_Test_Case {
 			$this->assertSame( $first->get_error_message(), $error->get_error_message() );
 			$this->assertSame( $first->get_error_data(), $error->get_error_data() );
 			$this->assertSame( array( $row ), $store->joined_to( $open['id'] ) );
+		}
+	}
+
+	/** Moving a register must keep the new opening's sales out of the previous store's closure. */
+	public function test_opening_for_another_store_is_not_joined(): void {
+		global $wpdb;
+		$store = new Register_Session_Store();
+		$cases = array(
+			array( 456, 123 ),
+			array( 456, null ),
+			array( null, 456 ),
+		);
+		foreach ( $cases as list( $open_store_id, $opening_store_id ) ) {
+			$open = $this->closure_session( null, 'open' );
+			if ( null === $open_store_id ) {
+				$wpdb->update( $store->table_name(), array( 'store_id' => null ), array( 'id' => $open['id'] ) );
+				$open = $store->get( $open['id'] );
+			}
+			$fields = $this->opening( $open );
+			$fields['store_id'] = $opening_store_id;
+			$error = $store->create( $fields );
+			$this->assertWPError( $error );
+			$this->assertSame( 'wcpos_session_already_open', $error->get_error_code() );
+			$this->assertSame( 409, $error->get_error_data()['status'] );
+			$this->assertSame( $open['id'], $error->get_error_data()['session_id'] );
+			$this->assertArrayNotHasKey( 'joined', $error->get_error_data() );
+			$this->assertNull( $store->get( $fields['id'] ) );
+			$this->assertSame( array(), $store->joined_to( $open['id'] ) );
+
+			$before = Session_Figures::for_session( $open );
+			$snapshot = array();
+			foreach ( array( 'expected', 'terms', 'sales_count', 'sale_order_ids', 'order_ids', 'ledger_row_ids', 'ledger_rows', 'refund_ids', 'refund_versions', 'movements' ) as $method ) {
+				$snapshot[ $method ] = $before->$method();
+			}
+			$this->sale( $fields );
+			$after = Session_Figures::for_session( $open );
+			foreach ( $snapshot as $method => $value ) {
+				$this->assertSame( $value, $after->$method(), $method );
+			}
 		}
 	}
 
