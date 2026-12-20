@@ -229,7 +229,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 	 * to the current latch with the session and fiscal tables at full schema: every column and
 	 * index their schema_sql() declares, compared against a table built from that SQL.
 	 */
-	public function test_schema_five_install_upgrades_to_fourteen_with_full_till_tables(): void {
+	public function test_schema_five_install_upgrades_to_fifteen_with_full_till_tables(): void {
 		// Arrange.
 		global $wpdb;
 		$this->install_sync_tables_directly();
@@ -253,7 +253,7 @@ class Test_Sync_Install extends Sync_Store_Test_Case {
 		( new Activator() )->install_sync_schema();
 
 		// Assert.
-		$this->assertSame( '14', get_option( Api::SCHEMA_OPTION, null ) );
+		$this->assertSame( '15', get_option( Api::SCHEMA_OPTION, null ) );
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 		foreach ( $stores as $store ) {
 			$reference = $store->table_name() . '_reference';
