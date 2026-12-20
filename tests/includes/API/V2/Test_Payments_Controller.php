@@ -105,21 +105,7 @@ class Test_Payments_Controller extends WCPOS_REST_Unit_Test_Case {
 	/** @dataProvider cod_order_statuses */
 	public function test_record_cod_payment_lands_on_the_configured_status( string $configured, string $expected ): void {
 		// Arrange.
-		remove_filter( 'option_woocommerce_pos_settings_payment_gateways', array( Payment_Gateways_Section::class, 'free_tier_rule' ) );
-		update_option(
-			'woocommerce_pos_settings_payment_gateways',
-			array(
-				'gateways' => array(
-					'cod' => array(
-						'enabled'      => true,
-						'order_status' => $configured,
-					),
-				),
-			)
-		);
-		$order = $this->create_pos_order();
-		// WooCommerce's COD status callback is registered when its gateways are built.
-		WC()->payment_gateways()->init();
+		$order = $this->create_pos_order_with_gateway_statuses( array( 'cod' => $configured ) );
 
 		// Act.
 		$response = $this->record( $order, $this->payment( 'cod', '92.95' ) );
@@ -143,25 +129,7 @@ class Test_Payments_Controller extends WCPOS_REST_Unit_Test_Case {
 
 	public function test_record_split_sale_completed_by_cod_lands_on_the_order_gateways_status(): void {
 		// Arrange.
-		remove_filter( 'option_woocommerce_pos_settings_payment_gateways', array( Payment_Gateways_Section::class, 'free_tier_rule' ) );
-		update_option(
-			'woocommerce_pos_settings_payment_gateways',
-			array(
-				'gateways' => array(
-					'pos_cash' => array(
-						'enabled'      => true,
-						'order_status' => 'wc-completed',
-					),
-					'cod'      => array(
-						'enabled'      => true,
-						'order_status' => 'wc-on-hold',
-					),
-				),
-			)
-		);
-		$order = $this->create_pos_order();
-		// WooCommerce's COD status callback is registered when its gateways are built.
-		WC()->payment_gateways()->init();
+		$order = $this->create_pos_order_with_gateway_statuses( array( 'pos_cash' => 'wc-completed', 'cod' => 'wc-on-hold' ) );
 
 		// Act.
 		$this->record( $order, $this->payment( 'pos_cash', '40.00' ) );
@@ -3331,6 +3299,23 @@ class Test_Payments_Controller extends WCPOS_REST_Unit_Test_Case {
 		}
 
 		return $user->ID;
+	}
+
+	/** Enable each gateway with its configured order status and create a POS order. */
+	private function create_pos_order_with_gateway_statuses( array $statuses ): \WC_Order {
+		remove_filter( 'option_woocommerce_pos_settings_payment_gateways', array( Payment_Gateways_Section::class, 'free_tier_rule' ) );
+		$gateways = array();
+		foreach ( $statuses as $id => $status ) {
+			$gateways[ $id ] = array(
+				'enabled'      => true,
+				'order_status' => $status,
+			);
+		}
+		update_option( 'woocommerce_pos_settings_payment_gateways', array( 'gateways' => $gateways ) );
+		// WooCommerce's COD status callback is registered when its gateways are built.
+		WC()->payment_gateways()->init();
+
+		return $this->create_pos_order();
 	}
 
 	private function create_pos_order(): \WC_Order {

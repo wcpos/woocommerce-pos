@@ -664,6 +664,21 @@ class Test_Orders extends WC_Unit_Test_Case {
 		$this->assertSame( 'completed', wc_get_order( $order->get_id() )->get_status() );
 	}
 
+	public function test_cod_status_callback_leaves_other_gateways_and_empty_answers_alone(): void {
+		// Arrange.
+		$this->set_gateway_settings( 'cod', 'wc-on-hold' );
+		$order = $this->create_pos_order( 'pos-open' );
+		$order->set_payment_method( 'pos_cash' );
+		$order->set_date_paid( time() );
+		$orders = new Orders();
+
+		// Act and assert.
+		$this->assertSame( 'processing', $orders->cod_payment_complete_order_status( 'processing', $order->get_id(), $order ) );
+		$this->assertNull( $orders->cod_payment_complete_order_status( null, $order->get_id(), $order ) );
+		$order->set_payment_method( 'cod' );
+		$this->assertSame( 'on-hold', $orders->cod_payment_complete_order_status( null, $order->get_id(), $order ) );
+	}
+
 	/**
 	 * Test per-gateway order status is applied to POS orders outside POS requests.
 	 */

@@ -289,18 +289,18 @@ class Orders {
 	 * payment_complete_order_status(). Only a paid order is corrected: WooCommerce asks
 	 * the same filter to decide the paid date of an unpaid one.
 	 *
-	 * @param string            $status Order status.
+	 * @param mixed             $status Status answered so far; another plugin's callback may have returned nothing.
 	 * @param int               $id     Order ID.
 	 * @param WC_Abstract_Order $order  The order object.
 	 *
-	 * @return string
+	 * @return mixed
 	 */
-	public function cod_payment_complete_order_status( string $status, int $id, WC_Abstract_Order $order ): string {
+	public function cod_payment_complete_order_status( $status, int $id, WC_Abstract_Order $order ) {
 		if ( ! $order instanceof WC_Order || 'cod' !== $order->get_payment_method() || ! $order->get_date_paid( 'edit' ) ) {
 			return $status;
 		}
 
-		return $this->payment_complete_order_status( $status, $id, $order );
+		return $this->payment_complete_order_status( (string) $status, $id, $order );
 	}
 
 	/**
