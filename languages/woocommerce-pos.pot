@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-19T11:59:33+00:00\n"
+"POT-Creation-Date: 2026-12-20T18:11:28+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -2068,7 +2068,7 @@ msgstr ""
 #: includes/Services/Opening_Hours_Formatter.php:200
 #: includes/Services/Receipt_Data_Schema.php:1495
 #: includes/Services/Receipt_I18n_Labels.php:68
-#: templates/closure.php:27
+#: templates/closure.php:30
 msgid "Closed"
 msgstr ""
 
@@ -2422,7 +2422,7 @@ msgstr ""
 #: includes/Services/Receipt_Data_Schema.php:1529
 #: includes/Services/Receipt_I18n_Labels.php:234
 #: includes/Services/Reports_Registry.php:243
-#: templates/closure.php:47
+#: templates/closure.php:50
 msgid "Tax"
 msgstr ""
 
@@ -2748,7 +2748,7 @@ msgstr ""
 #: includes/Services/Receipt_Data_Schema.php:1956
 #: includes/Services/Receipt_I18n_Labels.php:78
 #: includes/Services/Reports_Registry.php:257
-#: templates/closure.php:96
+#: templates/closure.php:99
 msgid "Type"
 msgstr ""
 
@@ -3353,7 +3353,7 @@ msgstr ""
 #: includes/Services/Receipt_Data_Schema.php:1672
 #: includes/Services/Receipt_I18n_Labels.php:257
 #: includes/Services/Reports_Registry.php:260
-#: templates/closure.php:96
+#: templates/closure.php:99
 msgid "Amount"
 msgstr ""
 
@@ -3377,8 +3377,8 @@ msgstr ""
 #: includes/Services/Receipt_Data_Schema.php:1523
 #: includes/Services/Receipt_I18n_Labels.php:84
 #: includes/Services/Reports_Registry.php:241
-#: templates/closure.php:42
-#: templates/closure.php:110
+#: templates/closure.php:45
+#: templates/closure.php:113
 msgid "Refunds"
 msgstr ""
 
@@ -3847,7 +3847,7 @@ msgstr ""
 
 #: includes/Services/Receipt_Data_Schema.php:1349
 #: includes/Services/Receipt_I18n_Labels.php:83
-#: templates/closure.php:109
+#: templates/closure.php:112
 msgid "Transactions"
 msgstr ""
 
@@ -3926,28 +3926,28 @@ msgstr ""
 
 #: includes/Services/Receipt_Data_Schema.php:1391
 #: includes/Services/Receipt_I18n_Labels.php:75
-#: templates/closure.php:73
+#: templates/closure.php:76
 msgid "Tender"
 msgstr ""
 
 #: includes/Services/Receipt_Data_Schema.php:1395
 #: includes/Services/Receipt_I18n_Labels.php:71
-#: templates/closure.php:73
-#: templates/closure.php:84
+#: templates/closure.php:76
+#: templates/closure.php:87
 msgid "Expected"
 msgstr ""
 
 #: includes/Services/Receipt_Data_Schema.php:1399
 #: includes/Services/Receipt_I18n_Labels.php:72
-#: templates/closure.php:73
-#: templates/closure.php:83
+#: templates/closure.php:76
+#: templates/closure.php:86
 msgid "Counted"
 msgstr ""
 
 #: includes/Services/Receipt_Data_Schema.php:1403
 #: includes/Services/Receipt_I18n_Labels.php:73
-#: templates/closure.php:73
-#: templates/closure.php:85
+#: templates/closure.php:76
+#: templates/closure.php:88
 msgid "Variance"
 msgstr ""
 
@@ -3982,14 +3982,14 @@ msgstr ""
 #: includes/Services/Receipt_Data_Schema.php:1415
 #: includes/Services/Receipt_Data_Schema.php:1561
 #: includes/Services/Receipt_I18n_Labels.php:87
-#: templates/closure.php:119
+#: templates/closure.php:122
 msgid "Cashiers"
 msgstr ""
 
 #: includes/Services/Receipt_Data_Schema.php:1426
 #: includes/Services/Receipt_Data_Schema.php:1524
 #: includes/Services/Receipt_I18n_Labels.php:85
-#: templates/closure.php:65
+#: templates/closure.php:68
 msgid "Corrections"
 msgstr ""
 
@@ -4021,7 +4021,7 @@ msgstr ""
 #: includes/Services/Receipt_Data_Schema.php:1579
 #: includes/Services/Receipt_I18n_Labels.php:79
 #: includes/Services/Reports_Registry.php:258
-#: templates/closure.php:96
+#: templates/closure.php:99
 msgid "Reason"
 msgstr ""
 
@@ -4060,7 +4060,7 @@ msgstr ""
 
 #: includes/Services/Receipt_Data_Schema.php:1494
 #: includes/Services/Receipt_I18n_Labels.php:67
-#: templates/closure.php:26
+#: templates/closure.php:29
 msgid "Opened"
 msgstr ""
 
@@ -4088,7 +4088,7 @@ msgstr ""
 #: includes/Services/Receipt_I18n_Labels.php:80
 #: includes/Services/Reports_Registry.php:203
 #: includes/Services/Reports_Registry.php:239
-#: templates/closure.php:41
+#: templates/closure.php:44
 msgid "Sales"
 msgstr ""
 
@@ -4099,14 +4099,14 @@ msgstr ""
 #: includes/Services/Receipt_Data_Schema.php:1528
 #: includes/Services/Receipt_I18n_Labels.php:90
 #: includes/Services/Reports_Registry.php:242
-#: templates/closure.php:46
+#: templates/closure.php:49
 msgid "Net"
 msgstr ""
 
 #: includes/Services/Receipt_Data_Schema.php:1530
 #: includes/Services/Receipt_I18n_Labels.php:91
 #: includes/Services/Reports_Registry.php:240
-#: templates/closure.php:48
+#: templates/closure.php:51
 msgid "Gross"
 msgstr ""
 
@@ -4129,7 +4129,7 @@ msgstr ""
 
 #: includes/Services/Receipt_Data_Schema.php:1589
 #: includes/Services/Receipt_I18n_Labels.php:99
-#: templates/closure.php:101
+#: templates/closure.php:104
 msgid "Voided"
 msgstr ""
 
@@ -4244,7 +4244,7 @@ msgstr ""
 #: includes/Services/Receipt_Data_Schema.php:1758
 #: includes/Services/Receipt_I18n_Labels.php:77
 #: includes/Services/Reports_Registry.php:256
-#: templates/closure.php:96
+#: templates/closure.php:99
 msgid "Time"
 msgstr ""
 
@@ -4506,34 +4506,34 @@ msgid "X-report"
 msgstr ""
 
 #: includes/Services/Receipt_I18n_Labels.php:69
-#: templates/closure.php:35
+#: templates/closure.php:38
 msgid "Approver"
 msgstr ""
 
 #: includes/Services/Receipt_I18n_Labels.php:70
-#: templates/closure.php:80
+#: templates/closure.php:83
 msgid "Opening float"
 msgstr ""
 
 #: includes/Services/Receipt_I18n_Labels.php:76
 #: includes/Services/Reports_Registry.php:221
-#: templates/closure.php:95
+#: templates/closure.php:98
 msgid "Cash movements"
 msgstr ""
 
 #: includes/Services/Receipt_I18n_Labels.php:81
-#: templates/closure.php:127
+#: templates/closure.php:130
 msgid "Period sales"
 msgstr ""
 
 #: includes/Services/Receipt_I18n_Labels.php:82
-#: templates/closure.php:128
+#: templates/closure.php:131
 msgid "Period refunds"
 msgstr ""
 
 #: includes/Services/Receipt_I18n_Labels.php:86
 #: includes/Services/Reports_Registry.php:187
-#: templates/closure.php:40
+#: templates/closure.php:43
 msgid "Payment method"
 msgstr ""
 
@@ -4543,7 +4543,7 @@ msgstr ""
 
 #: includes/Services/Receipt_I18n_Labels.php:89
 #: includes/Services/Reports_Registry.php:190
-#: templates/closure.php:45
+#: templates/closure.php:48
 msgid "Tax rate"
 msgstr ""
 
@@ -4552,12 +4552,12 @@ msgid "Perpetual totals"
 msgstr ""
 
 #: includes/Services/Receipt_I18n_Labels.php:93
-#: templates/closure.php:129
+#: templates/closure.php:132
 msgid "Perpetual sales"
 msgstr ""
 
 #: includes/Services/Receipt_I18n_Labels.php:94
-#: templates/closure.php:130
+#: templates/closure.php:133
 msgid "Perpetual refunds"
 msgstr ""
 
@@ -6640,8 +6640,16 @@ msgstr ""
 msgid "Closure %s"
 msgstr ""
 
+#: templates/closure.php:25
+msgid "The store did not confirm these figures."
+msgstr ""
+
+#: templates/closure.php:25
+msgid "Some sales of this session are missing, so these figures are incomplete."
+msgstr ""
+
 #. translators: 1: unsynced sales count, 2: total.
-#: templates/closure.php:139
+#: templates/closure.php:142
 #, php-format
 msgid "%1$s sales not yet on the server · %2$s"
 msgstr ""
