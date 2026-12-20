@@ -310,6 +310,10 @@ class Activator {
 			}
 		}
 
+		if ( Sync_Api::SCHEMA_VERSION !== $previous_schema ) {
+			$this->add_joined_session_column();
+		}
+
 		if ( ! Sync_Health::is_healthy() ) {
 			if ( Sync_Api::SCHEMA_VERSION === $previous_schema ) {
 				delete_option( Sync_Api::SCHEMA_OPTION );
@@ -358,6 +362,27 @@ class Activator {
 			// would otherwise survive the upgrade and fire a hook with no handler
 			// forever. Literal hook name — the constant was removed with the class.
 			wp_clear_scheduled_hook( 'wcpos_change_log_purge' );
+		}
+	}
+
+	/** Add the joined session link to an existing register table.
+	 *
+	 * @throws \RuntimeException When the schema cannot be read or upgraded.
+	 */
+	private function add_joined_session_column(): void {
+		global $wpdb;
+		$table = ( new Register_Session_Store() )->table_name();
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table, fixed column.
+		$column = $wpdb->get_var( "SHOW COLUMNS FROM {$table} LIKE 'joined_session_id'" );
+		if ( '' !== $wpdb->last_error ) {
+			throw new \RuntimeException( 'Register session schema read failed.' );
+		}
+		if ( $column ) {
+			return;
+		}
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table, fixed column and index.
+		if ( false === $wpdb->query( "ALTER TABLE {$table} ADD COLUMN joined_session_id CHAR(36) NULL, ADD KEY joined_session (joined_session_id)" ) ) {
+			throw new \RuntimeException( 'Register session schema upgrade failed.' );
 		}
 	}
 

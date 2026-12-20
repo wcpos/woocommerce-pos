@@ -2256,6 +2256,116 @@ class Test_Activator extends WP_UnitTestCase {
 		$this->assertSame( array( array( 'refresh' => true ) ), array_values( array_map( static fn( $a ) => $a->get_args(), $actions ) ) );
 	}
 
+	/** Upgrade the previous session table in place and leave both drawers intact. */
+	public function test_upgrade_adds_the_joined_session_column_and_keeps_rows(): void {
+		global $wpdb;
+		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
+		$store = new \WCPOS\WooCommercePOS\Services\Register_Session_Store();
+		$table = $store->table_name();
+		$latch = \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION;
+		$alterations = 0;
+		$observe = static function ( $sql ) use ( $table, &$alterations ) {
+			if ( 0 === strpos( $sql, "ALTER TABLE {$table}" ) ) {
+				++$alterations;
+			}
+			return $sql;
+		};
+		try {
+			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			$store->install();
+			$wpdb->query( "ALTER TABLE {$table} DROP KEY joined_session, DROP COLUMN joined_session_id" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			$base = array(
+				'register_id' => wp_generate_uuid4(),
+				'opened_at_gmt' => '2026-09-11 08:00:00',
+				'created_at_gmt' => '2026-09-11 08:00:00',
+				'opened_by' => 7,
+				'counted_float' => '100',
+			);
+			$this->assertSame(
+				1,
+				$wpdb->insert(
+					$table,
+					$base + array(
+						'id' => wp_generate_uuid4(),
+						'status' => 'closed',
+						'closed_at_gmt' => '2026-09-11 12:00:00',
+						'closed_by' => 7,
+						'number' => 1,
+						'closure_id' => wp_generate_uuid4(),
+						'closure' => wp_json_encode( array( 'expected' => array( 'cash' => '100.0000' ) ) ),
+					)
+				)
+			);
+			$base['id'] = wp_generate_uuid4();
+			$base['status'] = 'open';
+			$this->assertSame( 1, $wpdb->insert( $table, $base ) );
+			$before = $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			update_option( $latch, '14' );
+			$activator = new Activator();
+			$activator->install_sync_schema();
+
+			$column = $wpdb->get_row( "SHOW COLUMNS FROM {$table} LIKE 'joined_session_id'", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			$this->assertSame( 'char(36)', $column['Type'] );
+			$this->assertSame( 'YES', $column['Null'] );
+			$key = $wpdb->get_row( "SHOW INDEX FROM {$table} WHERE Key_name = 'joined_session'", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			$this->assertSame( 'joined_session_id', $key['Column_name'] );
+			$after = $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			$this->assertCount( 2, $after );
+			foreach ( $after as $i => $row ) {
+				$this->assertNull( $row['joined_session_id'] );
+				unset( $row['joined_session_id'] );
+				$this->assertSame( $before[ $i ], $row );
+			}
+			$this->assertSame( '15', get_option( $latch ) );
+			add_filter( 'query', $observe );
+			$activator->install_sync_schema();
+			$this->assertSame( 0, $alterations );
+		} finally {
+			remove_filter( 'query', $observe );
+			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			$store->install();
+			update_option( $latch, \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_VERSION, false );
+		}
+	}
+
+	/** A failed ALTER leaves the previous latch so the next call can finish the upgrade. */
+	public function test_failed_joined_session_upgrade_keeps_the_old_latch(): void {
+		global $wpdb;
+		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
+		$store = new \WCPOS\WooCommercePOS\Services\Register_Session_Store();
+		$table = $store->table_name();
+		$latch = \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_OPTION;
+		$fail = static function ( $sql ) use ( $table ) {
+			return 0 === strpos( $sql, "ALTER TABLE {$table}" ) ? '' : $sql;
+		};
+		try {
+			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			$store->install();
+			$wpdb->query( "ALTER TABLE {$table} DROP KEY joined_session, DROP COLUMN joined_session_id" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			update_option( $latch, '14' );
+			$activator = new Activator();
+			add_filter( 'query', $fail );
+			try {
+				$activator->install_sync_schema();
+				$this->fail( 'Expected the session upgrade to fail.' );
+			} catch ( \RuntimeException $error ) {
+				$this->assertSame( 'Register session schema upgrade failed.', $error->getMessage() );
+			}
+			$this->assertSame( '14', get_option( $latch ) );
+			remove_filter( 'query', $fail );
+			$activator->install_sync_schema();
+			$this->assertSame( '15', get_option( $latch ) );
+			$this->assertSame( 'joined_session_id', $wpdb->get_var( "SHOW COLUMNS FROM {$table} LIKE 'joined_session_id'" ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+		} finally {
+			remove_filter( 'query', $fail );
+			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			$store->install();
+			update_option( $latch, \WCPOS\WooCommercePOS\Sync\Api::SCHEMA_VERSION, false );
+		}
+	}
+
 	/** A fresh install creates the closure columns and indexes; installing the sync schema then issues no DDL. */
 	public function test_fresh_session_schema_carries_closure_columns_and_indexes(): void {
 		// Arrange.

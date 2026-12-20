@@ -1206,7 +1206,76 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 'wcpos_session_already_open', $conflict->get_data()['code'] );
 		$this->assertSame( $row['id'], $conflict->get_data()['data']['session_id'] );
 		$fields['register_id'] = wp_generate_uuid4();
+		$fields['id'] = wp_generate_uuid4();
 		$this->assertSame( 400, $this->post( 'sessions', $fields )->get_status() );
+	}
+
+	/** A refused opening replays the conflict, stays addressable and cannot change state. */
+	public function test_joined_session_refusal_replay_lists_and_transitions(): void {
+		$fields = $this->fields();
+		$open = $this->post( 'sessions', $fields )->get_data();
+		$fields['id'] = wp_generate_uuid4();
+		$fields['counted_float'] = '50';
+		$first = $this->post( 'sessions', $fields );
+		$this->assertSame( 409, $first->get_status() );
+		$this->assertSame( 'wcpos_session_already_open', $first->get_data()['code'] );
+		$this->assertTrue( $first->get_data()['data']['joined'] );
+		$this->assertSame( $open['id'], $first->get_data()['data']['session_id'] );
+		$replay = $this->post( 'sessions', $fields );
+		$this->assertSame( 409, $replay->get_status() );
+		$this->assertSame( $first->get_data(), $replay->get_data() );
+		$rows = ( new Register_Session_Store() )->joined_to( $open['id'] );
+		$this->assertCount( 1, $rows );
+		$this->assertSame( $fields['id'], $rows[0]['id'] );
+		$this->assertSame( 'closed', $rows[0]['status'] );
+
+		foreach ( array( 'all', 'closed' ) as $status ) {
+			$request = $this->wp_rest_get_request( '/wcpos/v2/sessions' );
+			$request->set_query_params(
+				array(
+					'status' => $status,
+					'register_id' => $fields['register_id'],
+				)
+			);
+			$list = $this->server->dispatch( $request );
+			$this->assertSame( 200, $list->get_status() );
+			$this->assertSame( 'all' === $status ? array( $open['id'] ) : array(), array_column( $list->get_data(), 'id' ) );
+		}
+		$route = 'sessions/' . $fields['id'];
+		$detail = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/' . $route ) );
+		$this->assertSame( 200, $detail->get_status() );
+		$this->assertSame( $fields['id'], $detail->get_data()['id'] );
+		$this->assertSame( $open['id'], $detail->get_data()['joined_session_id'] );
+		$this->assertSame( array(), $detail->get_data()['joined_sessions'] );
+		foreach ( array( 'status', 'approve', 'carry' ) as $action ) {
+			$refused = $this->post( $route . '/' . $action, array() );
+			$this->assertSame( 409, $refused->get_status() );
+			$this->assertSame( 'wcpos_session_transition_refused', $refused->get_data()['code'] );
+		}
+	}
+
+	/** The open session lists joined tills and withholds their floats during a blind count. */
+	public function test_joined_session_detail_respects_expected_cash_permission(): void {
+		$fields = $this->fields();
+		$open = $this->post( 'sessions', $fields )->get_data();
+		$fields['id'] = wp_generate_uuid4();
+		$fields['counted_float'] = '50';
+		$this->assertSame( 409, $this->post( 'sessions', $fields )->get_status() );
+		$route = '/wcpos/v2/sessions/' . $open['id'];
+		$entry = array(
+			'id' => $fields['id'],
+			'opened_at_gmt' => '2026-09-11 08:00:00',
+			'opened_by' => get_current_user_id(),
+			'counted_float' => '50.0000',
+		);
+		$detail = $this->server->dispatch( $this->wp_rest_get_request( $route ) )->get_data();
+		$this->assertSame( array( $entry ), $detail['joined_sessions'] );
+		$blind = self::factory()->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$blind->add_cap( 'access_woocommerce_pos' );
+		wp_set_current_user( $blind->ID );
+		unset( $entry['counted_float'] );
+		$detail = $this->server->dispatch( $this->wp_rest_get_request( $route ) )->get_data();
+		$this->assertSame( array( $entry ), $detail['joined_sessions'] );
 	}
 
 	/** Reads require POS access and writes require cash management. */
@@ -1233,7 +1302,7 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 		wp_get_current_user()->add_cap( 'view_woocommerce_pos_reports' );
 		$closure = array( 'number', 'printed_number', 'print_count', 'last_printed_at_gmt', 'closure', 'movements' );
 		// Every session column a read returned before closures folded into the session row.
-		$session_keys = array( 'id', 'register_id', 'store_id', 'status', 'opened_at_gmt', 'business_day', 'opened_by', 'expected_float', 'counted_float', 'opening_variance', 'counting_started_at_gmt', 'counting_by', 'float_source', 'carried_from_closure_id', 'closed_at_gmt', 'closed_by', 'approved_by', 'approved_counted', 'approved_expected', 'counted', 'closure_id', 'created_at_gmt' );
+		$session_keys = array( 'id', 'register_id', 'store_id', 'status', 'opened_at_gmt', 'business_day', 'opened_by', 'expected_float', 'counted_float', 'opening_variance', 'counting_started_at_gmt', 'counting_by', 'float_source', 'carried_from_closure_id', 'joined_session_id', 'closed_at_gmt', 'closed_by', 'approved_by', 'approved_counted', 'approved_expected', 'counted', 'closure_id', 'created_at_gmt' );
 		$this->assertSame(
 			1,
 			$wpdb->update(
@@ -1317,13 +1386,13 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/** Keys of a stored session row, as the store reads it. */
-	private const SESSION_KEYS = array( 'id', 'register_id', 'store_id', 'status', 'opened_at_gmt', 'business_day', 'opened_by', 'expected_float', 'counted_float', 'opening_variance', 'counting_started_at_gmt', 'counting_by', 'float_source', 'carried_from_closure_id', 'closed_at_gmt', 'closed_by', 'approved_by', 'approved_counted', 'approved_expected', 'counted', 'closure_id', 'created_at_gmt' );
+	private const SESSION_KEYS = array( 'id', 'register_id', 'store_id', 'status', 'opened_at_gmt', 'business_day', 'opened_by', 'expected_float', 'counted_float', 'opening_variance', 'counting_started_at_gmt', 'counting_by', 'float_source', 'carried_from_closure_id', 'joined_session_id', 'closed_at_gmt', 'closed_by', 'approved_by', 'approved_counted', 'approved_expected', 'counted', 'closure_id', 'created_at_gmt' );
 
 	/** Keys of a stored movement row, as the store reads it. */
 	private const MOVEMENT_KEYS = array( 'id', 'session_id', 'type', 'amount', 'reason', 'actor', 'voids', 'voided_by', 'created_at_gmt' );
 
 	/** Keys the detail adds to its session row for every caller. */
-	private const DETAIL_KEYS = array( 'movements', 'sales_count', 'sale_order_ids', 'order_ids', 'ledger_row_ids', 'ledger_rows', 'refund_ids', 'refunds', 'as_of_gmt' );
+	private const DETAIL_KEYS = array( 'joined_sessions', 'movements', 'sales_count', 'sale_order_ids', 'order_ids', 'ledger_row_ids', 'ledger_rows', 'refund_ids', 'refunds', 'as_of_gmt' );
 
 	/** Figures a blind count withholds from a session or movement row. */
 	private const BLIND_KEYS = array( 'counted_float', 'expected_float', 'opening_variance', 'approved_expected', 'amount', 'reason' );

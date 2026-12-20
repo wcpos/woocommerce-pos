@@ -70,9 +70,20 @@ final class Session_Figures {
 		return $figures;
 	}
 
+	/** Session ids sharing this drawer snapshot, with the opening session first.
+	 *
+	 * @return string[]
+	 */
+	private function session_ids(): array {
+		return $this->memo['session_ids'] ??= ( new Register_Session_Store() )->member_ids( $this->session['id'] );
+	}
+
 	/** Read the movement log once. */
 	public function movements(): array {
-		$this->memo['movements'] = $this->memo['movements'] ?? ( new Cash_Movement_Store() )->list( $this->session['id'] );
+		if ( ! isset( $this->memo['movements'] ) ) {
+			$store = new Cash_Movement_Store();
+			$this->memo['movements'] = array_merge( ...array_map( array( $store, 'list' ), $this->session_ids() ) );
+		}
 		return $this->memo['movements'];
 	}
 
@@ -367,28 +378,35 @@ final class Session_Figures {
 		if ( isset( $this->memo['facts'] ) ) {
 			return $this->memo['facts'];
 		}
-		$session = $this->session;
+		$session_ids = $this->session_ids();
 		// Only this index supplies legs; completion-only candidates supply the sale membership.
-		$ids = Order_Meta_Store::order_ids(
-			Ledger::SESSION_META_KEY,
-			array(
-				'value' => strtolower( $session['id'] ),
-				'order' => 'newest',
-			)
-		);
-		if ( null === $ids ) {
-			throw new \RuntimeException( 'Session ledger read failed.' );
+		$indexed = array();
+		$completions = array();
+		foreach ( $session_ids as $session_id ) {
+			$ids = Order_Meta_Store::order_ids(
+				Ledger::SESSION_META_KEY,
+				array(
+					'value' => strtolower( $session_id ),
+					'order' => 'newest',
+				)
+			);
+			if ( null === $ids ) {
+				throw new \RuntimeException( 'Session ledger read failed.' );
+			}
+			$indexed += array_flip( $ids );
+			$completions += array_flip( Completion_History::orders_in_session( $session_id ) );
 		}
-		$indexed = array_flip( $ids );
-		$completion_ids = Completion_History::orders_in_session( (string) $session['id'] );
-		$completions = array_flip( $completion_ids );
+		$ids = array_keys( $indexed + $completions );
+		if ( count( $session_ids ) > 1 ) {
+			rsort( $ids, SORT_NUMERIC );
+		}
 		$facts = array(
 			'legs' => array(),
 			'sales_count' => 0,
 			'sale_order_ids' => array(),
 			'sale_ids' => array(),
 		);
-		foreach ( array_unique( array_merge( $ids, $completion_ids ) ) as $id ) {
+		foreach ( $ids as $id ) {
 			$order = wc_get_order( $id );
 			try {
 				if ( ! $order && isset( $indexed[ $id ] ) ) {
@@ -402,7 +420,7 @@ final class Session_Figures {
 					if ( 'captured' !== ( $row['status'] ?? null ) ) {
 						continue;
 					}
-					if ( isset( $indexed[ $id ] ) && ( $row['session_id'] ?? null ) === $session['id'] ) {
+					if ( isset( $indexed[ $id ] ) && in_array( $row['session_id'] ?? null, $session_ids, true ) ) {
 						$slim = array();
 						foreach ( self::LEG_FIELDS as $key ) {
 							if ( array_key_exists( $key, $row ) ) {
@@ -421,7 +439,7 @@ final class Session_Figures {
 					continue;
 				}
 				$history = Completion_History::of( $order );
-				$counted = $history->is_empty() ? ( $has_legs ? 1 : 0 ) : $history->in_session( (string) $session['id'] );
+				$counted = $history->is_empty() ? ( $has_legs ? 1 : 0 ) : array_sum( array_map( array( $history, 'in_session' ), $session_ids ) );
 				$facts['sales_count'] += $counted;
 				if ( $counted > 0 ) {
 					$facts['sale_order_ids'][] = (int) $id;
@@ -429,7 +447,7 @@ final class Session_Figures {
 				// Sale facts belong to the latest completion, or the last captured leg for legacy orders.
 				$completion = $history->latest();
 				$session_id = null === $completion ? ( $last['session_id'] ?? null ) : ( $completion['session'] ?? null );
-				if ( (string) $session['id'] === $session_id ) {
+				if ( in_array( $session_id, $session_ids, true ) ) {
 					$facts['sale_ids'][] = $id;
 				}
 			} finally {
@@ -710,14 +728,15 @@ final class Session_Figures {
 	 * @param array     $closure Closure row.
 	 */
 	public static function late_legs( \WC_Order $order, array $closure ): array {
+		$session_ids = ( new Register_Session_Store() )->member_ids( $closure['session_id'] );
 		// A caller can still hold the object loaded before the closure stamped it.
 		$order = clone $order;
 		Order_Meta_Store::reread_meta( $order );
 		return array_values(
 			array_filter(
 				Ledger::instance()->read( $order ),
-				static function ( $leg ) use ( $closure ) {
-					return 'captured' === ( $leg['status'] ?? null ) && ( $leg['session_id'] ?? null ) === $closure['session_id'] && ! self::counted( $leg['closure_id'] ?? null, $closure );
+				static function ( $leg ) use ( $closure, $session_ids ) {
+					return 'captured' === ( $leg['status'] ?? null ) && in_array( $leg['session_id'] ?? null, $session_ids, true ) && ! self::counted( $leg['closure_id'] ?? null, $closure );
 				}
 			)
 		);
@@ -962,18 +981,23 @@ final class Session_Figures {
 		if ( isset( $this->memo['refund_records'] ) ) {
 			return $this->memo['refund_records'];
 		}
-		$session = $this->session;
-		$ids = Order_Meta_Store::order_ids(
-			'_wcpos_session',
-			array(
-				'value_ci' => $session['id'],
-				'type'     => 'shop_order_refund',
-				'order'    => 'newest',
-			)
-		);
-		if ( null === $ids ) {
-			throw new \RuntimeException( 'Session refunds read failed.' );
+		$refunds = array();
+		foreach ( $this->session_ids() as $session_id ) {
+			$ids = Order_Meta_Store::order_ids(
+				'_wcpos_session',
+				array(
+					'value_ci' => $session_id,
+					'type'     => 'shop_order_refund',
+					'order'    => 'newest',
+				)
+			);
+			if ( null === $ids ) {
+				throw new \RuntimeException( 'Session refunds read failed.' );
+			}
+			$refunds += array_flip( $ids );
 		}
+		$ids = array_keys( $refunds );
+		rsort( $ids, SORT_NUMERIC );
 		$result = array();
 		foreach ( $ids as $id ) {
 			$refund = wc_get_order( $id );

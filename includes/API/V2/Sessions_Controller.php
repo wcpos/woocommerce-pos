@@ -111,6 +111,13 @@ class Sessions_Controller extends \WP_REST_Controller {
 			if ( $row && ! $movement && ! Store_Reach::for_request( $request )->admits( $row['store_id'] ) ) {
 				return $this->error( 'wcpos_session_not_found', 404 );
 			}
+			if ( ! $movement && ! empty( $row['joined_session_id'] ) ) {
+				if ( '/wcpos/v2/sessions' !== rtrim( $request->get_route(), '/' ) ) {
+					return $this->error( 'wcpos_session_transition_refused', 409 );
+				}
+				$store->log_replay( $row );
+				return $store->joined_refusal( $row );
+			}
 			if ( substr( rtrim( $request->get_route(), '/' ), -7 ) === '/status' ) {
 				return $row ? $this->change_status( $request, $row, $store ) : $this->error( 'wcpos_session_not_found', 404 );
 			}
@@ -213,7 +220,12 @@ class Sessions_Controller extends \WP_REST_Controller {
 			if ( substr( rtrim( $request->get_route(), '/' ), -10 ) === '/movements' ) {
 				return new WP_REST_Response( $movements );
 			}
+			$joined = array();
+			foreach ( $store->joined_to( $row['id'] ) as $member ) {
+				$joined[] = $this->visible_row( array_intersect_key( $member, array_flip( array( 'id', 'opened_at_gmt', 'opened_by', 'counted_float' ) ) ) );
+			}
 			$detail = array(
+				'joined_sessions' => $joined,
 				'movements' => $movements,
 				'sales_count' => $figures->sales_count(),
 				'sale_order_ids' => $figures->sale_order_ids(),
