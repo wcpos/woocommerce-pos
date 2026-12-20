@@ -93,6 +93,7 @@ class Orders {
 		add_filter( 'wc_stripe_allowed_payment_processing_statuses', array( $this, 'stripe_allowed_payment_processing_statuses' ), 10, 1 );
 		add_filter( 'woocommerce_analytics_excluded_order_statuses', array( $this, 'analytics_excluded_order_statuses' ), 10, 1 );
 		add_filter( 'woocommerce_payment_complete_order_status', array( $this, 'payment_complete_order_status' ), 10, 3 );
+		add_filter( 'woocommerce_payment_complete_order_status', array( $this, 'cod_payment_complete_order_status' ), 11, 3 );
 		add_filter( 'woocommerce_bacs_process_payment_order_status', array( $this, 'offline_process_payment_order_status' ), 10, 2 );
 		add_filter( 'woocommerce_cheque_process_payment_order_status', array( $this, 'offline_process_payment_order_status' ), 10, 2 );
 		add_filter( 'woocommerce_cod_process_payment_order_status', array( $this, 'offline_process_payment_order_status' ), 10, 2 );
@@ -279,6 +280,27 @@ class Orders {
 		}
 
 		return $status;
+	}
+
+	/**
+	 * Keep the configured status on a paid POS order taken by cash on delivery.
+	 *
+	 * WooCommerce's COD gateway answers 'completed' on this filter at priority 10, after
+	 * payment_complete_order_status(). Only a paid order is corrected: WooCommerce asks
+	 * the same filter to decide the paid date of an unpaid one.
+	 *
+	 * @param string            $status Order status.
+	 * @param int               $id     Order ID.
+	 * @param WC_Abstract_Order $order  The order object.
+	 *
+	 * @return string
+	 */
+	public function cod_payment_complete_order_status( string $status, int $id, WC_Abstract_Order $order ): string {
+		if ( ! $order instanceof WC_Order || 'cod' !== $order->get_payment_method() || ! $order->get_date_paid( 'edit' ) ) {
+			return $status;
+		}
+
+		return $this->payment_complete_order_status( $status, $id, $order );
 	}
 
 	/**

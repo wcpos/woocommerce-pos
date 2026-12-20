@@ -19,6 +19,7 @@ use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
 use WCPOS\WooCommercePOS\Services\Session_Figures;
+use WCPOS\WooCommercePOS\Services\Settings\Payment_Gateways_Section;
 use WCPOS\WooCommercePOS\Sync\Order_Serializer;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WCPOS\WooCommercePOS\Tests\Helpers\Money_Route_Envelope;
@@ -99,6 +100,77 @@ class Test_Payments_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( '0.00', $data['order']['balance'] );
 		$this->assertSame( 'completed', $data['order']['status'] );
 		$this->assertSame( 'pos_cash', $data['order']['payment_method'] );
+	}
+
+	/** @dataProvider cod_order_statuses */
+	public function test_record_cod_payment_lands_on_the_configured_status( string $configured, string $expected ): void {
+		// Arrange.
+		remove_filter( 'option_woocommerce_pos_settings_payment_gateways', array( Payment_Gateways_Section::class, 'free_tier_rule' ) );
+		update_option(
+			'woocommerce_pos_settings_payment_gateways',
+			array(
+				'gateways' => array(
+					'cod' => array(
+						'enabled'      => true,
+						'order_status' => $configured,
+					),
+				),
+			)
+		);
+		$order = $this->create_pos_order();
+		// WooCommerce's COD status callback is registered when its gateways are built.
+		WC()->payment_gateways()->init();
+
+		// Act.
+		$response = $this->record( $order, $this->payment( 'cod', '92.95' ) );
+		$data     = $response->get_data();
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$fresh = wc_get_order( $order->get_id() );
+		$this->assertSame( $expected, $fresh->get_status() );
+		$this->assertSame( $expected, $data['order']['status'] );
+		$this->assertNotNull( $fresh->get_date_paid( 'edit' ) );
+	}
+
+	public static function cod_order_statuses(): array {
+		return array(
+			array( 'wc-processing', 'processing' ),
+			array( 'wc-on-hold', 'on-hold' ),
+			array( 'wc-completed', 'completed' ),
+		);
+	}
+
+	public function test_record_split_sale_completed_by_cod_lands_on_the_order_gateways_status(): void {
+		// Arrange.
+		remove_filter( 'option_woocommerce_pos_settings_payment_gateways', array( Payment_Gateways_Section::class, 'free_tier_rule' ) );
+		update_option(
+			'woocommerce_pos_settings_payment_gateways',
+			array(
+				'gateways' => array(
+					'pos_cash' => array(
+						'enabled'      => true,
+						'order_status' => 'wc-completed',
+					),
+					'cod'      => array(
+						'enabled'      => true,
+						'order_status' => 'wc-on-hold',
+					),
+				),
+			)
+		);
+		$order = $this->create_pos_order();
+		// WooCommerce's COD status callback is registered when its gateways are built.
+		WC()->payment_gateways()->init();
+
+		// Act.
+		$this->record( $order, $this->payment( 'pos_cash', '40.00' ) );
+		$this->record( $order, $this->payment( 'cod', '52.95' ) );
+
+		// Assert.
+		$fresh = wc_get_order( $order->get_id() );
+		$this->assertSame( 'cod', $fresh->get_payment_method() );
+		$this->assertSame( 'on-hold', $fresh->get_status() );
 	}
 
 	/** PAYMENT999: a gateway list cached before the WCPOS filter still records cash. */
