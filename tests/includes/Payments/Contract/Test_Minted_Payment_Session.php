@@ -10,6 +10,7 @@ namespace WCPOS\WooCommercePOS\Tests\Payments\Contract;
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\OrderHelper;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Session_Figures;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WCPOS\WooCommercePOS\Tests\Helpers\Money_Route_Envelope;
@@ -21,6 +22,13 @@ class Test_Minted_Payment_Session extends WCPOS_REST_Unit_Test_Case {
 		tearDown as private closure_tear_down;
 	}
 	use Money_Route_Envelope;
+
+	/**
+	 * Orders whose fiscal records need cleanup.
+	 *
+	 * @var int[]
+	 */
+	private $order_ids = array();
 
 	/** Enable both test gateways before the REST routes are registered. */
 	public function setUp(): void {
@@ -41,6 +49,13 @@ class Test_Minted_Payment_Session extends WCPOS_REST_Unit_Test_Case {
 		\WC_Payment_Gateways::instance()->init();
 		wc_clear_notices();
 		$this->closure_tear_down();
+
+		global $wpdb;
+		// A refund's record is written before the refund names a session, so the fixture's cleanup by register misses it.
+		foreach ( $this->order_ids as $id ) {
+			$wpdb->delete( ( new Fiscal_Record_Store() )->table_name(), array( 'order_id' => $id ) );
+		}
+		$wpdb->query( 'COMMIT' );
 	}
 
 	/**
@@ -342,6 +357,7 @@ class Test_Minted_Payment_Session extends WCPOS_REST_Unit_Test_Case {
 			$order->update_meta_data( '_wcpos_session', $session['id'] );
 		}
 		$order->save();
+		$this->order_ids[] = $order->get_id();
 		return $order;
 	}
 
