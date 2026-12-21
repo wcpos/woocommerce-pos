@@ -291,6 +291,14 @@ class Webview_Passthrough {
 		$transaction_id = $order->get_transaction_id();
 		$row            = array();
 		try {
+			// Match the origin Attempts::strand() and Attempts::reconcile() use if this row is lost.
+			$attempt    = isset( $overrides['id'] ) ? Attempts::of( $order )->get( $overrides['id'] ) : null;
+			$origin     = null === $attempt ? Completion_Origin::till_tuple( $order ) : $attempt['origin'];
+			$overrides += array(
+				'register_id' => $origin['register'] ?? null,
+				'session_id'  => $origin['session'] ?? null,
+			);
+
 			$row     = self::row( $order, $overrides );
 			$adopted = $ledger->adopt(
 				$order,
