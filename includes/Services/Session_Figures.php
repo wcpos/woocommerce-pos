@@ -428,7 +428,7 @@ final class Session_Figures {
 					if ( 'captured' !== ( $row['status'] ?? null ) ) {
 						continue;
 					}
-					$amounts[] = $row['amount'];
+					$amounts[] = $row['amount'] ?? '0';
 					if ( isset( $indexed[ $id ] ) && ( $row['session_id'] ?? null ) === $session['id'] ) {
 						$slim = array();
 						foreach ( self::LEG_FIELDS as $key ) {
@@ -524,8 +524,8 @@ final class Session_Figures {
 	/**
 	 * Count the completions in this session (ADR 0040): each completion entry naming the session is
 	 * one sale document, so a sale reopened and completed again in the same session counts twice.
-	 * An order with session legs but no completion history (completed before the history existed)
-	 * counts once, so an open session's earlier sales do not vanish from the count on deploy.
+	 * An order with payments in this session but no completion history counts once only when
+	 * the order has completed. This keeps an open session's earlier sales in the count on deploy.
 	 *
 	 * @throws \RuntimeException On read failure.
 	 */

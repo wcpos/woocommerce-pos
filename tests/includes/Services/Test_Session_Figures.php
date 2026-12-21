@@ -1360,6 +1360,142 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( '0.5900', $second_figures->payment_methods()['cash']['sales'] );
 	}
 
+	/** Payment rows and expected sales for an on-hold order of 1.09. */
+	public static function rows_that_may_cover_an_order(): array {
+		return array(
+			'refunded row does not cover' => array(
+				array(
+					array( 'amount' => '0.01' ),
+					array(
+						'amount' => '1.09',
+						'status' => 'refunded',
+					),
+				),
+				0,
+			),
+			'negative row lowers the cover' => array(
+				array(
+					array( 'amount' => '1.09' ),
+					array( 'amount' => '-0.10' ),
+				),
+				0,
+			),
+			'four decimals short' => array( array( array( 'amount' => '1.0899' ) ), 0 ),
+			'four decimals exact' => array( array( array( 'amount' => '1.0900' ) ), 1 ),
+			'row without an amount' => array(
+				array(
+					array(
+						'amount' => '1.09',
+						'created_at_gmt' => '2026-09-11T10:00:00Z',
+					),
+					array(
+						'session_id' => 'other session',
+						'created_at_gmt' => '2026-09-11T09:00:00Z',
+					),
+				),
+				1,
+			),
+		);
+	}
+
+	/**
+	 * Only captured amounts across sessions can cover an unpaid order without history.
+	 *
+	 * @dataProvider rows_that_may_cover_an_order
+	 * @param array $rows     Payment rows.
+	 * @param int   $expected Expected sales and items sold.
+	 */
+	public function test_order_without_history_is_covered_only_by_its_captured_amounts( array $rows, int $expected ): void {
+		// Arrange.
+		$session = $this->closure_session();
+		foreach ( $rows as $index => $row ) {
+			if ( 'other session' === ( $row['session_id'] ?? null ) ) {
+				$other = $this->closure_session();
+				$row['session_id'] = $other['id'];
+			}
+			$rows[ $index ] = $row + array(
+				'id' => wp_generate_uuid4(),
+				'method_id' => 'pos_cash',
+				'kind' => 'cash',
+				'status' => 'captured',
+				'session_id' => $session['id'],
+			);
+		}
+		$order = new \WC_Order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$item = new \WC_Order_Item_Product();
+		$item->set_name( 'Order without history' );
+		$item->set_quantity( 1 );
+		$order->add_item( $item );
+		$order->set_total( '1.09' );
+		remove_action( 'woocommerce_order_status_changed', array( Completion_Stamp::class, 'on_status_changed' ), 5 );
+		try {
+			$order->set_status( 'on-hold' );
+			$order->set_date_paid( null );
+			$order->save();
+			// Seed the session index, then restore the exact rows because the writer normalizes amounts and statuses.
+			Ledger_Seed::rows( $order, $rows, false );
+			$order->update_meta_data(
+				Ledger::META_KEY,
+				wp_json_encode(
+					array(
+						'schema' => Ledger::SCHEMA,
+						'payments' => array_map( array( Ledger::class, 'to_wire' ), $rows ),
+					)
+				)
+			);
+			$order->save_meta_data();
+		} finally {
+			add_action( 'woocommerce_order_status_changed', array( Completion_Stamp::class, 'on_status_changed' ), 5, 4 );
+		}
+
+		// Act.
+		$figures = Session_Figures::for_session( $session );
+		$saved = wc_get_order( $order->get_id() );
+
+		// Assert.
+		$this->assertSame( 'on-hold', $saved->get_status() );
+		$this->assertNull( $saved->get_date_paid( 'edit' ) );
+		$this->assertTrue( Completion_History::of( $saved )->is_empty() );
+		if ( isset( $other ) ) {
+			$payments = Ledger::instance()->read( $saved );
+			$this->assertSame( $other['id'], $payments[1]['session_id'] );
+			$this->assertSame( 'captured', $payments[1]['status'] );
+			$this->assertArrayNotHasKey( 'amount', $payments[1] );
+		}
+		$this->assertSame( $expected, $figures->sales_count() );
+		$this->assertSame( (string) $expected, $figures->items_sold() );
+	}
+
+	/** Reopening a completed order and clearing its paid date leaves the session's sale intact. */
+	public function test_reopened_order_with_history_keeps_its_sale_without_a_paid_date(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$order = $this->completed_in( $session );
+		$before = Session_Figures::for_session( $session );
+		$count = $before->sales_count();
+		$ids = $before->sale_order_ids();
+		$items = $before->items_sold();
+		$rates = $before->tax_rates();
+
+		// Act.
+		$order->set_status( 'pos-open' );
+		$order->set_date_paid( null );
+		$order->save();
+		$saved = wc_get_order( $order->get_id() );
+		$after = Session_Figures::for_session( $session );
+
+		// Assert.
+		$this->assertSame( 'pos-open', $saved->get_status() );
+		$this->assertNull( $saved->get_date_paid( 'edit' ) );
+		$this->assertFalse( Completion_History::of( $saved )->is_empty() );
+		$this->assertSame( 1, $after->sales_count() );
+		$this->assertSame( $count, $after->sales_count() );
+		$this->assertSame( $ids, $after->sale_order_ids() );
+		$this->assertSame( $items, $after->items_sold() );
+		$this->assertSame( $rates, $after->tax_rates() );
+	}
+
 	/** An order paid again in a second session carries both sessions and is a leg in each. */
 	public function test_legs_order_with_captured_legs_in_two_sessions_appears_in_both(): void {
 		// Arrange.
