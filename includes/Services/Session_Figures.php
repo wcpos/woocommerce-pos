@@ -34,6 +34,9 @@ final class Session_Figures {
 	 */
 	private const TAX_PARTS_FOLD_AT = 100;
 
+	/** Matches the app. A fully paid on-hold order can count as a sale. */
+	private const OPEN_STATUSES = array( 'pos-open', 'pos-partial', 'pending', 'failed' );
+
 	/** Every key a figure or the X report reads from a leg. */
 	private const LEG_FIELDS = array( 'id', 'session_id', 'status', 'amount', 'refunded_amount', 'method', 'method_id', 'kind', 'entry', 'updated_at_gmt', 'cashier_id' );
 
@@ -356,6 +359,28 @@ final class Session_Figures {
 		return $result;
 	}
 
+	/**
+	 * Whether an order without completion history has completed.
+	 *
+	 * @param \WC_Order $order   Session order.
+	 * @param array     $amounts Captured amounts across all sessions.
+	 */
+	private static function completed( \WC_Order $order, array $amounts ): bool {
+		$status = $order->get_status( 'edit' );
+		if ( null !== $order->get_date_paid( 'edit' ) || in_array( $status, array( 'processing', 'completed' ), true ) ) {
+			return true;
+		}
+		if ( '' === $status || in_array( $status, self::OPEN_STATUSES, true ) ) {
+			return false;
+		}
+		$due = (int) round( (float) $order->get_total( 'edit' ) * 10000 );
+		$captured = 0;
+		foreach ( $amounts as $amount ) {
+			$captured += (int) round( (float) $amount * 10000 );
+		}
+		return $due > 0 && $captured >= $due;
+	}
+
 	/** The ledger facts of the session in one streaming pass: legs, the sales count and which
 	 * orders are this session's sales. Each order is loaded once, read for its meta only (no
 	 * items), and forgotten before the next; nothing here keeps an order alive. This is the pass
@@ -398,10 +423,12 @@ final class Session_Figures {
 					continue;
 				}
 				$last = null;
+				$amounts = array();
 				foreach ( Ledger::instance()->read( $order ) as $row ) {
 					if ( 'captured' !== ( $row['status'] ?? null ) ) {
 						continue;
 					}
+					$amounts[] = $row['amount'];
 					if ( isset( $indexed[ $id ] ) && ( $row['session_id'] ?? null ) === $session['id'] ) {
 						$slim = array();
 						foreach ( self::LEG_FIELDS as $key ) {
@@ -421,14 +448,20 @@ final class Session_Figures {
 					continue;
 				}
 				$history = Completion_History::of( $order );
-				$counted = $history->is_empty() ? ( $has_legs ? 1 : 0 ) : $history->in_session( (string) $session['id'] );
+				// Sale facts belong to the latest completion. Without history, only completed orders use the last captured payment.
+				if ( $history->is_empty() ) {
+					$completed = self::completed( $order, $amounts );
+					$counted = $completed && $has_legs ? 1 : 0;
+					$session_id = $completed ? ( $last['session_id'] ?? null ) : null;
+				} else {
+					$counted = $history->in_session( (string) $session['id'] );
+					$completion = $history->latest();
+					$session_id = $completion['session'] ?? null;
+				}
 				$facts['sales_count'] += $counted;
 				if ( $counted > 0 ) {
 					$facts['sale_order_ids'][] = (int) $id;
 				}
-				// Sale facts belong to the latest completion, or the last captured leg for legacy orders.
-				$completion = $history->latest();
-				$session_id = null === $completion ? ( $last['session_id'] ?? null ) : ( $completion['session'] ?? null );
 				if ( (string) $session['id'] === $session_id ) {
 					$facts['sale_ids'][] = $id;
 				}

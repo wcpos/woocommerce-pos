@@ -914,6 +914,7 @@ class Test_Sessions_Controller extends WCPOS_REST_Unit_Test_Case {
 		$ledger_rows = array();
 		foreach ( array( array( 'pos_cash', 'pos_card' ), array( 'pos_cash' ) ) as $methods ) {
 			$order = new \WC_Order();
+			$order->set_date_paid( time() );
 			$order->save();
 			$order_ids[] = $order->get_id();
 			$rows = array();
