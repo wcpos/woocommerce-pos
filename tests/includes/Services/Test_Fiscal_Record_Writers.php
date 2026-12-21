@@ -1351,6 +1351,59 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $closure_b['id'], $late[0]['closure_id'] );
 	}
 
+	/** Recovery links each payment in closed B to the sale that counted it in open A. */
+	public function test_recover_names_each_completions_own_sale_for_its_payment_in_another_closed_session(): void {
+		// Arrange.
+		$a = $this->closure_session( null, 'open' );
+		$b = $this->closure_session();
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $b ) );
+		$order = $this->order();
+		$order->update_meta_data( '_wcpos_session', $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $a['register_id'] );
+		$order->save();
+		$at_a = array(
+			'session_id' => $a['id'],
+			'register_id' => $a['register_id'],
+		);
+		$cash = array(
+			'method_id' => 'pos_cash',
+			'session_id' => $b['id'],
+			'register_id' => $b['register_id'],
+		);
+		$this->with_sale_inserts_failing(
+			function () use ( $order, $cash, $at_a ): void {
+				Register_Sale::cash( $order, $cash + array( 'amount' => '100.00' ), $at_a );
+				$reopened = $this->reopen( $order );
+				$reopened->set_total( '120.00' );
+				$reopened->save();
+				Register_Sale::cash( $reopened, $cash + array( 'amount' => '20.00' ), $at_a );
+			}
+		);
+		$history = Completion_History::of( wc_get_order( $order->get_id() ) )->entries();
+		$this->assertSame( array( $a['id'], $a['id'] ), array_column( $history, 'session' ) );
+		$this->assertCount( 2, $this->parked( $order->get_id() ) );
+
+		// Act.
+		Fiscal_Record_Writers::instance()->recover( wc_get_order( $order->get_id() ) );
+
+		// Assert.
+		$this->assertCount( 2, $this->sales( $order->get_id() ) );
+		$this->assertSame( array(), $this->parked( $order->get_id() ) );
+		$late = $this->late_sales( $order->get_id() );
+		$this->assertCount( 2, $late );
+		$by_amount = array();
+		foreach ( $late as $record ) {
+			$this->assertSame( $closure['id'], $record['closure_id'] );
+			$this->assertCount( 1, $record['payload']['tender_rows'] );
+			$by_amount[ $record['payload']['tender_rows'][0]['amount'] ] = $record['corrects_record_id'];
+		}
+		$store = new Fiscal_Record_Store();
+		$one   = $store->find_sale( $order->get_id(), $history[0]['id'] );
+		$two   = $store->find_sale( $order->get_id(), $history[1]['id'] );
+		$this->assertSame( $one['id'], $by_amount['100.00'] );
+		$this->assertSame( $two['id'], $by_amount['20.00'] );
+	}
+
 	/** A sale lookup that throws is contained by the refund writer, like any other fiscal failure. */
 	public function test_a_refund_whose_sale_lookup_throws_fails_quietly(): void {
 		// Arrange: a completed sale and its refund; then every fiscal-record query throws.

@@ -393,6 +393,7 @@ final class Fiscal_Record_Writers {
 	/**
 	 * The completion's session comes first. A leg with a closure stamp was counted,
 	 * so we skip it to avoid locking its register for nothing.
+	 * A payment this completion did not count belongs to a later completion.
 	 *
 	 * @param WC_Order $order      Order.
 	 * @param array    $completion Completion entry.
@@ -401,7 +402,8 @@ final class Fiscal_Record_Writers {
 	private function sale_sessions( WC_Order $order, array $completion ): array {
 		$sessions = array( $this->sale_session( $order, $completion ) );
 		foreach ( Ledger::instance()->read( $order ) as $row ) {
-			if ( 'captured' === ( $row['status'] ?? null ) && empty( $row['closure_id'] ) ) {
+			if ( 'captured' === ( $row['status'] ?? null ) && empty( $row['closure_id'] )
+				&& in_array( $row['id'] ?? null, (array) ( $completion['payment_ids'] ?? array() ), true ) ) {
 				$sessions[] = $row['session_id'] ?? '';
 			}
 		}
@@ -630,7 +632,14 @@ final class Fiscal_Record_Writers {
 				: Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] . ':' . $closure['id'] );
 			// Legs an earlier completion's late correction already carried are not late again.
 			$carried = $this->carried_leg_ids( $order->get_id(), $source_id );
-			$rows    = array_values( array_filter( Session_Figures::late_legs( $order, $closure ), static fn( $leg ) => ! in_array( $leg['id'] ?? null, $carried, true ) ) );
+			// Another session can also hold payments from a later completion.
+			$rows = array_values(
+				array_filter(
+					Session_Figures::late_legs( $order, $closure ),
+					static fn( $leg ) => ! in_array( $leg['id'] ?? null, $carried, true )
+						&& ( $own || in_array( $leg['id'] ?? null, (array) ( $completion['payment_ids'] ?? array() ), true ) )
+				)
+			);
 			if ( $rows ) {
 				$delta = Session_Figures::tender_totals( $rows );
 				// Where and when the completion took the money, as the sale row says (the order's write-once
