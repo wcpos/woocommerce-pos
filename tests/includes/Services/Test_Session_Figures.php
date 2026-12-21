@@ -1395,6 +1395,19 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 				),
 				1,
 			),
+			'row without an amount adds nothing' => array(
+				array(
+					array(
+						'amount' => '1.08',
+						'created_at_gmt' => '2026-09-11T10:00:00Z',
+					),
+					array(
+						'session_id' => 'other session',
+						'created_at_gmt' => '2026-09-11T09:00:00Z',
+					),
+				),
+				0,
+			),
 		);
 	}
 
@@ -1472,6 +1485,26 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		// Arrange.
 		$session = $this->closure_session( null, 'open' );
 		$order = $this->completed_in( $session );
+		$item = new \WC_Order_Item_Product();
+		$item->set_name( 'Split payment item' );
+		$item->set_quantity( 1 );
+		$item->set_subtotal( '0.99' );
+		$item->set_total( '0.99' );
+		$item->set_taxes(
+			array(
+				'subtotal' => array( 1 => '0.10' ),
+				'total' => array( 1 => '0.10' ),
+			)
+		);
+		$order->add_item( $item );
+		$tax = new \WC_Order_Item_Tax();
+		$tax->set_rate_id( 1 );
+		$tax->set_label( 'VAT 10%' );
+		$tax->set_rate_percent( '10' );
+		$tax->set_tax_total( '0.10' );
+		$order->add_item( $tax );
+		$order->set_cart_tax( '0.10' );
+		$order->save();
 		$before = Session_Figures::for_session( $session );
 		$count = $before->sales_count();
 		$ids = $before->sale_order_ids();
@@ -1492,7 +1525,9 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 1, $after->sales_count() );
 		$this->assertSame( $count, $after->sales_count() );
 		$this->assertSame( $ids, $after->sale_order_ids() );
+		$this->assertSame( '1', $after->items_sold() );
 		$this->assertSame( $items, $after->items_sold() );
+		$this->assertSame( array( '0.1000' ), array_column( $after->tax_rates(), 'tax' ) );
 		$this->assertSame( $rates, $after->tax_rates() );
 	}
 
