@@ -282,13 +282,15 @@ final class Fiscal_Record_Writers {
 			foreach ( self::parked_sales( $fresh ) as $completion_id => $document ) {
 				$completion_id = (string) $completion_id;
 				$entry         = $history->by_id( $completion_id );
-				$session       = $this->sale_session( $fresh, $entry ?? array( 'session' => (string) ( $document['session_id'] ?? '' ) ) );
+				$sessions      = null !== $entry
+					? $this->sale_sessions( $fresh, $entry )
+					: $this->sale_session( $fresh, array( 'session' => (string) ( $document['session_id'] ?? '' ) ) );
 				try {
 					// The insert and its late correction run together under the close's locks, so a close
 					// cannot land between them and leave a recovered row without its correction.
 					$locked = $this->under_close_locks(
 						$order->get_id(),
-						$session,
+						$sessions,
 						function () use ( $order, $fresh, $completion_id, $document, $entry ): void {
 							$this->recover_document( $order, $fresh, $completion_id, (array) $document, $entry );
 						}
@@ -331,35 +333,47 @@ final class Fiscal_Record_Writers {
 	}
 
 	/**
-	 * Run a closure writer under the close's locks, in the one order (order, then register, then the
+	 * Run a closure writer under the close's locks, in the one order (order, then sorted registers, then the
 	 * fiscal sequence inside the store), so a close either counted this money or committed before the
 	 * writer's closure check reads it. A session the server does not know has no closure: no lock.
 	 *
-	 * @param int      $order_id   Order ID.
-	 * @param string   $session_id Session the money was taken in.
-	 * @param callable $work       The closure check and its late correction.
-	 * @return bool False, with $work not run, when either lock is held elsewhere.
+	 * @param int             $order_id    Order ID.
+	 * @param string|string[] $session_ids Sessions the money was taken in.
+	 * @param callable        $work        The closure checks and their late corrections.
+	 * @return bool False, with $work not run, when any lock is held elsewhere.
 	 */
-	private function under_close_locks( int $order_id, string $session_id, callable $work ): bool {
-		$session     = '' !== $session_id ? ( new Register_Session_Store() )->get( $session_id ) : null;
-		$register_id = (string) ( $session['register_id'] ?? '' );
-		if ( '' === $register_id ) {
+	private function under_close_locks( int $order_id, $session_ids, callable $work ): bool {
+		$sessions = new Register_Session_Store();
+		$ids      = array();
+		foreach ( array_filter( (array) $session_ids ) as $session_id ) {
+			$session = $sessions->get( $session_id );
+			if ( ! empty( $session['register_id'] ) ) {
+				$ids[ strtolower( $session['register_id'] ) ] = true;
+			}
+		}
+		if ( ! $ids ) {
 			$work();
 			return true;
 		}
+		ksort( $ids, SORT_STRING );
 		$order_lock = Order_Lock::instance();
 		if ( ! $order_lock->acquire( $order_id ) ) {
 			return false;
 		}
 		$registers = new Register_Store();
-		if ( ! $registers->lock( $register_id ) ) {
-			$order_lock->release( $order_id );
-			return false;
-		}
+		$taken     = array();
 		try {
+			foreach ( array_keys( $ids ) as $register_id ) {
+				if ( ! $registers->lock( $register_id ) ) {
+					return false;
+				}
+				$taken[] = $register_id;
+			}
 			$work();
 		} finally {
-			$registers->unlock( $register_id );
+			foreach ( $taken as $register_id ) {
+				$registers->unlock( $register_id );
+			}
 			$order_lock->release( $order_id );
 		}
 		return true;
@@ -374,6 +388,26 @@ final class Fiscal_Record_Writers {
 	private function sale_session( WC_Order $order, array $completion ): string {
 		$session = (string) ( $completion['session'] ?? '' );
 		return '' !== $session ? $session : (string) $order->get_meta( '_wcpos_session', true );
+	}
+
+	/**
+	 * The completion's session comes first. A leg with a closure stamp was counted,
+	 * so we skip it to avoid locking its register for nothing.
+	 * A payment this completion did not count belongs to a later completion.
+	 *
+	 * @param WC_Order $order      Order.
+	 * @param array    $completion Completion entry.
+	 * @return string[] Session ids.
+	 */
+	private function sale_sessions( WC_Order $order, array $completion ): array {
+		$sessions = array( $this->sale_session( $order, $completion ) );
+		foreach ( Ledger::instance()->read( $order ) as $row ) {
+			if ( 'captured' === ( $row['status'] ?? null ) && empty( $row['closure_id'] )
+				&& in_array( $row['id'] ?? null, (array) ( $completion['payment_ids'] ?? array() ), true ) ) {
+				$sessions[] = $row['session_id'] ?? '';
+			}
+		}
+		return array_values( array_unique( array_filter( $sessions ) ) );
 	}
 
 	/**
@@ -498,11 +532,12 @@ final class Fiscal_Record_Writers {
 		if ( ! is_array( $completion ) || ! empty( $completion['legacy'] ) || ! is_string( $completion['id'] ?? null ) ) {
 			return;
 		}
-		$locked = $this->under_close_locks(
+		$sessions = $this->sale_sessions( $order, $completion );
+		$locked   = $this->under_close_locks(
 			$order->get_id(),
-			$this->sale_session( $order, $completion ),
-			function () use ( $order, $completion, $history ): void {
-				$this->record_sale_locked( $order, $completion, $history );
+			$sessions,
+			function () use ( $order, $completion, $history, $sessions ): void {
+				$this->record_sale_locked( $order, $completion, $history, $sessions );
 			}
 		);
 		if ( ! $locked ) {
@@ -550,9 +585,10 @@ final class Fiscal_Record_Writers {
 	 * @param WC_Order           $order      Source order.
 	 * @param array              $completion Completion entry.
 	 * @param Completion_History $history    The order's history.
+	 * @param array              $sessions   Sessions to check for late legs.
 	 * @throws \Throwable Re-thrown after the built document is parked, when the insert throws.
 	 */
-	private function record_sale_locked( WC_Order $order, array $completion, Completion_History $history ): void {
+	private function record_sale_locked( WC_Order $order, array $completion, Completion_History $history, array $sessions ): void {
 		$n       = (int) $completion['n'];
 		$missing = null === $this->store->find_sale( $order->get_id(), $completion['id'] );
 		$parked  = self::parked( $order );
@@ -581,16 +617,29 @@ final class Fiscal_Record_Writers {
 				return;
 			}
 		}
-		// Late against the closure of the session this completion took its money in.
-		$closure = ( new Closure_Store() )->for_session( $this->sale_session( $order, $completion ) );
+		// Correct each closed session for the payments its closure missed.
 		// The late correction belongs to this completion's own sale record: while that row is missing
 		// it waits (recovery's later record_sale() writes it once the row exists).
 		$sale = $this->store->find_sale( $order->get_id(), (string) $completion['id'] );
-		if ( $closure && $sale ) {
-			$source_id = Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] );
+		foreach ( $sale ? $sessions : array() as $session_id ) {
+			$closure = ( new Closure_Store() )->for_session( $session_id );
+			if ( null === $closure ) {
+				continue;
+			}
+			$own       = $session_id === $this->sale_session( $order, $completion );
+			$source_id = $own
+				? Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] )
+				: Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] . ':' . $closure['id'] );
 			// Legs an earlier completion's late correction already carried are not late again.
 			$carried = $this->carried_leg_ids( $order->get_id(), $source_id );
-			$rows    = array_values( array_filter( Session_Figures::late_legs( $order, $closure ), static fn( $leg ) => ! in_array( $leg['id'] ?? null, $carried, true ) ) );
+			// Another session can also hold payments from a later completion.
+			$rows = array_values(
+				array_filter(
+					Session_Figures::late_legs( $order, $closure ),
+					static fn( $leg ) => ! in_array( $leg['id'] ?? null, $carried, true )
+						&& ( $own || in_array( $leg['id'] ?? null, (array) ( $completion['payment_ids'] ?? array() ), true ) )
+				)
+			);
 			if ( $rows ) {
 				$delta = Session_Figures::tender_totals( $rows );
 				// Where and when the completion took the money, as the sale row says (the order's write-once
@@ -603,6 +652,13 @@ final class Fiscal_Record_Writers {
 					'device_tz'   => 'sale_tz',
 				) as $column => $field ) {
 					$provenance[ $column ] = $completion[ $field ] ?? $provenance[ $column ];
+				}
+				if ( ! $own ) {
+					// The completion's clock cannot date a payment taken in another session.
+					$provenance['register_id'] = $closure['register_id'];
+					$provenance['session_id']  = $closure['session_id'];
+					$provenance['device_time'] = null;
+					$provenance['device_tz']   = null;
 				}
 				$this->write(
 					$order,

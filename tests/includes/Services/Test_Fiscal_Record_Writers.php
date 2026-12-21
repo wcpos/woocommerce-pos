@@ -821,6 +821,195 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( '20.0000', $late[1]['payload']['expected_delta']['cash'] );
 	}
 
+	/** A payment in B belongs to B's closure even when the completion falls back to the order's session A. */
+	public function test_a_payment_in_another_closed_session_is_late_against_that_session(): void {
+		// Arrange.
+		$a = $this->closure_session( null, 'open' );
+		$b = $this->closure_session();
+		$closures = new Closure_Store();
+		$closure = $closures->create( $this->closure_fields( $b ) );
+		$order = $this->order();
+		$order->update_meta_data( '_wcpos_session', $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $a['register_id'] );
+		$order->save();
+
+		// Act.
+		Register_Sale::cash(
+			$order,
+			array(
+				'method_id' => 'pos_cash',
+				'amount' => '100.00',
+				'session_id' => $b['id'],
+				'register_id' => $b['register_id'],
+			),
+			array()
+		);
+
+		// Assert.
+		$entry = Completion_History::of( wc_get_order( $order->get_id() ) )->latest();
+		$this->assertSame( $a['id'], $entry['session'] );
+		$late = $this->late_sales( $order->get_id() );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
+		$this->assertSame( $b['register_id'], $late[0]['register_id'] );
+		$this->assertSame( $b['id'], $late[0]['session_id'] );
+		$this->assertNull( $late[0]['device_time'] );
+		$this->assertSame( $this->sales( $order->get_id() )[0]['id'], $late[0]['corrects_record_id'] );
+		$this->assertSame( '100.0000', $late[0]['payload']['expected_delta']['cash'] );
+		$corrections = $closures->corrections_for( $closure['id'] );
+		$this->assertCount( 1, $corrections );
+		$this->assertSame( '100.0000', $corrections[0]['figures']['sales_delta'] );
+	}
+
+	/** Each closed session gets only its own leg, and the completing session keeps its source id. */
+	public function test_a_split_sale_late_in_two_closed_sessions_writes_one_correction_each(): void {
+		// Arrange.
+		$a = $this->closure_session();
+		$b = $this->closure_session();
+		$closure_a = ( new Closure_Store() )->create( $this->closure_fields( $a ) );
+		$closure_b = ( new Closure_Store() )->create( $this->closure_fields( $b ) );
+		$order = $this->order();
+		$order->update_meta_data( '_wcpos_session', $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $a['register_id'] );
+		$order->save();
+		$at_a = array(
+			'session_id' => $a['id'],
+			'register_id' => $a['register_id'],
+		);
+		$at_b = array(
+			'session_id' => $b['id'],
+			'register_id' => $b['register_id'],
+		);
+
+		// Act.
+		$cash = array( 'method_id' => 'pos_cash' );
+		$leg_b = Register_Sale::cash( $order, $at_b + $cash + array( 'amount' => '40.00' ), $at_b );
+		$leg_a = Register_Sale::cash( $order, $at_a + $cash + array( 'amount' => '60.00' ), $at_a );
+
+		// Assert.
+		$late = $this->late_sales( $order->get_id() );
+		$this->assertCount( 2, $late );
+		$by_closure = array_column( $late, null, 'closure_id' );
+		$late_a = $by_closure[ $closure_a['id'] ];
+		$late_b = $by_closure[ $closure_b['id'] ];
+		$this->assertSame( '60.0000', $late_a['payload']['expected_delta']['cash'] );
+		$this->assertSame( '40.0000', $late_b['payload']['expected_delta']['cash'] );
+		$this->assertNotSame( $leg_a['id'], $leg_b['id'] );
+		$this->assertSame( array( $leg_a['id'] ), array_column( $late_a['payload']['tender_rows'], 'id' ) );
+		$this->assertSame( array( $leg_b['id'] ), array_column( $late_b['payload']['tender_rows'], 'id' ) );
+		$this->assertNotSame( $late_a['source_id'], $late_b['source_id'] );
+		$sale = $this->sales( $order->get_id() )[0];
+		$this->assertSame( Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] ), $late_a['source_id'] );
+	}
+
+	/** Completing the sale in open B still corrects the first payment in closed A. */
+	public function test_a_late_leg_is_corrected_when_another_open_session_completes_the_sale(): void {
+		// Arrange.
+		$a = $this->closure_session();
+		$b = $this->closure_session( null, 'open' );
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $a ) );
+		$order = $this->order();
+		$order->update_meta_data( '_wcpos_session', $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $a['register_id'] );
+		$order->save();
+		$at_a = array(
+			'session_id' => $a['id'],
+			'register_id' => $a['register_id'],
+		);
+		$at_b = array(
+			'session_id' => $b['id'],
+			'register_id' => $b['register_id'],
+		);
+
+		// Act.
+		$cash = array( 'method_id' => 'pos_cash' );
+		Register_Sale::cash( $order, $at_a + $cash + array( 'amount' => '40.00' ), $at_a );
+		Register_Sale::cash( $order, $at_b + $cash + array( 'amount' => '60.00' ), $at_b );
+
+		// Assert.
+		$late = $this->late_sales( $order->get_id() );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
+		$this->assertSame( '40.0000', $late[0]['payload']['expected_delta']['cash'] );
+	}
+
+	/** Replaying A and later completing in B never carries B's first payment twice. */
+	public function test_another_sessions_late_leg_is_corrected_once_across_replay_and_recompletion(): void {
+		// Arrange.
+		$a = $this->closure_session( null, 'open' );
+		$b = $this->closure_session();
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $b ) );
+		$order = $this->order();
+		$order->update_meta_data( '_wcpos_session', $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $a['register_id'] );
+		$order->save();
+		$at_a = array(
+			'session_id' => $a['id'],
+			'register_id' => $a['register_id'],
+		);
+		$at_b = array(
+			'session_id' => $b['id'],
+			'register_id' => $b['register_id'],
+		);
+		$cash = array( 'method_id' => 'pos_cash' );
+		Register_Sale::cash( $order, $at_b + $cash + array( 'amount' => '100.00' ), $at_a );
+		$this->assertCount( 1, $this->late_sales( $order->get_id() ) );
+
+		// Act.
+		Fiscal_Record_Writers::instance()->record_sale( wc_get_order( $order->get_id() ) );
+		$this->assertCount( 1, $this->late_sales( $order->get_id() ) );
+		$reopened = $this->reopen( $order );
+		$reopened->set_total( '120.00' );
+		$reopened->save();
+		Register_Sale::cash( $reopened, $at_b + $cash + array( 'amount' => '20.00' ), $at_b );
+
+		// Assert.
+		$late = array_reverse( $this->late_sales( $order->get_id() ) );
+		$this->assertCount( 2, $late );
+		$this->assertSame( array( $closure['id'], $closure['id'] ), array_column( $late, 'closure_id' ) );
+		$this->assertSame( array( '100.00' ), array_column( $late[0]['payload']['tender_rows'], 'amount' ) );
+		$this->assertSame( array( '20.00' ), array_column( $late[1]['payload']['tender_rows'], 'amount' ) );
+	}
+
+	/** A payment counted when B closed needs no correction when A finishes the sale. */
+	public function test_a_leg_its_closure_counted_gets_no_correction_from_another_session(): void {
+		// Arrange.
+		$a = $this->closure_session( null, 'open' );
+		$b = $this->closure_session( null, 'open' );
+		$order = $this->order();
+		$order->update_meta_data( '_wcpos_session', $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $a['register_id'] );
+		$order->save();
+		$at_a = array(
+			'session_id' => $a['id'],
+			'register_id' => $a['register_id'],
+		);
+		$at_b = array(
+			'session_id' => $b['id'],
+			'register_id' => $b['register_id'],
+		);
+		$cash = array( 'method_id' => 'pos_cash' );
+		Register_Sale::cash( $order, $at_b + $cash + array( 'amount' => '40.00' ), $at_b );
+		$b = ( new \WCPOS\WooCommercePOS\Services\Register_Session_Store() )->transition(
+			$b,
+			array(
+				'status' => 'counting',
+				'counting_started_at_gmt' => '2026-09-11 11:00:00',
+			)
+		);
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $b ) );
+		$fresh = wc_get_order( $order->get_id() );
+		$fresh->read_meta_data( true );
+		$this->assertSame( $closure['id'], Ledger::instance()->read( $fresh )[0]['closure_id'] );
+
+		// Act.
+		Register_Sale::cash( $order, $at_a + $cash + array( 'amount' => '60.00' ), $at_a );
+
+		// Assert.
+		$this->assertCount( 1, $this->sales( $order->get_id() ) );
+		$this->assertSame( array(), $this->late_sales( $order->get_id() ) );
+	}
+
 	/** A refund names the standing completion's record; while that record is missing it names none, never n−1's. */
 	public function test_a_refund_anchors_to_the_standing_completions_record(): void {
 		// Arrange: completion 1 has a record; completion 2's insert fails.
@@ -1160,6 +1349,59 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertCount( 1, $late );
 		$this->assertSame( $two['id'], $late[0]['corrects_record_id'] );
 		$this->assertSame( $closure_b['id'], $late[0]['closure_id'] );
+	}
+
+	/** Recovery links each payment in closed B to the sale that counted it in open A. */
+	public function test_recover_names_each_completions_own_sale_for_its_payment_in_another_closed_session(): void {
+		// Arrange.
+		$a = $this->closure_session( null, 'open' );
+		$b = $this->closure_session();
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $b ) );
+		$order = $this->order();
+		$order->update_meta_data( '_wcpos_session', $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $a['register_id'] );
+		$order->save();
+		$at_a = array(
+			'session_id' => $a['id'],
+			'register_id' => $a['register_id'],
+		);
+		$cash = array(
+			'method_id' => 'pos_cash',
+			'session_id' => $b['id'],
+			'register_id' => $b['register_id'],
+		);
+		$this->with_sale_inserts_failing(
+			function () use ( $order, $cash, $at_a ): void {
+				Register_Sale::cash( $order, $cash + array( 'amount' => '100.00' ), $at_a );
+				$reopened = $this->reopen( $order );
+				$reopened->set_total( '120.00' );
+				$reopened->save();
+				Register_Sale::cash( $reopened, $cash + array( 'amount' => '20.00' ), $at_a );
+			}
+		);
+		$history = Completion_History::of( wc_get_order( $order->get_id() ) )->entries();
+		$this->assertSame( array( $a['id'], $a['id'] ), array_column( $history, 'session' ) );
+		$this->assertCount( 2, $this->parked( $order->get_id() ) );
+
+		// Act.
+		Fiscal_Record_Writers::instance()->recover( wc_get_order( $order->get_id() ) );
+
+		// Assert.
+		$this->assertCount( 2, $this->sales( $order->get_id() ) );
+		$this->assertSame( array(), $this->parked( $order->get_id() ) );
+		$late = $this->late_sales( $order->get_id() );
+		$this->assertCount( 2, $late );
+		$by_amount = array();
+		foreach ( $late as $record ) {
+			$this->assertSame( $closure['id'], $record['closure_id'] );
+			$this->assertCount( 1, $record['payload']['tender_rows'] );
+			$by_amount[ $record['payload']['tender_rows'][0]['amount'] ] = $record['corrects_record_id'];
+		}
+		$store = new Fiscal_Record_Store();
+		$one   = $store->find_sale( $order->get_id(), $history[0]['id'] );
+		$two   = $store->find_sale( $order->get_id(), $history[1]['id'] );
+		$this->assertSame( $one['id'], $by_amount['100.00'] );
+		$this->assertSame( $two['id'], $by_amount['20.00'] );
 	}
 
 	/** A sale lookup that throws is contained by the refund writer, like any other fiscal failure. */
