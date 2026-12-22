@@ -153,7 +153,8 @@ class Webview_Passthrough {
 			'register_id' => is_string( $_GET['wcpos_register'] ?? null ) ? sanitize_text_field( wp_unslash( $_GET['wcpos_register'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- WooCommerce verified the pay nonce before this action.
 			'session_id'  => is_string( $_GET['wcpos_session'] ?? null ) ? sanitize_text_field( wp_unslash( $_GET['wcpos_session'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- WooCommerce verified the pay nonce before this action.
 		);
-		$at     = ( new Completion_Origin( $body ) )->provenance();
+		// Only the WCPOS pay page has checked a cashier token (Form_Handler::pay_action()); WooCommerce's own pay link has not.
+		$at     = wcpos_request() ? ( new Completion_Origin( $body ) )->provenance() : array();
 		$rows   = Ledger::instance()->read( $order );
 		$amount = Ledger::instance()->balance( $order, $rows );
 		$live   = array_filter( $rows, static fn( $row ) => in_array( $row['status'] ?? '', Ledger::LIVE_STATUSES, true ) );

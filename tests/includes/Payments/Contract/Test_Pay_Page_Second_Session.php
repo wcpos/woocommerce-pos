@@ -335,6 +335,52 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		);
 	}
 
+	/**
+	 * WooCommerce's ordinary pay link carries no cashier token, so it cannot choose the session (wcpos/monorepo#4259).
+	 *
+	 * @dataProvider plain_links
+	 *
+	 * @param string $link Session named by the link.
+	 */
+	public function test_pay_form_on_the_ordinary_pay_link_ignores_the_links_till( string $link ): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+		$links                          = array(
+			'open'    => $second,
+			'closed'  => $this->closure_session( null, 'closed' ),
+			'unknown' => array(
+				'register_id' => wp_generate_uuid4(),
+				'id'          => wp_generate_uuid4(),
+			),
+		);
+
+		// Act.
+		$this->pay_on_pay_page( $order, $links[ $link ], false );
+		$facts = $this->facts( $order, $first, $second );
+
+		// Assert.
+		$this->assertSame( 1, Second_Session_Test_Gateway::$calls );
+		$this->assertSame(
+			array(
+				array( 'pos_cash', '0.50', 'captured', 'session 1' ),
+				array( self::GATEWAY, '0.59', 'captured', 'session 1' ),
+			),
+			$facts['rows']
+		);
+		$this->assertSame( 'session 1', $facts['completion'] );
+		$this->assertSame( $this->figures_of( array(), array( 'cash' => '100.0000' ), false ), $facts['session 2'] );
+	}
+
+	/** Sessions named by WooCommerce's ordinary pay link. */
+	public static function plain_links(): array {
+		return array(
+			'open session'                       => array( 'open' ),
+			'closed session of another register' => array( 'closed' ),
+			'session that does not exist'        => array( 'unknown' ),
+		);
+	}
+
 	/** A pending payment leaves no balance for the pay form to record. */
 	public function test_pay_form_records_nothing_while_another_payment_is_pending(): void {
 		// Arrange.
@@ -790,8 +836,9 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 	 *
 	 * @param \WC_Order $order  Order.
 	 * @param array     $second Session the till is in.
+	 * @param bool      $pos_page Whether the form is posted at the WCPOS pay page; false is WooCommerce's ordinary pay link.
 	 */
-	private function pay_on_pay_page( \WC_Order $order, array $second ): void {
+	private function pay_on_pay_page( \WC_Order $order, array $second, bool $pos_page = true ): void {
 		$user       = get_current_user_id();
 		$query_vars = $GLOBALS['wp']->query_vars;
 		$get        = $_GET;
@@ -799,7 +846,11 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		$request    = $_REQUEST;
 		$level      = ob_get_level();
 		wp_set_current_user( $order->get_customer_id() );
-		$GLOBALS['wp']->query_vars['wcpos']     = 1;
+		if ( $pos_page ) {
+			$GLOBALS['wp']->query_vars['wcpos'] = 1;
+		} else {
+			unset( $GLOBALS['wp']->query_vars['wcpos'] );
+		}
 		$GLOBALS['wp']->query_vars['order-pay'] = $order->get_id();
 		$link                                   = array(
 			'pay_for_order'  => 'true',
