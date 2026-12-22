@@ -1509,7 +1509,7 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
-	/** Both sessions count the sale. Only the session that covers the remaining balance counts the item. */
+	/** Only the session that took the last payment counts the sale and its item. The other session has its payment and nothing else. */
 	public function test_order_without_history_covered_by_two_sessions_gives_its_items_to_the_last_one(): void {
 		// Arrange.
 		$first = $this->closure_session();
@@ -1551,12 +1551,505 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 'on-hold', $saved->get_status() );
 		$this->assertNull( $saved->get_date_paid( 'edit' ) );
 		$this->assertTrue( Completion_History::of( $saved )->is_empty() );
-		$this->assertSame( 1, $first_figures->sales_count() );
+		$this->assertSame( 0, $first_figures->sales_count() );
+		$this->assertSame( array(), $first_figures->sale_order_ids() );
 		$this->assertSame( '0', $first_figures->items_sold() );
 		$this->assertSame( '0.5000', $first_figures->payment_methods()['cash']['sales'] );
 		$this->assertSame( 1, $second_figures->sales_count() );
+		$this->assertSame( array( $order->get_id() ), $second_figures->sale_order_ids() );
 		$this->assertSame( '1', $second_figures->items_sold() );
 		$this->assertSame( '0.5900', $second_figures->payment_methods()['cash']['sales'] );
+	}
+
+	/**
+	 * Create a completed sale with one discounted, taxable item and no completion history.
+	 *
+	 * @param array $rows        Captured payments.
+	 * @param array $corrections Each correction contains the index in $rows, the session row and the correction time in GMT.
+	 */
+	private function sale_without_history( array $rows, array $corrections = array() ): \WC_Order {
+		$order = $this->order_with_legs( $rows );
+		// A ledger write on a completed, fully covered order would record its completion.
+		$stored = Ledger::instance()->read( $order );
+		foreach ( $corrections as list( $index, $session, $at ) ) {
+			$this->seed_correction( $order, $stored[ $index ], $session, $at );
+		}
+		$item = new \WC_Order_Item_Product();
+		$item->set_name( 'Order without history' );
+		$item->set_quantity( 1 );
+		$item->set_subtotal( '1.09' );
+		$item->set_total( '0.99' );
+		$item->set_taxes(
+			array(
+				'subtotal' => array( 1 => '0.10' ),
+				'total'    => array( 1 => '0.10' ),
+			)
+		);
+		$order->add_item( $item );
+		$tax = new \WC_Order_Item_Tax();
+		$tax->set_rate_id( 1 );
+		$tax->set_label( 'VAT 10%' );
+		$tax->set_rate_percent( '10' );
+		$tax->set_tax_total( '0.10' );
+		$order->add_item( $tax );
+		$coupon = new \WC_Order_Item_Coupon();
+		$coupon->set_code( 'split-sale' );
+		$order->add_item( $coupon );
+		$order->set_discount_total( '0.10' );
+		$order->set_cart_tax( '0.10' );
+		$order->set_total( '1.09' );
+		remove_action( 'woocommerce_order_status_changed', array( Completion_Stamp::class, 'on_status_changed' ), 5 );
+		try {
+			$order->set_status( 'completed' );
+			$id = $order->save();
+		} finally {
+			add_action( 'woocommerce_order_status_changed', array( Completion_Stamp::class, 'on_status_changed' ), 5, 4 );
+		}
+		$saved = wc_get_order( $id );
+		$this->assertTrue( Completion_History::of( $saved )->is_empty() );
+		return $saved;
+	}
+
+	/**
+	 * Correct a cash payment to card in the given session.
+	 *
+	 * @param \WC_Order $order   Sale order.
+	 * @param array     $row     Original cash payment.
+	 * @param array     $session Session making the correction.
+	 * @param string    $at      Correction time in GMT.
+	 */
+	private function seed_correction( \WC_Order $order, array $row, array $session, string $at ): void {
+		$leg = array(
+			'entry'           => 'tender_correction',
+			'status'          => 'captured',
+			'capture_mode'    => 'manual',
+			'source'          => 'app',
+			'session_id'      => $session['id'],
+			'register_id'     => $session['register_id'],
+			'created_at_gmt'  => $at,
+			'captured_at_gmt' => $at,
+		);
+		$minus = $leg + array(
+			'id'        => wp_generate_uuid4(),
+			'method_id' => 'pos_cash',
+			'kind'      => 'cash',
+			'amount'    => '-' . $row['amount'],
+			'reverses'  => $row['id'],
+		);
+		$plus = $leg + array(
+			'id'        => wp_generate_uuid4(),
+			'method_id' => 'pos_card',
+			'kind'      => 'card',
+			'amount'    => $row['amount'],
+			'corrects'  => $row['id'],
+		);
+		$row['corrected_by'] = $plus['id'];
+		Ledger_Seed::rows( $order, array( $minus, $plus, $row ), false );
+	}
+
+	/**
+	 * The session counts the sale, its item, discount and tax once.
+	 *
+	 * @param \WC_Order       $order   Sale order.
+	 * @param Session_Figures $figures Session figures.
+	 */
+	private function assert_one_sale( \WC_Order $order, Session_Figures $figures ): void {
+		$this->assertSame( 1, $figures->sales_count() );
+		$this->assertSame( array( $order->get_id() ), $figures->sale_order_ids() );
+		$this->assertSame( '1', $figures->items_sold() );
+		$this->assertSame( 1, $figures->discounts()['count'] );
+		$this->assertSame( '0.1000', $figures->discounts()['amount'] );
+		$this->assertSame( array( '0.9900' ), array_column( $figures->tax_rates(), 'net' ) );
+		$this->assertSame( array( '0.1000' ), array_column( $figures->tax_rates(), 'tax' ) );
+		$this->assertSame( array( '1.0900' ), array_column( $figures->tax_rates(), 'gross' ) );
+	}
+
+	/**
+	 * The session counts no sale, items, discounts or tax.
+	 *
+	 * @param Session_Figures $figures Session figures.
+	 */
+	private function assert_no_sale( Session_Figures $figures ): void {
+		$this->assertSame( 0, $figures->sales_count() );
+		$this->assertSame( array(), $figures->sale_order_ids() );
+		$this->assertSame( '0', $figures->items_sold() );
+		$this->assertSame( 0, $figures->discounts()['count'] );
+		$this->assertSame( '0.0000', $figures->discounts()['amount'] );
+		$this->assertSame( array(), $figures->tax_rates() );
+	}
+
+	/**
+	 * When an admin marks a partly paid order as paid, only the last payment's session counts the sale.
+	 *
+	 * @param string $status Status set in wp-admin.
+	 * @testWith ["completed"]
+	 *           ["processing"]
+	 */
+	public function test_order_without_history_marked_paid_by_hand_counts_only_in_the_last_payment_session( string $status ): void {
+		// Arrange.
+		$first  = $this->closure_session( null, 'open' );
+		$second = $this->closure_session( null, 'open' );
+		$order  = wc_create_order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->set_status( 'pos-open' );
+		$item = new \WC_Order_Item_Product();
+		$item->set_name( 'Split payment item' );
+		$item->set_quantity( 1 );
+		$item->set_subtotal( '0.99' );
+		$item->set_total( '0.99' );
+		$item->set_taxes(
+			array(
+				'subtotal' => array( 1 => '0.10' ),
+				'total'    => array( 1 => '0.10' ),
+			)
+		);
+		$order->add_item( $item );
+		$tax = new \WC_Order_Item_Tax();
+		$tax->set_rate_id( 1 );
+		$tax->set_label( 'VAT 10%' );
+		$tax->set_rate_percent( '10' );
+		$tax->set_tax_total( '0.10' );
+		$order->add_item( $tax );
+		$order->set_cart_tax( '0.10' );
+		$order->set_total( '1.09' );
+		$id = $order->save();
+		foreach ( array(
+			'2026-09-11T09:00:00Z' => $first,
+			'2026-09-11T10:00:00Z' => $second,
+		) as $at => $session ) {
+			$provenance = array(
+				'register_id' => $session['register_id'],
+				'session_id'  => $session['id'],
+			);
+			Register_Sale::cash(
+				$order,
+				$provenance + array(
+					'method_id'      => 'pos_cash',
+					'amount'         => '0.30',
+					'created_at_gmt' => $at,
+				),
+				$provenance
+			);
+		}
+
+		// Act.
+		try {
+			set_current_screen( 'edit-shop_order' );
+			wc_get_order( $id )->update_status( $status, '', true );
+			Ledger::flush_all();
+		} finally {
+			unset( $GLOBALS['current_screen'] );
+		}
+		$saved = wc_get_order( $id );
+		$a     = Session_Figures::for_session( $first );
+		$b     = Session_Figures::for_session( $second );
+
+		// Assert.
+		$this->assertSame( $status, $saved->get_status() );
+		$this->assertTrue( Completion_History::of( $saved )->is_empty() );
+		$this->assertSame( array(), ( new Fiscal_Record_Store() )->list( array( 'order_id' => $id ) ) );
+		$this->assertSame( 0, $a->sales_count() );
+		$this->assertSame( array(), $a->sale_order_ids() );
+		$this->assertSame( '0', $a->items_sold() );
+		$this->assertSame( array(), $a->tax_rates() );
+		$this->assertSame( 1, $b->sales_count() );
+		$this->assertSame( array( $id ), $b->sale_order_ids() );
+		$this->assertSame( '1', $b->items_sold() );
+		$this->assertSame( array( '0.9900' ), array_column( $b->tax_rates(), 'net' ) );
+		$this->assertSame( array( '0.1000' ), array_column( $b->tax_rates(), 'tax' ) );
+		$this->assertSame( array( '1.0900' ), array_column( $b->tax_rates(), 'gross' ) );
+		foreach ( array( $a, $b ) as $figures ) {
+			$this->assertSame( '0.3000', $figures->payment_methods()['cash']['sales'] );
+			$this->assertSame( '100.3000', $figures->expected()['cash'] );
+			$this->assertSame( '0.3000', Closure_Store::sum( $figures->period_amounts()['sales'] ) );
+		}
+	}
+
+	/** The app's test holds the same table (wcpos/monorepo#4271). */
+	public static function last_payment_cases(): array {
+		return array(
+			'same second, first later' => array(
+				array(
+					'S1' => array( '0.50', '2026-09-11T09:00:00.900Z' ),
+					'S2' => array( '0.59', '2026-09-11T09:00:00.100Z' ),
+				),
+				'S1',
+			),
+			'equal milliseconds' => array(
+				array(
+					'S1' => array( '0.50', '2026-09-11T09:00:00.500Z' ),
+					'S2' => array( '0.59', '2026-09-11T09:00:00.500Z' ),
+				),
+				'S2',
+			),
+			'second untimed' => array(
+				array(
+					'S1' => array( '0.50', '2026-09-11T09:00:00Z' ),
+					'S2' => array( '0.59', null ),
+				),
+				'S2',
+			),
+			'both untimed' => array(
+				array(
+					'S1' => array( '0.50', null ),
+					'S2' => array( '0.59', null ),
+				),
+				'S2',
+			),
+			'correction last' => array(
+				array(
+					'S1' => array( '0.50', '2026-09-11T09:00:00Z' ),
+					'S2' => array( '0.59', '2026-09-11T10:00:00Z' ),
+				),
+				'S2',
+				'2026-09-11T11:00:00Z',
+			),
+			'completed by hand, short paid' => array(
+				array(
+					'S1' => array( '0.30', '2026-09-11T09:00:00Z' ),
+					'S2' => array( '0.30', '2026-09-11T10:00:00Z' ),
+				),
+				'S2',
+			),
+			'untimed in the middle' => array(
+				array(
+					'S1' => array( '0.30', '2026-09-11T09:00:05Z' ),
+					'S2' => array( '0.30', null ),
+					'S3' => array( '0.49', '2026-09-11T09:00:03Z' ),
+				),
+				'S3',
+			),
+		);
+	}
+
+	/**
+	 * Only the last payment's session counts the sale.
+	 *
+	 * @dataProvider last_payment_cases
+	 * @param array       $payments      Amount and time by session in ledger order.
+	 * @param string      $expected      Session that counts the sale.
+	 * @param string|null $correction_at Time of the correction to S1's payment in S1.
+	 */
+	public function test_order_without_history_last_payment_follows_the_shared_case_table( array $payments, string $expected, ?string $correction_at = null ): void {
+		// Arrange.
+		$sessions = array();
+		$rows     = array();
+		$times    = array();
+		foreach ( $payments as $name => list( $amount, $time ) ) {
+			$sessions[ $name ] = $this->closure_session( null, 'open' );
+			$rows[]            = array(
+				'session_id'     => $sessions[ $name ]['id'],
+				'amount'         => $amount,
+				'created_at_gmt' => $time,
+			);
+			$times[] = $time;
+		}
+		$corrections = array();
+		if ( null !== $correction_at ) {
+			$corrections[] = array( 0, $sessions['S1'], $correction_at );
+			$times[]       = $correction_at;
+			$times[]       = $correction_at;
+		}
+		$order = $this->sale_without_history( $rows, $corrections );
+		// The ledger fills in missing times on write.
+		$untimed = array_keys( $times, null, true );
+		if ( $untimed ) {
+			$raw    = $order->get_meta( Ledger::META_KEY );
+			$ledger = is_array( $raw ) ? $raw : json_decode( $raw );
+			foreach ( $untimed as $index ) {
+				if ( is_array( $ledger ) ) {
+					unset( $ledger['payments'][ $index ]['created_at_gmt'] );
+				} else {
+					unset( $ledger->payments[ $index ]->created_at_gmt );
+				}
+			}
+			$order->update_meta_data( Ledger::META_KEY, is_array( $raw ) ? $ledger : wp_json_encode( $ledger ) );
+			$order->save_meta_data();
+		}
+		$saved  = wc_get_order( $order->get_id() );
+		$stored = Ledger::instance()->read( $saved );
+		$this->assertCount( count( $times ), $stored );
+		foreach ( $times as $index => $time ) {
+			if ( null === $time ) {
+				$this->assertArrayNotHasKey( 'created_at_gmt', $stored[ $index ] );
+			} else {
+				$this->assertSame( $time, $stored[ $index ]['created_at_gmt'] );
+			}
+		}
+		$this->assertTrue( Completion_History::of( $saved )->is_empty() );
+
+		// Act and assert.
+		foreach ( $sessions as $name => $session ) {
+			$figures = Session_Figures::for_session( $session );
+			if ( $expected === $name ) {
+				$this->assert_one_sale( $saved, $figures );
+			} else {
+				$this->assert_no_sale( $figures );
+			}
+		}
+	}
+
+	/** A later cash-to-card correction moves tender amounts and leaves the sale in the payment session. */
+	public function test_order_without_history_corrected_in_a_later_session_keeps_the_sale_in_the_first(): void {
+		// Arrange.
+		$first  = $this->closure_session( null, 'open' );
+		$second = $this->closure_session( null, 'open' );
+		$order  = $this->sale_without_history(
+			array(
+				array(
+					'session_id'     => $first['id'],
+					'amount'         => '1.09',
+					'created_at_gmt' => '2026-09-11T09:00:00Z',
+				),
+			),
+			array( array( 0, $second, '2026-09-11T11:00:00Z' ) )
+		);
+
+		// Act.
+		$a = Session_Figures::for_session( $first );
+		$b = Session_Figures::for_session( $second );
+
+		// Assert.
+		$this->assert_one_sale( $order, $a );
+		$this->assertSame( '101.0900', $a->expected()['cash'] );
+		$this->assert_no_sale( $b );
+		$methods = $b->payment_methods();
+		$this->assertSame( '-1.0900', $methods['cash']['corrections'] );
+		$this->assertSame( '1.0900', $methods['card']['corrections'] );
+		$this->assertSame( '0.0000', $methods['cash']['sales'] );
+		$this->assertSame(
+			array(
+				'cash' => '98.9100',
+				'card' => '1.0900',
+			),
+			$b->expected()
+		);
+		$this->assertSame(
+			array(
+				'sales'   => array(),
+				'refunds' => array(),
+			),
+			$b->period_amounts()
+		);
+	}
+
+	/** Correcting the second payment in a third session leaves the sale in the second session. */
+	public function test_order_without_history_corrected_in_a_third_session_counts_only_in_the_second(): void {
+		// Arrange.
+		$first  = $this->closure_session( null, 'open' );
+		$second = $this->closure_session( null, 'open' );
+		$third  = $this->closure_session( null, 'open' );
+		$order  = $this->sale_without_history(
+			array(
+				array(
+					'session_id'     => $first['id'],
+					'amount'         => '0.50',
+					'created_at_gmt' => '2026-09-11T09:00:00Z',
+				),
+				array(
+					'session_id'     => $second['id'],
+					'amount'         => '0.59',
+					'created_at_gmt' => '2026-09-11T10:00:00Z',
+				),
+			),
+			array( array( 1, $third, '2026-09-11T11:00:00Z' ) )
+		);
+
+		// Act.
+		$a = Session_Figures::for_session( $first );
+		$b = Session_Figures::for_session( $second );
+		$c = Session_Figures::for_session( $third );
+
+		// Assert.
+		$this->assert_no_sale( $a );
+		$this->assert_one_sale( $order, $b );
+		$this->assert_no_sale( $c );
+	}
+
+	/**
+	 * Correcting the first payment through the ledger leaves the sale in the last payment's session.
+	 * The payments do not cover the manually completed order, so the ledger records no completion.
+	 */
+	public function test_order_without_history_first_payment_corrected_by_command_counts_only_in_the_second_session(): void {
+		// Arrange.
+		$first  = $this->closure_session( null, 'open' );
+		$second = $this->closure_session( null, 'open' );
+		$order  = $this->sale_without_history(
+			array(
+				array(
+					'session_id'     => $first['id'],
+					'register_id'    => $first['register_id'],
+					'amount'         => '0.30',
+					'capture_mode'   => 'manual',
+					'source'         => 'app',
+					'created_at_gmt' => '2026-09-11T09:00:00Z',
+				),
+				array(
+					'session_id'     => $second['id'],
+					'register_id'    => $second['register_id'],
+					'amount'         => '0.30',
+					'capture_mode'   => 'manual',
+					'source'         => 'app',
+					'created_at_gmt' => '2026-09-11T10:00:00Z',
+				),
+			)
+		);
+		$row = Ledger::instance()->read( $order )[0];
+
+		// Act.
+		$correction = Ledger::instance()->correct( $order, $row['id'], 'pos_card' );
+		$a          = Session_Figures::for_session( $first );
+		$b          = Session_Figures::for_session( $second );
+
+		// Assert.
+		$this->assertIsArray( $correction );
+		$this->assertTrue( Completion_History::of( wc_get_order( $order->get_id() ) )->is_empty() );
+		$this->assert_no_sale( $a );
+		$this->assertSame( '-0.3000', $a->payment_methods()['cash']['corrections'] );
+		$this->assertSame( '0.3000', $a->payment_methods()['card']['corrections'] );
+		$this->assert_one_sale( $order, $b );
+	}
+
+	/** A correction in the payment session leaves that session with exactly one sale. */
+	public function test_order_without_history_corrected_in_the_same_session_counts_once(): void {
+		// Arrange.
+		$first = $this->closure_session( null, 'open' );
+		$order = $this->sale_without_history(
+			array(
+				array(
+					'session_id'     => $first['id'],
+					'amount'         => '1.09',
+					'created_at_gmt' => '2026-09-11T09:00:00Z',
+				),
+			),
+			array( array( 0, $first, '2026-09-11T11:00:00Z' ) )
+		);
+
+		// Act.
+		$figures = Session_Figures::for_session( $first );
+
+		// Assert.
+		$this->assert_one_sale( $order, $figures );
+	}
+
+	/** A later tender correction leaves a sale with completion history in its completing session. */
+	public function test_order_with_history_corrected_in_a_later_session_counts_only_in_the_completing_session(): void {
+		// Arrange.
+		$first               = $this->closure_session( null, 'open' );
+		$second              = $this->closure_session( null, 'open' );
+		list( $order, $row ) = $this->ten_in( $first, 'pos_cash' );
+
+		// Act.
+		$this->seed_correction( $order, $row, $second, gmdate( 'c', time() + HOUR_IN_SECONDS ) );
+		$a = Session_Figures::for_session( $first );
+		$b = Session_Figures::for_session( $second );
+
+		// Assert.
+		$this->assertCount( 1, Completion_History::of( wc_get_order( $order->get_id() ) )->entries() );
+		$this->assertSame( 1, $a->sales_count() );
+		$this->assertSame( array( $order->get_id() ), $a->sale_order_ids() );
+		$this->assertSame( 0, $b->sales_count() );
+		$this->assertSame( array(), $b->sale_order_ids() );
 	}
 
 	/** Payment rows and expected sales for an on-hold order of 1.09. */

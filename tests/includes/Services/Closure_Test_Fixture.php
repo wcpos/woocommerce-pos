@@ -201,6 +201,8 @@ trait Closure_Test_Fixture {
 			array(
 				'amount' => '999',
 				'session_id' => wp_generate_uuid4(),
+				// Another session's earlier payment, so this session took the last one.
+				'created_at_gmt' => '2026-09-11T09:00:00Z',
 			),
 		) as $fields ) {
 			$rows[] = array_merge( $base, $fields, array( 'id' => wp_generate_uuid4() ) );
