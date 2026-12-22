@@ -327,10 +327,116 @@ final class Session_Figures {
 	public function items_sold(): string {
 		if ( ! isset( $this->memo['items_sold'] ) ) {
 			$sum = Closure_Store::sum( $this->sale_facts()['quantities'] );
-			$quantity = rtrim( rtrim( $sum, '0' ), '.' );
-			$this->memo['items_sold'] = '' === $quantity ? '0' : $quantity;
+			$this->memo['items_sold'] = self::trim_quantity( $sum );
 		}
 		return $this->memo['items_sold'];
+	}
+
+	/**
+	 * The figures one stored sale adds to its session.
+	 *
+	 * @param array $payload Stored sale document.
+	 * @return array Session figures for this completion.
+	 */
+	public static function recorded_sale_facts( array $payload ): array {
+		$quantities = array();
+		foreach ( $payload['lines'] ?? array() as $line ) {
+			$quantities[] = wc_format_decimal( (float) ( $line['qty'] ?? 0 ), 4 );
+		}
+
+		$rates = array();
+		foreach ( $payload['tax_summary'] ?? array() as $entry ) {
+			$id  = (int) ( $entry['code'] ?? 0 );
+			$net = wc_format_decimal( (float) ( $entry['taxable_amount_excl'] ?? 0 ), 4 );
+			$tax = wc_format_decimal( (float) ( $entry['tax_amount'] ?? 0 ), 4 );
+			if ( isset( $rates[ $id ] ) ) {
+				$net = Closure_Store::sum( array( $rates[ $id ]['net'], $net ) );
+				$tax = Closure_Store::sum( array( $rates[ $id ]['tax'], $tax ) );
+			}
+			$rates[ $id ] = array(
+				'rate'  => $id,
+				'name'  => $rates[ $id ]['name'] ?? (string) ( $entry['label'] ?? '' ),
+				'net'   => $net,
+				'tax'   => $tax,
+				'gross' => Closure_Store::sum( array( $net, $tax ) ),
+			);
+		}
+
+		return array(
+			'transaction_count' => 1,
+			'items_sold'        => self::trim_quantity( Closure_Store::sum( $quantities ) ),
+			'discounts'         => array(
+				'count'  => count( $payload['discounts'] ?? array() ),
+				'amount' => wc_format_decimal( (float) ( $payload['totals']['discount_total_incl'] ?? 0 ), 4 ),
+			),
+			'tax_rates'         => $rates,
+		);
+	}
+
+	/**
+	 * Return the figures the till says its closure counted, or null if unusable
+	 * so the caller falls back to the sale record.
+	 *
+	 * @param mixed $facts Sale figures from the till.
+	 */
+	public static function counted_sale_facts( $facts ): ?array {
+		if ( ! is_array( $facts ) || ! is_numeric( $facts['items_sold'] ?? null ) || ! is_array( $facts['discounts'] ?? null ) || ! is_array( $facts['tax_rates'] ?? null ) ) {
+			return null;
+		}
+		$rates = array();
+		foreach ( array_filter( $facts['tax_rates'], 'is_array' ) as $id => $rate ) {
+			$id                   = (int) $id;
+			$rates[ $id ]         = array( 'rate' => $id );
+			$rates[ $id ]['name'] = is_scalar( $rate['name'] ?? null ) ? (string) $rate['name'] : '';
+			foreach ( array( 'net', 'tax', 'gross' ) as $field ) {
+				$rates[ $id ][ $field ] = wc_format_decimal( (float) ( is_numeric( $rate[ $field ] ?? null ) ? $rate[ $field ] : 0 ), 4 );
+			}
+		}
+		return array(
+			'transaction_count' => 1,
+			'items_sold'        => self::trim_quantity( Closure_Store::sum( array( wc_format_decimal( (float) $facts['items_sold'], 4 ) ) ) ),
+			'discounts'         => array(
+				'count'  => is_numeric( $facts['discounts']['count'] ?? null ) ? (int) $facts['discounts']['count'] : 0,
+				'amount' => wc_format_decimal( (float) ( is_numeric( $facts['discounts']['amount'] ?? null ) ? $facts['discounts']['amount'] : 0 ), 4 ),
+			),
+			'tax_rates'         => $rates,
+		);
+	}
+
+	/**
+	 * Subtract the sale already counted so a reopened order contributes only the change.
+	 * The sales count is not taken back because each completion has its own sale record (ADR 0040).
+	 *
+	 * @param array|null $facts   Sale figures to add, if any.
+	 * @param array      $earlier Sale figures to take back.
+	 */
+	public static function sale_facts_less( ?array $facts, array $earlier ): array {
+		$rates = ( $facts['tax_rates'] ?? array() ) + $earlier['tax_rates'];
+		foreach ( array_keys( $rates ) as $id ) {
+			foreach ( array( 'net', 'tax', 'gross' ) as $field ) {
+				$rates[ $id ][ $field ] = Closure_Store::sum( array( $facts['tax_rates'][ $id ][ $field ] ?? '0', self::negate( $earlier['tax_rates'][ $id ][ $field ] ?? '0' ) ) );
+			}
+		}
+		return array(
+			'transaction_count' => $facts['transaction_count'] ?? 0,
+			'items_sold'        => self::trim_quantity( Closure_Store::sum( array( $facts['items_sold'] ?? '0', self::negate( $earlier['items_sold'] ?? '0' ) ) ) ),
+			'discounts'         => array(
+				'count'  => ( $facts['discounts']['count'] ?? 0 ) - $earlier['discounts']['count'],
+				'amount' => Closure_Store::sum( array( $facts['discounts']['amount'] ?? '0', self::negate( $earlier['discounts']['amount'] ?? '0' ) ) ),
+			),
+			'tax_rates'         => $rates,
+		);
+	}
+
+	/**
+	 * Trim trailing decimal zeros from a quantity.
+	 *
+	 * @param string $sum Four-place quantity.
+	 * @return string Quantity without trailing decimal zeros.
+	 */
+	private static function trim_quantity( string $sum ): string {
+		$quantity = rtrim( rtrim( $sum, '0' ), '.' );
+		return '' === $quantity ? '0' : $quantity;
 	}
 
 	/** Period sales per completion, rounded to four decimal places. */

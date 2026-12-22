@@ -163,6 +163,89 @@ class Test_Closure_Store extends WCPOS_REST_Unit_Test_Case {
 		);
 	}
 
+	/** A facts-only correction retains its figures and adds zero to the next closure's sales. */
+	public function test_corrections_facts_only_late_sale_carries_zero_and_is_returned_unchanged(): void {
+		// Arrange.
+		$store   = new Closure_Store();
+		$fiscal  = new Fiscal_Record_Store();
+		$session = $this->closure_session();
+		$first   = $store->create( $this->closure_fields( $session ) );
+		$facts = array(
+			'transaction_count' => 1,
+			'items_sold'        => '1',
+			'discounts'         => array(
+				'count' => 0,
+				'amount' => '0.0000',
+			),
+			'tax_rates'         => array(
+				7 => array(
+					'rate'  => 7,
+					'name'  => 'VAT 10%',
+					'net'   => '0.9900',
+					'tax'   => '0.1000',
+					'gross' => '1.0900',
+				),
+			),
+		);
+		$payloads = array(
+			array(
+				'tender_rows'    => array(),
+				'expected_delta' => array( 'cash' => '0.0000' ),
+				'variance_delta' => array( 'cash' => '0.0000' ),
+				'sale_facts'     => $facts,
+			),
+			array(
+				'tender_rows' => array(
+					array(
+						'method_id' => 'pos_cash',
+						'kind'      => 'cash',
+						'amount'    => '10.0000',
+					),
+				),
+			),
+		);
+		$orders  = array();
+		$records = array();
+		foreach ( $payloads as $payload ) {
+			$order = new \WC_Order();
+			$order->save();
+			$orders[]  = $order;
+			$records[] = $fiscal->record(
+				array(
+					'type'        => 'late_sale',
+					'order_id'    => $order->get_id(),
+					'source_id'   => wp_generate_uuid4(),
+					'closure_id'  => $first['id'],
+					'register_id' => $session['register_id'],
+					'payload'     => $payload,
+				)
+			);
+		}
+
+		// Act.
+		$figures = array_column( $store->corrections_for( $first['id'] ), 'figures', 'id' );
+		$second  = $store->create( $this->closure_fields( $this->closure_session( $session['register_id'] ), 2 ) );
+
+		// Assert.
+		$this->assertSame(
+			array(
+				'expected_delta' => array( 'cash' => '0.0000' ),
+				'sales_delta'    => '0.0000',
+				'refunds_delta'  => '0.0000',
+				'sale_facts'     => $facts,
+			),
+			$figures[ $records[0]['id'] ]
+		);
+		$this->assertSame( false, array_key_exists( 'sale_facts', $figures[ $records[1]['id'] ] ) );
+		$this->assertSame( '10.0000', $second['perpetual_sales_total'] );
+		foreach ( $records as $record ) {
+			$this->assertSame( $second['id'], $fiscal->get( $record['id'] )['carried_by_closure_id'] );
+		}
+		foreach ( $orders as $order ) {
+			$order->delete( true );
+		}
+	}
+
 	/** The projection must not inherit either fiscal list page limit. */
 	public function test_corrections_reads_more_than_one_maximum_page(): void {
 		global $wpdb;
