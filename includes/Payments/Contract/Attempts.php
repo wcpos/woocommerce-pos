@@ -85,20 +85,21 @@ final class Attempts {
 	}
 
 	/**
-	 * Stage a new `sent` attempt that carries the till's own provenance: the order's cashier and till tuple, never whoever is viewing.
+	 * Stage a new `sent` attempt with the order's cashier and the payment's origin.
 	 *
 	 * @param Ledger_Draft $d         The write's draft.
 	 * @param string       $id        Attempt id.
 	 * @param string       $method_id The gateway's method id.
+	 * @param array|null   $origin    Entry-shaped provenance, null for the order's till tuple.
 	 */
-	public static function open_as_till( Ledger_Draft $d, string $id, string $method_id ): void {
+	public static function open_as_till( Ledger_Draft $d, string $id, string $method_id, ?array $origin = null ): void {
 		self::open( $d, $id, $method_id );
 		$d->attempt(
 			$id,
 			'sent',
 			array(
 				'cashier_id' => max( 0, (int) $d->order()->get_meta( '_pos_user' ) ),
-				'origin'     => array_filter( Completion_Origin::till_tuple( $d->order() ), static fn( $value ): bool => null !== $value ),
+				'origin'     => $origin ?? array_filter( Completion_Origin::till_tuple( $d->order() ), static fn( $value ): bool => null !== $value ),
 			)
 		);
 	}
@@ -353,19 +354,20 @@ final class Attempts {
 	 * stood `sent` for it included), which the sweep lists and the resolver re-mints without asking anyone. One held
 	 * write, best effort.
 	 *
-	 * @param WC_Order $order     Order object.
-	 * @param string   $id        The row id the mint tried.
-	 * @param string   $method_id The payment's method.
+	 * @param WC_Order   $order     Order object.
+	 * @param string     $id        The row id the mint tried.
+	 * @param string     $method_id The payment's method.
+	 * @param array|null $origin    Entry-shaped provenance, null for the order's till tuple.
 	 */
-	public static function strand( WC_Order $order, string $id, string $method_id ): void {
+	public static function strand( WC_Order $order, string $id, string $method_id, ?array $origin = null ): void {
 		try {
 			Ledger::instance()->write(
 				$order->get_id(),
-				static function ( Ledger_Draft $d ) use ( $id, $method_id ): bool {
+				static function ( Ledger_Draft $d ) use ( $id, $method_id, $origin ): bool {
 					$entry = self::of( $d->order() )->get( $id );
 					if ( null === $entry ) {
-						// The lost row's own provenance: the operator and till that rang the sale, never whoever paid.
-						self::open_as_till( $d, $id, $method_id );
+						// The lost row's own provenance: the operator who rang the sale and the till that took payment.
+						self::open_as_till( $d, $id, $method_id, $origin );
 					}
 					if ( null === $entry || 'sent' === $entry['fate'] ) {
 						self::resolve( $d, $id, 'paid' ); // Awaits no one: the customer paid.
