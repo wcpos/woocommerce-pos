@@ -407,8 +407,9 @@ class Order_Writer extends Null_Writer {
 				$order->set_created_via( 'woocommerce-pos' );
 			}
 		};
-		$qd = new Quick_Discount();
-		$persist_discount = static function ( $order, $request, $creating ) use ( $qd, $context, $prepared ) {
+		$qd               = new Quick_Discount();
+		$written_id       = 0;
+		$persist_discount = static function ( $order, $request, $creating ) use ( $qd, $context, $prepared, &$written_id ) {
 			// save_object() reloads the order before this action: compare IDs, not objects.
 			$intent  = Order_Write_Intent::current();
 			$subject = null !== $intent ? $intent->subject() : null;
@@ -416,6 +417,7 @@ class Order_Writer extends Null_Writer {
 			if ( $order instanceof \WC_Order && $id === $order->get_id()
 				&& $request->get_route() === $prepared['route'] && ( 'create' === $context['operation'] ) === $creating ) {
 				$qd->persist( $order );
+				$written_id = $order->get_id();
 			}
 		};
 		// wc/v3 adjusts a set line's stock only on processing/completed/on-hold (and restores a removed
@@ -451,6 +453,10 @@ class Order_Writer extends Null_Writer {
 			$order   = ! empty( $context['recalculate_coupons'] ) && $written ? wc_get_order( $context['id'] ) : null;
 			if ( $order instanceof \WC_Order ) {
 				$order->recalculate_coupons();
+			}
+			$order = $written && $written_id ? wc_get_order( $written_id ) : null;
+			if ( $order instanceof \WC_Order ) {
+				self::keep_posted_coupon_uuids( $order, $prepared['payload']['coupon_lines'] ?? null );
 			}
 			return $response;
 		} finally {
@@ -527,6 +533,35 @@ class Order_Writer extends Null_Writer {
 			return new WP_Error( 'woo_rxdb_sync_record_locked', $error->getMessage(), array( 'status' => 409 ) );
 		}
 		return is_wp_error( $adopted ) ? $adopted : null;
+	}
+
+	/**
+	 * Give each coupon line this write applied the line uuid the till posted for its code.
+	 *
+	 * wc/v3 applies coupon_lines by code and drops their meta_data, so the store minted a fresh
+	 * uuid on the next read and the till, which pairs acked lines by that uuid alone, could not
+	 * find its line. A code appears once per order; a uuid posted on two codes would make two lines
+	 * look like one, so it is not kept. A line posted without a usable uuid keeps the one the store
+	 * makes; an unchanged coupon set never reaches wc/v3, so its lines are not touched.
+	 *
+	 * @param \WC_Order $order  The saved order.
+	 * @param mixed     $posted The forwarded coupon_lines.
+	 */
+	private static function keep_posted_coupon_uuids( \WC_Order $order, $posted ): void {
+		$uuids = array();
+		foreach ( is_array( $posted ) ? $posted : array() as $line ) {
+			if ( is_array( $line ) && is_string( $line['code'] ?? null ) && is_array( $line['meta_data'] ?? null ) ) {
+				$uuids[ wc_strtolower( wc_format_coupon_code( $line['code'] ) ) ] = Pos_Uuid::read_valid_uuid_from_meta( $line['meta_data'] );
+			}
+		}
+		$posted_count = array_count_values( array_filter( $uuids ) );
+		foreach ( $order->get_coupons() as $item ) {
+			$uuid = $uuids[ wc_strtolower( $item->get_code() ) ] ?? '';
+			if ( '' !== $uuid && 1 === $posted_count[ $uuid ] && $uuid !== $item->get_meta( Pos_Uuid::META_KEY, true ) ) {
+				$item->update_meta_data( Pos_Uuid::META_KEY, $uuid );
+				$item->save();
+			}
+		}
 	}
 
 	/**
