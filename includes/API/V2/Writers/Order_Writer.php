@@ -450,6 +450,9 @@ class Order_Writer extends Null_Writer {
 			// push added by its id. It matches coupon items by code, so the acked coupon line ids survive.
 			// rest_do_request() answers a refused write with an error response, not a WP_Error.
 			$written = ! is_wp_error( $response ) && ! ( $response instanceof \WP_REST_Response && $response->is_error() );
+			if ( ! $written && 'create' === $context['operation'] ) {
+				self::delete_refused_draft( $response );
+			}
 			$order   = ! empty( $context['recalculate_coupons'] ) && $written ? wc_get_order( $context['id'] ) : null;
 			if ( $order instanceof \WC_Order ) {
 				$order->recalculate_coupons();
@@ -469,6 +472,27 @@ class Order_Writer extends Null_Writer {
 			if ( 'create' === $context['operation'] ) {
 				remove_action( 'woocommerce_before_order_object_save', $created_via );
 			}
+		}
+	}
+
+	/**
+	 * Remove the order a refused create left behind (ruled 2026-12-22: delete the draft when the save is refused).
+	 *
+	 * wc/v3 saves a new order before it applies coupon_lines; when a coupon is then refused it marks
+	 * that order `checkout-draft` and names it in `new_draft_order_id`. Nothing completes or removes
+	 * it, and a retry of the same create would claim it by its uuid. Only the order this request
+	 * created is removed: the id must be the intent's subject, the new order wc/v3 prepared.
+	 *
+	 * @param mixed $response The refused wc/v3 response.
+	 */
+	private static function delete_refused_draft( $response ): void {
+		$data    = $response instanceof \WP_REST_Response ? $response->get_data() : null;
+		$draft   = is_array( $data ) ? (int) ( $data['data']['new_draft_order_id'] ?? 0 ) : 0;
+		$intent  = Order_Write_Intent::current();
+		$subject = null !== $intent ? $intent->subject() : null;
+		$order   = $draft > 0 && $subject instanceof \WC_Order && $draft === $subject->get_id() ? wc_get_order( $draft ) : null;
+		if ( $order instanceof \WC_Order ) {
+			$order->delete( true );
 		}
 	}
 
