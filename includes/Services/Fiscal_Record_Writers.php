@@ -673,6 +673,7 @@ final class Fiscal_Record_Writers {
 
 	/**
 	 * Correct one closed session for the payments this completion counted and the closure missed.
+	 * The completion's own session also gets the sale's facts when the closure did not count it.
 	 *
 	 * @param WC_Order $order      Source order.
 	 * @param array    $completion Completion entry.
@@ -698,7 +699,8 @@ final class Fiscal_Record_Writers {
 						&& in_array( $leg['id'] ?? null, (array) ( $completion['payment_ids'] ?? array() ), true )
 				)
 			);
-			if ( $rows ) {
+			$facts = $own ? $this->uncounted_sale_facts( $order, $completion, $sale, $closure ) : null;
+			if ( $rows || null !== $facts ) {
 				$delta = Session_Figures::tender_totals( $rows );
 				// Where and when the completion took the money, as the sale row says (the order's write-once
 				// tuple only where the entry names nothing).
@@ -732,7 +734,7 @@ final class Fiscal_Record_Writers {
 								'tender_rows' => self::tender_rows( $rows ),
 								'expected_delta' => $delta,
 								'variance_delta' => ( new Closure_Store() )->variance( array_fill_keys( array_keys( $closure['counted'] ), '0' ), $delta ),
-							),
+							) + ( null !== $facts ? array( 'sale_facts' => $facts ) : array() ),
 						)
 					),
 					$notify
@@ -740,6 +742,46 @@ final class Fiscal_Record_Writers {
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * The sale's facts when the till did not count this completion: it is a later one than
+	 * the number the closure lists for the order.
+	 *
+	 * @param WC_Order $order      Source order.
+	 * @param array    $completion Completion entry.
+	 * @param array    $sale       Its sale record.
+	 * @param array    $closure    Closure for the completion's session.
+	 * @return array|null Sale facts when the closure missed this completion.
+	 */
+	private function uncounted_sale_facts( WC_Order $order, array $completion, array $sale, array $closure ): ?array {
+		$listed = $closure['breakdowns']['counted_sales'] ?? null;
+		if ( ! is_array( $listed ) || array_values( $listed ) !== $listed ) {
+			return null;
+		}
+		$session_id = $completion['session'] ?? null;
+		if ( null === $session_id ) {
+			return null;
+		}
+
+		$position = 0;
+		foreach ( Completion_History::of( $order )->entries() as $entry ) {
+			if ( ( $entry['session'] ?? null ) === $session_id ) {
+				++$position;
+			}
+			if ( ( $entry['id'] ?? null ) === $completion['id'] ) {
+				break;
+			}
+		}
+
+		$uuid  = strtolower( Pos_Uuid::read_valid_uuid_from_meta( (array) $order->get_meta_data() ) );
+		$count = 0;
+		foreach ( $listed as $entry ) {
+			if ( '' !== $uuid && strtolower( (string) ( $entry['order_uuid'] ?? '' ) ) === $uuid ) {
+				$count += (int) ( $entry['count'] ?? 0 );
+			}
+		}
+		return $position <= $count ? null : Session_Figures::recorded_sale_facts( (array) $sale['payload'] );
 	}
 
 	/**

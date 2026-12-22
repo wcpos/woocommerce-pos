@@ -354,6 +354,9 @@ final class Closure_Store {
 				}
 				$figures['sales_delta'] = self::sum( $sales );
 				$figures['refunds_delta'] = self::sum( $refunds );
+				if ( isset( $payload['sale_facts'] ) ) {
+					$figures['sale_facts'] = $payload['sale_facts'];
+				}
 			} elseif ( 'late_refund' === $record['type'] ) {
 				$reallocation = 'reallocation' === ( $payload['kind'] ?? null );
 				$refund = $reallocation ? null : wc_get_order( $record['refund_id'] );

@@ -327,10 +327,61 @@ final class Session_Figures {
 	public function items_sold(): string {
 		if ( ! isset( $this->memo['items_sold'] ) ) {
 			$sum = Closure_Store::sum( $this->sale_facts()['quantities'] );
-			$quantity = rtrim( rtrim( $sum, '0' ), '.' );
-			$this->memo['items_sold'] = '' === $quantity ? '0' : $quantity;
+			$this->memo['items_sold'] = self::trim_quantity( $sum );
 		}
 		return $this->memo['items_sold'];
+	}
+
+	/**
+	 * The figures one stored sale adds to its session.
+	 *
+	 * @param array $payload Stored sale document.
+	 * @return array Session figures for this completion.
+	 */
+	public static function recorded_sale_facts( array $payload ): array {
+		$quantities = array();
+		foreach ( $payload['lines'] ?? array() as $line ) {
+			$quantities[] = wc_format_decimal( (float) ( $line['qty'] ?? 0 ), 4 );
+		}
+
+		$rates = array();
+		foreach ( $payload['tax_summary'] ?? array() as $entry ) {
+			$id  = (int) ( $entry['code'] ?? 0 );
+			$net = wc_format_decimal( (float) ( $entry['taxable_amount_excl'] ?? 0 ), 4 );
+			$tax = wc_format_decimal( (float) ( $entry['tax_amount'] ?? 0 ), 4 );
+			if ( isset( $rates[ $id ] ) ) {
+				$net = Closure_Store::sum( array( $rates[ $id ]['net'], $net ) );
+				$tax = Closure_Store::sum( array( $rates[ $id ]['tax'], $tax ) );
+			}
+			$rates[ $id ] = array(
+				'rate'  => $id,
+				'name'  => $rates[ $id ]['name'] ?? (string) ( $entry['label'] ?? '' ),
+				'net'   => $net,
+				'tax'   => $tax,
+				'gross' => Closure_Store::sum( array( $net, $tax ) ),
+			);
+		}
+
+		return array(
+			'transaction_count' => 1,
+			'items_sold'        => self::trim_quantity( Closure_Store::sum( $quantities ) ),
+			'discounts'         => array(
+				'count'  => count( $payload['discounts'] ?? array() ),
+				'amount' => wc_format_decimal( (float) ( $payload['totals']['discount_total_incl'] ?? 0 ), 4 ),
+			),
+			'tax_rates'         => $rates,
+		);
+	}
+
+	/**
+	 * Trim trailing decimal zeros from a quantity.
+	 *
+	 * @param string $sum Four-place quantity.
+	 * @return string Quantity without trailing decimal zeros.
+	 */
+	private static function trim_quantity( string $sum ): string {
+		$quantity = rtrim( rtrim( $sum, '0' ), '.' );
+		return '' === $quantity ? '0' : $quantity;
 	}
 
 	/** Period sales per completion, rounded to four decimal places. */
