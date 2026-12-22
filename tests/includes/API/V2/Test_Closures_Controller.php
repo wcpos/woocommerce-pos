@@ -1281,6 +1281,23 @@ class Test_Closures_Controller extends WCPOS_REST_Unit_Test_Case {
 			array(
 				'order_uuid' => wp_generate_uuid4(),
 				'count' => 1,
+				'counted_facts' => array(
+					'transaction_count' => 1,
+					'items_sold'        => '1',
+					'discounts'         => array(
+						'count'  => 0,
+						'amount' => '0.0000',
+					),
+					'tax_rates'         => array(
+						7 => array(
+							'rate'  => 7,
+							'name'  => 'VAT 10%',
+							'net'   => '0.9900',
+							'tax'   => '0.1000',
+							'gross' => '1.0900',
+						),
+					),
+				),
 			),
 			array(
 				'order_uuid' => strtoupper( wp_generate_uuid4() ),

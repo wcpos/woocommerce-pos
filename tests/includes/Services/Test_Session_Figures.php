@@ -1029,18 +1029,20 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		);
 	}
 
-	/** A sale reopened and completed again unchanged in one session is two documents there. */
-	public function test_sales_count_counts_a_zero_adjustment_recompletion_in_the_same_session_twice(): void {
+	/** The till counts one sale when the cashier reopens and completes it unchanged in the same session. */
+	public function test_sales_count_counts_a_zero_adjustment_recompletion_in_the_same_session_once(): void {
 		// Arrange.
 		$session = $this->closure_session( null, 'open' );
 		$order   = $this->completed_in( $session );
 
 		// Act.
 		$this->recomplete_in( $order, $session );
+		$figures = Session_Figures::for_session( $session );
 
 		// Assert.
 		$this->assertCount( 2, Completion_History::of( wc_get_order( $order->get_id() ) )->entries() );
-		$this->assertSame( 2, Session_Figures::for_session( $session )->sales_count() );
+		$this->assertSame( 1, $figures->sales_count() );
+		$this->assertSame( array( $order->get_id() ), $figures->sale_order_ids() );
 	}
 
 	/** A re-completion in a later session without a new tender counts there once. */
