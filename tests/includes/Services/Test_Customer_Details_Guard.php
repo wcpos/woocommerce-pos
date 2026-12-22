@@ -403,7 +403,9 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 
 		// Assert.
 		$location = new ReflectionMethod( WC_Order::class, 'get_tax_location' );
-		$location->setAccessible( true );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$location->setAccessible( true );
+		}
 		$this->assertSame(
 			array(
 				'country'  => 'AU',
