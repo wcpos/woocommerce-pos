@@ -374,6 +374,36 @@ final class Session_Figures {
 	}
 
 	/**
+	 * Return the figures the till says its closure counted, or null if unusable
+	 * so the caller falls back to the sale record.
+	 *
+	 * @param mixed $facts Sale figures from the till.
+	 */
+	public static function counted_sale_facts( $facts ): ?array {
+		if ( ! is_array( $facts ) || ! is_numeric( $facts['items_sold'] ?? null ) || ! is_array( $facts['discounts'] ?? null ) || ! is_array( $facts['tax_rates'] ?? null ) ) {
+			return null;
+		}
+		$rates = array();
+		foreach ( array_filter( $facts['tax_rates'], 'is_array' ) as $id => $rate ) {
+			$id                   = (int) $id;
+			$rates[ $id ]         = array( 'rate' => $id );
+			$rates[ $id ]['name'] = is_scalar( $rate['name'] ?? null ) ? (string) $rate['name'] : '';
+			foreach ( array( 'net', 'tax', 'gross' ) as $field ) {
+				$rates[ $id ][ $field ] = wc_format_decimal( (float) ( is_numeric( $rate[ $field ] ?? null ) ? $rate[ $field ] : 0 ), 4 );
+			}
+		}
+		return array(
+			'transaction_count' => 1,
+			'items_sold'        => self::trim_quantity( Closure_Store::sum( array( wc_format_decimal( (float) $facts['items_sold'], 4 ) ) ) ),
+			'discounts'         => array(
+				'count'  => is_numeric( $facts['discounts']['count'] ?? null ) ? (int) $facts['discounts']['count'] : 0,
+				'amount' => wc_format_decimal( (float) ( is_numeric( $facts['discounts']['amount'] ?? null ) ? $facts['discounts']['amount'] : 0 ), 4 ),
+			),
+			'tax_rates'         => $rates,
+		);
+	}
+
+	/**
 	 * Subtract the sale already counted so a reopened order contributes only the change.
 	 *
 	 * @param array|null $facts   Sale figures to add, if any.
@@ -408,7 +438,7 @@ final class Session_Figures {
 		return '' === $quantity ? '0' : $quantity;
 	}
 
-	/** Period sales per completion, rounded to four decimal places. */
+	/** Period sales per completed order, rounded to four decimal places. */
 	public function average_sale(): string {
 		$this->memo['average_sale'] = $this->memo['average_sale'] ?? self::divide( Closure_Store::sum( $this->period_amounts()['sales'] ), (string) $this->sales_count() );
 		return $this->memo['average_sale'];
@@ -537,7 +567,7 @@ final class Session_Figures {
 					$session_id = $completed ? ( $last['session_id'] ?? null ) : null;
 					$counted = (string) $session['id'] === $session_id ? 1 : 0;
 				} else {
-					$counted = $history->in_session( (string) $session['id'] );
+					$counted = $history->in_session( (string) $session['id'] ) > 0 ? 1 : 0;
 					$completion = $history->latest();
 					$session_id = $completion['session'] ?? null;
 				}
@@ -605,8 +635,7 @@ final class Session_Figures {
 	}
 
 	/**
-	 * Count the completions in this session (ADR 0040): each completion entry naming the session is
-	 * one sale document, so a sale reopened and completed again in the same session counts twice.
+	 * Count each order once if at least one completion names this session.
 	 * An order without completion history counts once, when it has completed, in the session
 	 * that took its last payment. This keeps an open session's earlier sales in the count on deploy.
 	 *

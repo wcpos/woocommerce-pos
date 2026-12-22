@@ -804,9 +804,11 @@ final class Fiscal_Record_Writers {
 
 		$uuid  = strtolower( Pos_Uuid::read_valid_uuid_from_meta( (array) $order->get_meta_data() ) );
 		$count = 0;
+		$counted_facts = null;
 		foreach ( $listed as $entry ) {
 			if ( '' !== $uuid && strtolower( (string) ( $entry['order_uuid'] ?? '' ) ) === $uuid ) {
 				$count += (int) ( $entry['count'] ?? 0 );
+				$counted_facts = Session_Figures::counted_sale_facts( $entry['counted_facts'] ?? null ) ?? $counted_facts;
 			}
 		}
 		$listed_id = $ids[ min( $count, count( $ids ) ) - 1 ] ?? null;
@@ -815,6 +817,9 @@ final class Fiscal_Record_Writers {
 		$previous  = $this->previous_completion( $order, $completion );
 		if ( null === $previous || $previous['session'] !== $closure['session_id'] || ( $session_id === $closure['session_id'] && ! $late ) ) {
 			return $facts;
+		}
+		if ( $listed_id === $previous['id'] && null !== $counted_facts ) {
+			return Session_Figures::sale_facts_less( $facts, $counted_facts );
 		}
 		$earlier = $this->store->find_sale( $order->get_id(), $previous['id'] );
 		$held    = $listed_id === $previous['id'];
