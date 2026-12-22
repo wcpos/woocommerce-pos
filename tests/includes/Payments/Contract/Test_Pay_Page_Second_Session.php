@@ -538,6 +538,81 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array( $second['id'], $third['id'] ), array_column( Completion_History::of( $stored )->entries(), 'session' ) );
 	}
 
+	/** A payment without a session leaves the items with the session that completed the sale. */
+	public function test_reopened_sale_paid_without_a_session_keeps_its_items_in_the_session_that_completed_it(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		$session = $this->closure_session( null, 'open' );
+
+		// Act.
+		$order = $this->completed_then_paid_without_a_session( $session );
+		$rows  = Ledger::instance()->read( $order );
+
+		// Assert.
+		$this->assertSame( array( '1.09', '1.00' ), array_column( $rows, 'amount' ) );
+		$this->assertSame( array( $session['id'], null ), array_column( $rows, 'session_id' ) );
+		$this->assertSame( array( $session['id'], null ), array_column( Completion_History::of( $order )->entries(), 'session' ) );
+		$this->assertSame(
+			$this->figures_of( array( 'cash' => '1.0900' ), array( 'cash' => '101.0900' ), true ),
+			$this->figures( $session )
+		);
+	}
+
+	/** Completing the sale again in a later session moves the items there. */
+	public function test_reopened_sale_completed_in_a_later_session_takes_its_items_there(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		$session = $this->closure_session( null, 'open' );
+		$order   = $this->completed_then_paid_without_a_session( $session );
+		$later   = $this->closure_session( null, 'open' );
+		$order   = $this->reopen_with_a_fee( $order );
+		$order->set_total( '3.09' );
+		$order->save();
+
+		// Act.
+		$this->take_cash( $order, $later, '1.00' );
+		$stored = wc_get_order( $order->get_id() );
+
+		// Assert.
+		$this->assertSame(
+			array( $session['id'], null, $later['id'] ),
+			array_column( Completion_History::of( $stored )->entries(), 'session' )
+		);
+		$this->assertSame(
+			array_merge(
+				$this->figures_of( array( 'cash' => '1.0900' ), array( 'cash' => '101.0900' ), false ),
+				array( 'sales' => 1 )
+			),
+			$this->figures( $session )
+		);
+		$this->assertSame(
+			$this->figures_of( array( 'cash' => '1.0000' ), array( 'cash' => '101.0000' ), true ),
+			$this->figures( $later )
+		);
+	}
+
+	/** Known limit, no completion names a session. */
+	public function test_part_paid_sale_finished_without_a_session_gives_its_items_to_none(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order( false );
+
+		// Act.
+		$this->pay_on_pay_page( $order, $second, 1, '' );
+		$stored = wc_get_order( $order->get_id() );
+
+		// Assert.
+		$this->assertSame( array( null ), array_column( Completion_History::of( $stored )->entries(), 'session' ) );
+		$this->assertSame(
+			$this->figures_of( array( 'cash' => '0.5000' ), array( 'cash' => '100.5000' ), false ),
+			$this->figures( $first )
+		);
+		$this->assertSame(
+			$this->figures_of( array(), array( 'cash' => '100.0000' ), false ),
+			$this->figures( $second )
+		);
+	}
+
 	/** Repeating the old transaction cannot pay the new fee. */
 	public function test_reopened_sale_answered_with_a_recorded_transaction_records_nothing(): void {
 		// Arrange.
@@ -753,6 +828,50 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		$order->add_item( $fee );
 		$order->set_total( '2.09' );
 		$order->save();
+		return wc_get_order( $order->get_id() );
+	}
+
+	/**
+	 * Take cash at the till.
+	 *
+	 * @param \WC_Order $order   Order to pay.
+	 * @param array     $session Session taking the payment.
+	 * @param string    $amount  Cash amount.
+	 */
+	private function take_cash( \WC_Order $order, array $session, string $amount ): void {
+		$response = $this->command(
+			$order,
+			'',
+			array(
+				'payment'    => array(
+					'id'          => wp_generate_uuid4(),
+					'method_id'   => 'pos_cash',
+					'amount'      => $amount,
+					'register_id' => $session['register_id'],
+					'session_id'  => $session['id'],
+				),
+				'provenance' => array(
+					'register_id' => $session['register_id'],
+					'session_id'  => $session['id'],
+				),
+			)
+		);
+		$this->assertContains( $response->get_status(), array( 200, 201 ), (string) wp_json_encode( $response->get_data() ) );
+	}
+
+	/**
+	 * Complete a sale in cash, then pay the new fee without a session.
+	 *
+	 * @param array $session Session taking the cash.
+	 */
+	private function completed_then_paid_without_a_session( array $session ): \WC_Order {
+		$order = $this->unpaid_order( $session, false );
+		// A till's order names its register from the start, its session only at the completing press.
+		$order->update_meta_data( '_wcpos_register', $session['register_id'] );
+		$order->save();
+		$this->take_cash( $order, $session, '1.09' );
+		$order = $this->reopen_with_a_fee( $order );
+		$this->pay_on_pay_page( $order, $session, 1, '' );
 		return wc_get_order( $order->get_id() );
 	}
 
