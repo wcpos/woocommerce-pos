@@ -866,6 +866,54 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( '100.0000', $corrections[0]['figures']['sales_delta'] );
 	}
 
+	/**
+	 * A late sale inherits the order's clock only in the session that opened it.
+	 *
+	 * @dataProvider late_sale_sessions
+	 *
+	 * @param bool $own Whether the order was paid in its own session.
+	 */
+	public function test_a_late_sale_carries_the_orders_clock_only_for_the_orders_own_session( bool $own ): void {
+		// Arrange.
+		$a     = $this->closure_session( null, $own ? 'counting' : 'closed' );
+		$taken = $own ? $a : $this->closure_session( $a['register_id'] );
+		( new Closure_Store() )->create( $this->closure_fields( $taken ) );
+		$order = $this->order();
+		$order->update_meta_data( '_wcpos_session', $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $a['register_id'] );
+		$order->save();
+		$at = array(
+			'session_id' => $taken['id'],
+			'register_id' => $taken['register_id'],
+		);
+
+		// Act.
+		Register_Sale::cash(
+			$order,
+			$at + array(
+				'method_id' => 'pos_cash',
+				'amount' => '100.00',
+			),
+			$at
+		);
+
+		// Assert.
+		$late = $this->late_sales( $order->get_id() );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $taken['id'], $late[0]['session_id'] );
+		$this->assertNotEmpty( $order->get_meta( '_wcpos_sale_time' ) );
+		$this->assertSame( $own ? $order->get_meta( '_wcpos_sale_time' ) : null, $late[0]['device_time'] );
+		$this->assertSame( $own ? $order->get_meta( '_wcpos_sale_tz' ) : null, $late[0]['device_tz'] );
+	}
+
+	/** Sessions that can take a late payment on the same register. */
+	public static function late_sale_sessions(): array {
+		return array(
+			'its own session' => array( true ),
+			'a later session on the same register' => array( false ),
+		);
+	}
+
 	/** Each closed session gets only its own leg, and the completing session keeps its source id. */
 	public function test_a_split_sale_late_in_two_closed_sessions_writes_one_correction_each(): void {
 		// Arrange.
