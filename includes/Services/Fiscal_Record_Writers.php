@@ -20,7 +20,7 @@ use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 final class Fiscal_Record_Writers {
 	/**
 	 * Sale documents whose insert failed, keyed by completion id: built at completion time and
-	 * inserted unchanged by recover(), never rebuilt from the order as it is later. Server-owned.
+	 * inserted unchanged by recover(). Prefixed keys hold late-sale and tender corrections. Server-owned.
 	 */
 	public const PENDING_META_KEY = '_wcpos_fiscal_pending';
 
@@ -47,6 +47,9 @@ final class Fiscal_Record_Writers {
 
 	/** A parked tender correction's key prefix in the same map (#2686); a completion id never holds a colon. */
 	private const CORRECTION_PARK_PREFIX = 'tender_correction:';
+
+	/** A completion can still owe a late_sale after its sale row exists. */
+	private const LATE_SALE_PARK_PREFIX = 'late_sale:';
 
 	/** WP-Cron hook that retries a refund's late check after its register was held by a close. */
 	public const REFUND_RETRY_HOOK = 'wcpos_fiscal_refund_retry';
@@ -280,6 +283,8 @@ final class Fiscal_Record_Writers {
 			Order_Meta_Store::reread_meta( $fresh );
 			$history = Completion_History::of( $fresh );
 			foreach ( self::parked_sales( $fresh ) as $completion_id => $document ) {
+				// The previous document's late correction may have parked an entry through another copy.
+				Order_Meta_Store::reread_meta( $fresh );
 				$completion_id = (string) $completion_id;
 				$entry         = $history->by_id( $completion_id );
 				$sessions      = null !== $entry
@@ -412,7 +417,7 @@ final class Fiscal_Record_Writers {
 
 	/**
 	 * The orders the payments sweep retries, at most $limit, the batch shared by two passes
-	 * (SWEEP_PARKED_SHARE_PERCENT): orders holding a parked entry (a sale document or a tender correction), never-tried first, then by
+	 * (SWEEP_PARKED_SHARE_PERCENT): orders holding a parked entry, never-tried first, then by
 	 * their last attempt, skipping any tried within $grace; and orders whose standing completion has no
 	 * sale record and nothing parked. A parked document that keeps failing so moves to the back.
 	 *
@@ -451,18 +456,18 @@ final class Fiscal_Record_Writers {
 	}
 
 	/**
-	 * The payments sweep's retry of one order, under its order lock (#2378): insert what is parked, then
+	 * The payments sweep's retry of one order, under its order lock (#2378): insert parked sale documents, then
 	 * build the standing completion's sale record when it never landed (the request died between the
 	 * entry's save and `wcpos_sale_completed`, or the build threw), as record_sale() would have then.
 	 * The store is read first and record() replays by the completion id, so one completion never gets
-	 * two records; a reopened or legacy completion is never built. It ends by writing the order's owed
-	 * tender-correction late_sale records (recover_corrections()).
+	 * two sale records. Retry parked late sales even for reopened completions, then tender corrections.
 	 *
 	 * @param WC_Order $order Order.
 	 */
 	public function retry( WC_Order $order ): void {
 		$this->recover( $order );
 		$this->retry_standing( $order );
+		$this->recover_late_sales( $order );
 		$this->recover_corrections( $order );
 	}
 
@@ -586,7 +591,7 @@ final class Fiscal_Record_Writers {
 	 * @param array              $completion Completion entry.
 	 * @param Completion_History $history    The order's history.
 	 * @param array              $sessions   Sessions to check for late legs.
-	 * @throws \Throwable Re-thrown after the built document is parked, when the insert throws.
+	 * @throws \Throwable When the sale or a late correction throws.
 	 */
 	private function record_sale_locked( WC_Order $order, array $completion, Completion_History $history, array $sessions ): void {
 		$n       = (int) $completion['n'];
@@ -617,20 +622,72 @@ final class Fiscal_Record_Writers {
 				return;
 			}
 		}
-		// Correct each closed session for the payments its closure missed.
-		// The late correction belongs to this completion's own sale record: while that row is missing
-		// it waits (recovery's later record_sale() writes it once the row exists).
+		// Each late correction must name this completion's own sale row.
 		$sale = $this->store->find_sale( $order->get_id(), (string) $completion['id'] );
-		foreach ( $sale ? $sessions : array() as $session_id ) {
-			$closure = ( new Closure_Store() )->for_session( $session_id );
-			if ( null === $closure ) {
-				continue;
+		if ( $sale ) {
+			$this->write_late_sales( $order, $completion, $sale, $sessions, true );
+		}
+	}
+
+	/**
+	 * Try every session before parking the completion or reporting its first exception.
+	 *
+	 * @param WC_Order $order      Source order.
+	 * @param array    $completion Completion entry.
+	 * @param array    $sale       Its sale record.
+	 * @param array    $sessions   Sessions in correction order.
+	 * @param bool     $notify     Whether a refusal notes the order.
+	 * @throws \Throwable The first session error.
+	 */
+	private function write_late_sales( WC_Order $order, array $completion, array $sale, array $sessions, bool $notify ): bool {
+		$done  = true;
+		$first = null;
+		foreach ( $sessions as $session_id ) {
+			try {
+				if ( ! $this->write_late_sale( $order, $completion, $sale, $session_id, $notify ) ) {
+					$done = false;
+				}
+			} catch ( \Throwable $error ) {
+				$done  = false;
+				$first = $first ?? $error;
 			}
+		}
+		$key = strtolower( self::LATE_SALE_PARK_PREFIX . $completion['id'] );
+		if ( ! $done ) {
+			$document = array(
+				'kind'          => 'late_sale',
+				'completion_id' => $completion['id'],
+			);
+			if ( ! $this->update_parked_entry( $order->get_id(), $key, $document ) ) {
+				Logger::log( sprintf( 'Fiscal late_sale for completion %s on order #%d could not be parked: the sweep will not find it.', $completion['id'], $order->get_id() ) );
+			}
+		} elseif ( isset( self::parked( $order )[ $key ] ) ) {
+			$this->update_parked_entry( $order->get_id(), $key, null );
+		}
+		if ( null !== $first ) {
+			throw $first;
+		}
+		return $done;
+	}
+
+	/**
+	 * Correct one closed session for payments its closure missed.
+	 *
+	 * @param WC_Order $order      Source order.
+	 * @param array    $completion Completion entry.
+	 * @param array    $sale       Its sale record.
+	 * @param string   $session_id Session to check.
+	 * @param bool     $notify     Whether a refusal notes the order.
+	 * @return bool True when written or nothing is owed.
+	 */
+	private function write_late_sale( WC_Order $order, array $completion, array $sale, string $session_id, bool $notify ): bool {
+		$closure = ( new Closure_Store() )->for_session( $session_id );
+		if ( null !== $closure ) {
 			$own       = $session_id === $this->sale_session( $order, $completion );
 			$source_id = $own
 				? Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] )
 				: Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] . ':' . $closure['id'] );
-			// Legs an earlier completion's late correction already carried are not late again.
+			// A later completion may already have carried these legs by the time the sweep runs.
 			$carried = $this->carried_leg_ids( $order->get_id(), $source_id );
 			// Another session can also hold payments from a later completion.
 			$rows = array_values(
@@ -660,7 +717,7 @@ final class Fiscal_Record_Writers {
 					$provenance['device_time'] = null;
 					$provenance['device_tz']   = null;
 				}
-				$this->write(
+				return $this->write(
 					$order,
 					array_merge(
 						$provenance,
@@ -676,10 +733,12 @@ final class Fiscal_Record_Writers {
 								'variance_delta' => ( new Closure_Store() )->variance( array_fill_keys( array_keys( $closure['counted'] ), '0' ), $delta ),
 							),
 						)
-					)
+					),
+					$notify
 				);
 			}
 		}
+		return true;
 	}
 
 	/**
@@ -974,7 +1033,7 @@ final class Fiscal_Record_Writers {
 	}
 
 	/**
-	 * The order's parked sale documents, keyed by completion id.
+	 * The order's parked sale documents and corrections.
 	 *
 	 * @param WC_Order $order Order.
 	 */
@@ -985,19 +1044,24 @@ final class Fiscal_Record_Writers {
 	}
 
 	/**
-	 * The order's parked sale documents, without its parked tender corrections.
+	 * Only sale documents can be inserted by recover().
 	 *
 	 * @param WC_Order $order Order.
 	 */
 	private static function parked_sales( WC_Order $order ): array {
-		return array_filter( self::parked( $order ), static fn( $key ) => 0 !== strpos( (string) $key, self::CORRECTION_PARK_PREFIX ), ARRAY_FILTER_USE_KEY );
+		return array_filter(
+			self::parked( $order ),
+			static fn( $key ) => 0 !== strpos( (string) $key, self::CORRECTION_PARK_PREFIX )
+				&& 0 !== strpos( (string) $key, self::LATE_SALE_PARK_PREFIX ),
+			ARRAY_FILTER_USE_KEY
+		);
 	}
 
 	/**
-	 * Park a sale document whose insert failed.
+	 * Park a sale document or a correction for recovery.
 	 *
 	 * @param WC_Order $order         Order.
-	 * @param string   $completion_id Completion entry id.
+	 * @param string   $completion_id Completion id or prefixed correction key.
 	 * @param array    $document      The built document.
 	 */
 	private static function park( WC_Order $order, string $completion_id, array $document ): void {
@@ -1011,7 +1075,7 @@ final class Fiscal_Record_Writers {
 	 * Stamp a parked document's failed recovery attempt as its first key, and its document first in the map.
 	 *
 	 * @param WC_Order $order         Order.
-	 * @param string   $completion_id Completion entry id.
+	 * @param string   $completion_id Completion id or prefixed correction key.
 	 */
 	private static function attempted( WC_Order $order, string $completion_id ): void {
 		$parked = self::parked( $order );
@@ -1025,10 +1089,10 @@ final class Fiscal_Record_Writers {
 	}
 
 	/**
-	 * Drop a parked document once its record exists.
+	 * Drop an entry when there is nothing left to recover.
 	 *
 	 * @param WC_Order $order         Order.
-	 * @param string   $completion_id Completion entry id.
+	 * @param string   $completion_id Completion id or prefixed correction key.
 	 */
 	private static function unpark( WC_Order $order, string $completion_id ): void {
 		$parked = self::parked( $order );
@@ -1302,43 +1366,98 @@ final class Fiscal_Record_Writers {
 		try {
 			$locked = $this->under_close_locks( $order->get_id(), $session_id, $work );
 		} finally {
-			$this->park_correction( $order->get_id(), (string) $plus['id'], $done ? null : $session_id );
+			$key      = strtolower( self::CORRECTION_PARK_PREFIX . $plus['id'] );
+			$document = $done ? null : array(
+				'kind'       => 'tender_correction',
+				'plus_id'    => (string) $plus['id'],
+				'session_id' => $session_id,
+			);
+			$this->update_parked_entry( $order->get_id(), $key, $document );
 		}
 		return $locked ? $done : null;
 	}
 
 	/**
-	 * Park R+'s entry (stamp its attempt when parked), or unpark it for a null session, on a fresh read
-	 * under the order lock taken without waiting: while another request holds the order nothing is saved.
+	 * Park a correction or stamp its next failed attempt on a fresh read under the order lock.
 	 *
-	 * @param int         $order_id   Order ID.
-	 * @param string      $plus_id    R+'s id.
-	 * @param string|null $session_id R+'s session; null once nothing is owed.
+	 * @param int        $order_id Order ID.
+	 * @param string     $key      Prefixed map key.
+	 * @param array|null $document Entry to park, or null to unpark.
+	 * @return bool False when the order is held elsewhere or unavailable.
 	 */
-	private function park_correction( int $order_id, string $plus_id, ?string $session_id ): void {
+	private function update_parked_entry( int $order_id, string $key, ?array $document ): bool {
 		if ( ! Order_Lock::instance()->acquire( $order_id, 0 ) ) {
-			return;
+			return false;
 		}
 		try {
 			$fresh = wc_get_order( $order_id );
 			if ( ! $fresh instanceof WC_Order ) {
-				return; // The finally releases the lock.
+				return false;
 			}
 			Order_Meta_Store::reread_meta( $fresh );
-			$key    = strtolower( self::CORRECTION_PARK_PREFIX . $plus_id );
 			$parked = isset( self::parked( $fresh )[ $key ] );
-			if ( null !== $session_id ) {
-				$document = array(
-					'kind'       => 'tender_correction',
-					'plus_id'    => $plus_id,
-					'session_id' => $session_id,
-				);
+			if ( null !== $document ) {
 				$parked ? self::attempted( $fresh, $key ) : self::park( $fresh, $key, $document );
 			} elseif ( $parked ) {
 				self::unpark( $fresh, $key );
 			}
+			return true;
 		} finally {
 			Order_Lock::instance()->release( $order_id );
+		}
+	}
+
+	/**
+	 * Retry the corrections owed by recorded sales, even after a reopen.
+	 *
+	 * @param WC_Order $order Order held by the sweep.
+	 */
+	private function recover_late_sales( WC_Order $order ): void {
+		$order_id = $order->get_id();
+		$fresh    = wc_get_order( $order_id );
+		if ( ! $fresh instanceof WC_Order ) {
+			return;
+		}
+		Order_Meta_Store::reread_meta( $fresh );
+		foreach ( self::parked( $fresh ) as $key => $document ) {
+			if ( 0 !== strpos( (string) $key, self::LATE_SALE_PARK_PREFIX ) ) {
+				continue;
+			}
+			$started = false;
+			try {
+				try {
+					$completion_id = $document['completion_id'];
+					$completion    = Completion_History::of( $fresh )->by_id( $completion_id );
+					if ( null === $completion ) {
+						Logger::log( sprintf( 'Fiscal late_sale recovery on order #%d found no completion %s.', $order_id, $completion_id ) );
+						$document = null;
+						continue;
+					}
+					$sale = $this->store->find_sale( $order_id, $completion_id );
+					if ( null === $sale ) {
+						continue;
+					}
+					$sessions = $this->sale_sessions( $fresh, $completion );
+					$locked   = $this->under_close_locks(
+						$order_id,
+						$sessions,
+						function () use ( $fresh, $completion, $sale, $sessions, &$started ): void {
+							$started = true;
+							$this->write_late_sales( $fresh, $completion, $sale, $sessions, false );
+						}
+					);
+					if ( ! $locked ) {
+						Logger::log( sprintf( 'Fiscal late_sale recovery for completion %s on order #%d could not take the order and register locks.', $completion_id, $order_id ) );
+					}
+				} finally {
+					// Once started, write_late_sales() handles the entry even when a session throws.
+					if ( ! $started ) {
+						$this->update_parked_entry( $order_id, $key, $document );
+					}
+				}
+			} catch ( \Throwable $error ) {
+				Logger::log( sprintf( 'Fiscal late_sale recovery for %s on order #%d failed: %s', $key, $order_id, $error->getMessage() ) );
+			}
 		}
 	}
 
@@ -1368,7 +1487,7 @@ final class Fiscal_Record_Writers {
 				if ( is_array( $rows ) ) {
 					$this->correct_under_locks( $fresh, $rows[1], $rows[2], strtolower( (string) ( $rows[2]['session_id'] ?? '' ) ), false );
 				} else {
-					$this->park_correction( $fresh->get_id(), $plus_id, null );
+					$this->update_parked_entry( $fresh->get_id(), strtolower( self::CORRECTION_PARK_PREFIX . $plus_id ), null );
 				}
 			} catch ( \Throwable $error ) {
 				// One failing correction must not starve the rest; correct_under_locks() kept it parked.
