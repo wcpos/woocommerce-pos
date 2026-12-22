@@ -389,6 +389,48 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $this->completed_in_second_session( self::GATEWAY, self::GATEWAY )['rows'], $this->facts( $order, $first, $second )['rows'] );
 	}
 
+	/** The previous method's transaction id stays on the order when the gateway returns none. */
+	public function test_pay_form_payment_is_recorded_when_another_method_holds_the_same_reference(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		$first    = $this->closure_session( null, 'open' );
+		$order    = $this->unpaid_order( $first );
+		$captured = array(
+			'id'            => wp_generate_uuid4(),
+			'method_id'     => 'other_card',
+			'kind'          => 'card',
+			'capture_mode'  => 'server',
+			'source'        => 'server',
+			'amount'        => '0.50',
+			'currency'      => $order->get_currency(),
+			'status'        => 'captured',
+			'register_id'   => $first['register_id'],
+			'session_id'    => $first['id'],
+			'provider_refs' => array( 'transaction_id' => 'first-tx' ),
+		);
+		Ledger_Seed::rows( $order, array( $captured ), false );
+		$order->set_transaction_id( 'first-tx' );
+		$order->save();
+		$second = $this->closure_session( null, 'open' );
+
+		$transaction = Second_Session_Test_Gateway::$transaction;
+		Second_Session_Test_Gateway::$transaction = '';
+		try {
+			// Act.
+			$this->pay_on_pay_page( $order, $second );
+		} finally {
+			Second_Session_Test_Gateway::$transaction = $transaction;
+		}
+
+		// Assert.
+		$rows = Ledger::instance()->read( wc_get_order( $order->get_id() ) );
+		$this->assertSame(
+			array( 'other_card 0.50', self::GATEWAY . ' 0.59' ),
+			array_map( static fn( $row ) => $row['method_id'] . ' ' . $row['amount'], $rows )
+		);
+		$this->assertSame( $second['id'], $rows[1]['session_id'] );
+	}
+
 	/** A failed first attempt to build the row preserves the paying session. */
 	public function test_pay_form_balance_whose_row_was_lost_is_recorded_in_the_second_session(): void {
 		// Arrange.
@@ -561,6 +603,57 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array( '0.50', '0.59' ), array_column( Ledger::instance()->read( wc_get_order( $order->get_id() ) ), 'amount' ) );
 	}
 
+	/** Another method's payment arrives after the gateway has charged the full order total. */
+	public function test_pay_form_payment_is_recorded_when_another_methods_payment_lands_meanwhile(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		$session  = $this->closure_session( null, 'open' );
+		$order    = $this->unpaid_order( $session );
+		$captured = array(
+			'id'            => wp_generate_uuid4(),
+			'method_id'     => 'other_card',
+			'kind'          => 'card',
+			'capture_mode'  => 'webview',
+			'source'        => 'webview',
+			'amount'        => '0.50',
+			'currency'      => $order->get_currency(),
+			'status'        => 'captured',
+			'register_id'   => $session['register_id'],
+			'session_id'    => $session['id'],
+			'provider_refs' => array( 'transaction_id' => 'other-tx' ),
+		);
+		$reads    = 0;
+		$seeded   = 0;
+		$seed     = static function ( $total, $paying ) use ( $order, $captured, &$reads, &$seeded ) {
+			if ( $seeded || $paying->get_id() !== $order->get_id() ) {
+				return $total;
+			}
+			foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS ) as $frame ) {
+				if ( 'mint' === ( $frame['function'] ?? '' ) && 2 === ++$reads ) {
+					++$seeded;
+					Ledger_Seed::rows( wc_get_order( $order->get_id() ), array( $captured ), false );
+					break;
+				}
+			}
+			return $total;
+		};
+		add_filter( 'woocommerce_order_get_total', $seed, 10, 2 );
+		try {
+			// Act.
+			$this->pay_on_pay_page( $order, $session );
+		} finally {
+			remove_filter( 'woocommerce_order_get_total', $seed, 10 );
+		}
+
+		// Assert.
+		$this->assertSame( 1, $seeded );
+		$rows = Ledger::instance()->read( wc_get_order( $order->get_id() ) );
+		$this->assertSame(
+			array( 'other_card 0.50', self::GATEWAY . ' 1.09' ),
+			array_map( static fn( $row ) => $row['method_id'] . ' ' . $row['amount'], $rows )
+		);
+	}
+
 	/** The pay form's till and balance apply only to the order being paid. */
 	public function test_another_order_completed_while_the_pay_form_is_open_keeps_its_own_till_and_total(): void {
 		// Arrange.
@@ -622,13 +715,12 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * A 1.09 sale (0.10 tax, one item) opened in session 1 with 0.50 cash taken there; session 1 is closed.
+	 * A 1.09 sale (0.10 tax, one item) before any payment.
 	 *
-	 * @param bool $stamped Whether the order carries session 1's till meta, as a till's order does.
-	 * @return array Order, session 1, session 2.
+	 * @param array $first   Session that opened the order.
+	 * @param bool  $stamped Whether the order carries the opening till's meta.
 	 */
-	private function part_paid_order( bool $stamped = true ): array {
-		$first = $this->closure_session();
+	private function unpaid_order( array $first, bool $stamped = true ): \WC_Order {
 		$order = wc_create_order();
 		$order->set_created_via( 'woocommerce-pos' );
 		$order->set_status( 'pos-open' );
@@ -658,6 +750,19 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		}
 		$order->save();
 		$this->order_ids[] = $order->get_id();
+
+		return $order;
+	}
+
+	/**
+	 * A 1.09 sale opened in session 1 with 0.50 cash taken there. Session 1 is closed.
+	 *
+	 * @param bool $stamped Whether the order carries session 1's till meta, as a till's order does.
+	 * @return array Order, session 1, session 2.
+	 */
+	private function part_paid_order( bool $stamped = true ): array {
+		$first = $this->closure_session();
+		$order = $this->unpaid_order( $first, $stamped );
 
 		$row = Ledger::instance()->record(
 			$order,

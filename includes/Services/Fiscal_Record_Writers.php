@@ -739,7 +739,8 @@ final class Fiscal_Record_Writers {
 				) as $column => $field ) {
 					$provenance[ $column ] = $completion[ $field ] ?? $provenance[ $column ];
 				}
-				if ( $provenance['register_id'] !== $till['register_id'] || $provenance['session_id'] !== $till['session_id'] ) {
+				if ( strtolower( (string) $provenance['register_id'] ) !== strtolower( (string) $till['register_id'] )
+					|| strtolower( (string) $provenance['session_id'] ) !== strtolower( (string) $till['session_id'] ) ) {
 					// The order's clock belongs to the till that opened it.
 					$provenance['device_time'] = $completion['sale_time'] ?? null;
 					$provenance['device_tz']   = $completion['sale_tz'] ?? null;

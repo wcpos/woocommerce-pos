@@ -871,16 +871,17 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 	 *
 	 * @dataProvider late_sale_sessions
 	 *
-	 * @param bool $own Whether the order was paid in its own session.
+	 * @param bool $own      Whether the order was paid in its own session.
+	 * @param bool $capitals Whether the order stores its till ids in capitals.
 	 */
-	public function test_a_late_sale_carries_the_orders_clock_only_for_the_orders_own_session( bool $own ): void {
+	public function test_a_late_sale_carries_the_orders_clock_only_for_the_orders_own_session( bool $own, bool $capitals ): void {
 		// Arrange.
 		$a     = $this->closure_session( null, $own ? 'counting' : 'closed' );
 		$taken = $own ? $a : $this->closure_session( $a['register_id'] );
 		( new Closure_Store() )->create( $this->closure_fields( $taken ) );
 		$order = $this->order();
-		$order->update_meta_data( '_wcpos_session', $a['id'] );
-		$order->update_meta_data( '_wcpos_register', $a['register_id'] );
+		$order->update_meta_data( '_wcpos_session', $capitals ? strtoupper( $a['id'] ) : $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $capitals ? strtoupper( $a['register_id'] ) : $a['register_id'] );
 		$order->save();
 		$at = array(
 			'session_id' => $taken['id'],
@@ -909,8 +910,9 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 	/** Sessions that can take a late payment on the same register. */
 	public static function late_sale_sessions(): array {
 		return array(
-			'its own session' => array( true ),
-			'a later session on the same register' => array( false ),
+			'its own session' => array( true, false ),
+			'a later session on the same register' => array( false, false ),
+			'its own session, ids sent in capitals' => array( true, true ),
 		);
 	}
 
