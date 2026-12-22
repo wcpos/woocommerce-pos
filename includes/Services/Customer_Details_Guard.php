@@ -62,10 +62,11 @@ final class Customer_Details_Guard {
 			$posted = \is_array( $request[ $type ] ) ? $request[ $type ] : array();
 			foreach ( self::KEYS as $key ) {
 				$setter = "set_{$type}_{$key}";
+				$getter = "get_{$type}_{$key}";
 				if ( ! \is_callable( array( $order, $setter ) ) || ( \is_string( $posted[ $key ] ?? null ) && '' !== $posted[ $key ] ) ) {
 					continue;
 				}
-				$order->{$setter}( $customer ? $customer->{"get_{$type}_{$key}"}() : '' );
+				$order->{$setter}( $customer && \is_callable( array( $customer, $getter ) ) ? $customer->{$getter}() : '' );
 			}
 		}
 
