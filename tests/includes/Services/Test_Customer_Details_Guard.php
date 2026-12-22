@@ -375,12 +375,11 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '633 Withheld St', $stored->get_billing_address_1() );
 	}
 
-	/** A cashier role without the customer-details permission. */
+	/** A cashier denied the customer-details permission on the user alone: a role edit would leak into later classes. */
 	private function details_restricted_cashier(): int {
-		$role = get_role( 'cashier' );
-		$this->assertNotNull( $role );
-		$role->remove_cap( self::CUSTOMER_DETAILS_CAP );
-		$user_id = self::factory()->user->create( array( 'role' => 'cashier' ) );
+		$cashier = self::factory()->user->create_and_get( array( 'role' => 'cashier' ) );
+		$cashier->add_cap( self::CUSTOMER_DETAILS_CAP, false );
+		$user_id = $cashier->ID;
 		$this->assertFalse( user_can( $user_id, self::CUSTOMER_DETAILS_CAP ) );
 		$this->assertTrue( user_can( $user_id, 'access_woocommerce_pos' ) );
 		return $user_id;
