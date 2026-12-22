@@ -2551,7 +2551,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->cash_in( $order, $a, '1.09' );
 		$this->complete_in( $order, $a );
 		$held = $this->session_facts( $a );
-		$this->assertSame( 1, $held['transaction_count'] );
+		$this->assertSame( 2, $held['transaction_count'] );
 		$this->assertSame( '1', $held['items_sold'] );
 		$this->assertSame( $this->tea_facts()['tax_rates'], $held['tax_rates'] );
 		$closure_a = $this->close_counting( $a, array( $this->counted( $order, 2 ) ) );

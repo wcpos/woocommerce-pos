@@ -438,7 +438,7 @@ final class Session_Figures {
 		return '' === $quantity ? '0' : $quantity;
 	}
 
-	/** Period sales per completed order, rounded to four decimal places. */
+	/** Period sales per completion, rounded to four decimal places. */
 	public function average_sale(): string {
 		$this->memo['average_sale'] = $this->memo['average_sale'] ?? self::divide( Closure_Store::sum( $this->period_amounts()['sales'] ), (string) $this->sales_count() );
 		return $this->memo['average_sale'];
@@ -567,7 +567,7 @@ final class Session_Figures {
 					$session_id = $completed ? ( $last['session_id'] ?? null ) : null;
 					$counted = (string) $session['id'] === $session_id ? 1 : 0;
 				} else {
-					$counted = $history->in_session( (string) $session['id'] ) > 0 ? 1 : 0;
+					$counted = $history->in_session( (string) $session['id'] );
 					$completion = $history->latest();
 					$session_id = $completion['session'] ?? null;
 				}
@@ -635,7 +635,8 @@ final class Session_Figures {
 	}
 
 	/**
-	 * Count each order once if at least one completion names this session.
+	 * Count the completions in this session (ADR 0040): each completion entry naming the session is
+	 * one sale document, so a sale reopened and completed again in the same session counts twice.
 	 * An order without completion history counts once, when it has completed, in the session
 	 * that took its last payment. This keeps an open session's earlier sales in the count on deploy.
 	 *
