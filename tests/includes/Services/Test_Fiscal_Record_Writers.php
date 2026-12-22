@@ -1854,7 +1854,12 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( '14.7000', $facts['tax_rates'][2]['gross'] );
 	}
 
-	/** Complete the reopened order at another till or the same one with nothing left to pay. */
+	/**
+	 * Complete the reopened order at another till or the same one with nothing left to pay.
+	 *
+	 * @param \WC_Order $order   Order to reopen.
+	 * @param array     $session Session in which to complete the sale.
+	 */
 	private function complete_in( \WC_Order $order, array $session ): void {
 		Register_Sale::complete(
 			$this->reopen( $order ),
@@ -1865,7 +1870,11 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		);
 	}
 
-	/** Reopen the order and add a second tea at the same price and tax rate. */
+	/**
+	 * Reopen the order and add a second tea at the same price and tax rate.
+	 *
+	 * @param \WC_Order $order Order with one tea.
+	 */
 	private function add_tea( \WC_Order $order ): \WC_Order {
 		$order = $this->reopen( $order );
 		$item  = new \WC_Order_Item_Product();
@@ -1889,7 +1898,11 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		return wc_get_order( $order->get_id() );
 	}
 
-	/** Refuse late sales while leaving the sale sequence available. */
+	/**
+	 * Refuse late sales while leaving the sale sequence available.
+	 *
+	 * @param callable $work Work to run while late sales are refused.
+	 */
 	private function with_late_sales_refused( callable $work ): void {
 		$stuck = static fn( $value, $old ) => $old;
 		add_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck, 10, 2 );
@@ -1900,7 +1913,12 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
-	/** Tea quantities and amounts can change independently of the sale count. */
+	/**
+	 * Tea quantities and amounts can change independently of the sale count.
+	 *
+	 * @param int $times        Signed number of teas.
+	 * @param int $transactions Signed transaction count.
+	 */
 	private function tea_facts_times( int $times, int $transactions ): array {
 		$amounts = array(
 			-1 => array( '-1', '-0.9900', '-0.1000', '-1.0900' ),
@@ -1918,7 +1936,11 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		return $facts;
 	}
 
-	/** The sale figures the till sees for the session. */
+	/**
+	 * The sale figures the till sees for the session.
+	 *
+	 * @param array $session Session to read.
+	 */
 	private function session_facts( array $session ): array {
 		$figures = Session_Figures::for_session( $session );
 		return array(
@@ -1929,7 +1951,11 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		);
 	}
 
-	/** Combine the sale figures from sessions and their corrections by tax rate. */
+	/**
+	 * Combine the sale figures from sessions and their corrections by tax rate.
+	 *
+	 * @param array $sets Sets of sale figures to combine.
+	 */
 	private function facts_together( array $sets ): array {
 		$discounts = array_column( $sets, 'discounts' );
 		$by_rate   = array();
@@ -1957,7 +1983,12 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		);
 	}
 
-	/** The order's sale figures added to this closure, oldest first. */
+	/**
+	 * The order's sale figures added to this closure, oldest first.
+	 *
+	 * @param int    $order_id   Order ID.
+	 * @param string $closure_id Closure ID.
+	 */
 	private function facts_on( int $order_id, string $closure_id ): array {
 		$sets = array();
 		foreach ( array_reverse( $this->late_sales( $order_id ) ) as $late ) {

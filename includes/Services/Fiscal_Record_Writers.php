@@ -395,9 +395,28 @@ final class Fiscal_Record_Writers {
 		return '' !== $session ? $session : (string) $order->get_meta( '_wcpos_session', true );
 	}
 
+	/** Only a completion that names a session can leave sale figures to take back.
+	 *
+	 * @param WC_Order $order      Source order.
+	 * @param array    $completion Completion entry.
+	 */
+	private function previous_completion( WC_Order $order, array $completion ): ?array {
+		$previous = null;
+		foreach ( Completion_History::of( $order )->entries() as $entry ) {
+			if ( ( $entry['id'] ?? null ) === $completion['id'] ) {
+				return $previous;
+			}
+			if ( is_string( $entry['session'] ?? null ) && '' !== $entry['session'] ) {
+				$previous = $entry;
+			}
+		}
+		return null;
+	}
+
 	/**
 	 * The completion's session comes first. A leg with a closure stamp was counted,
 	 * so we skip it to avoid locking its register for nothing.
+	 * The previous session may need its sale figures taken back even when no payment is late.
 	 * A payment this completion did not count belongs to a later completion.
 	 *
 	 * @param WC_Order $order      Order.
@@ -406,6 +425,9 @@ final class Fiscal_Record_Writers {
 	 */
 	private function sale_sessions( WC_Order $order, array $completion ): array {
 		$sessions = array( $this->sale_session( $order, $completion ) );
+		if ( is_string( $completion['session'] ?? null ) && '' !== $completion['session'] ) {
+			$sessions[] = $this->previous_completion( $order, $completion )['session'] ?? '';
+		}
 		foreach ( Ledger::instance()->read( $order ) as $row ) {
 			if ( 'captured' === ( $row['status'] ?? null ) && empty( $row['closure_id'] )
 				&& in_array( $row['id'] ?? null, (array) ( $completion['payment_ids'] ?? array() ), true ) ) {
@@ -673,7 +695,7 @@ final class Fiscal_Record_Writers {
 
 	/**
 	 * Correct one closed session for the payments this completion counted and the closure missed.
-	 * The completion's own session also gets the sale's facts when the closure did not count it.
+	 * Add any missing facts for the latest completion and take back those held for the previous one.
 	 *
 	 * @param WC_Order $order      Source order.
 	 * @param array    $completion Completion entry.
@@ -699,7 +721,10 @@ final class Fiscal_Record_Writers {
 						&& in_array( $leg['id'] ?? null, (array) ( $completion['payment_ids'] ?? array() ), true )
 				)
 			);
-			$facts = $own ? $this->uncounted_sale_facts( $order, $completion, $sale, $closure ) : null;
+			$facts = $this->owed_sale_facts( $order, $completion, $sale, $closure );
+			if ( false === $facts ) {
+				return false;
+			}
 			if ( $rows || null !== $facts ) {
 				$delta = Session_Figures::tender_totals( $rows );
 				// Where and when the completion took the money, as the sale row says (the order's write-once
@@ -745,32 +770,35 @@ final class Fiscal_Record_Writers {
 	}
 
 	/**
-	 * The sale's facts when the till did not count this completion: it is a later one than
-	 * the number the closure lists for the order.
+	 * Count the latest sale once by taking back any earlier figures the till still holds.
 	 *
 	 * @param WC_Order $order      Source order.
 	 * @param array    $completion Completion entry.
 	 * @param array    $sale       Its sale record.
-	 * @param array    $closure    Closure for the completion's session.
-	 * @return array|null Sale facts when the closure missed this completion.
+	 * @param array    $closure    Closure to correct.
+	 * @return array|null|false Figures owed, null for none, or false while the previous sale is parked.
 	 */
-	private function uncounted_sale_facts( WC_Order $order, array $completion, array $sale, array $closure ): ?array {
+	private function owed_sale_facts( WC_Order $order, array $completion, array $sale, array $closure ) {
 		$listed = $closure['breakdowns']['counted_sales'] ?? null;
 		if ( ! is_array( $listed ) || array_values( $listed ) !== $listed ) {
 			return null;
 		}
 		$session_id = $completion['session'] ?? null;
-		if ( null === $session_id ) {
+		if ( ! is_string( $session_id ) || '' === $session_id ) {
 			return null;
 		}
 
-		$position = 0;
+		$ids      = array();
+		$followed = false;
+		$position = null;
 		foreach ( Completion_History::of( $order )->entries() as $entry ) {
-			if ( ( $entry['session'] ?? null ) === $session_id ) {
-				++$position;
+			if ( ( $entry['session'] ?? null ) === $closure['session_id'] ) {
+				$ids[] = $entry['id'];
 			}
 			if ( ( $entry['id'] ?? null ) === $completion['id'] ) {
-				break;
+				$position = count( $ids );
+			} elseif ( null !== $position ) {
+				$followed = true;
 			}
 		}
 
@@ -781,7 +809,48 @@ final class Fiscal_Record_Writers {
 				$count += (int) ( $entry['count'] ?? 0 );
 			}
 		}
-		return $position <= $count ? null : Session_Figures::recorded_sale_facts( (array) $sale['payload'] );
+		$listed_id = $ids[ min( $count, count( $ids ) ) - 1 ] ?? null;
+		$late      = $session_id === $closure['session_id'] && $position > $count;
+		$facts     = $late && ! $followed ? Session_Figures::recorded_sale_facts( (array) $sale['payload'] ) : null;
+		$previous  = $this->previous_completion( $order, $completion );
+		if ( null === $previous || $previous['session'] !== $closure['session_id'] || ( $session_id === $closure['session_id'] && ! $late ) ) {
+			return $facts;
+		}
+		$earlier = $this->store->find_sale( $order->get_id(), $previous['id'] );
+		$held    = $listed_id === $previous['id'];
+		if ( ! $held && null !== $earlier ) {
+			foreach ( $this->late_sale_records( $order->get_id() ) as $record ) {
+				if ( $closure['id'] === $record['closure_id'] && $earlier['id'] === $record['corrects_record_id']
+					&& 0 <= ( $record['payload']['sale_facts']['transaction_count'] ?? -1 ) ) {
+					$held = true;
+					break;
+				}
+			}
+		}
+		if ( ! $held ) {
+			return $facts;
+		}
+		if ( null === $earlier ) {
+			if ( array_key_exists( strtolower( $previous['id'] ), self::parked( $order ) ) ) {
+				return false;
+			}
+			Logger::log( sprintf( 'Sale figures for completion %s on order #%d are missing.', $previous['id'], $order->get_id() ) );
+			return null;
+		}
+		return Session_Figures::sale_facts_less( $facts, Session_Figures::recorded_sale_facts( (array) $earlier['payload'] ) );
+	}
+
+	/** Earlier corrections show which payments and sale figures have already been counted.
+	 *
+	 * @param int $order_id Order ID.
+	 */
+	private function late_sale_records( int $order_id ): array {
+		$args = array(
+			'order_id' => $order_id,
+			'type'     => 'late_sale',
+			'per_page' => Fiscal_Record_Store::MAX_PER_PAGE,
+		);
+		return $this->store->list( $args );
 	}
 
 	/**
@@ -794,13 +863,7 @@ final class Fiscal_Record_Writers {
 	 */
 	private function carried_leg_ids( int $order_id, string $except_source_id ): array {
 		$carried = array();
-		foreach ( $this->store->list(
-			array(
-				'order_id' => $order_id,
-				'type'     => 'late_sale',
-				'per_page' => Fiscal_Record_Store::MAX_PER_PAGE,
-			)
-		) as $earlier ) {
+		foreach ( $this->late_sale_records( $order_id ) as $earlier ) {
 			if ( $earlier['source_id'] !== $except_source_id ) {
 				$carried = array_merge( $carried, array_column( (array) ( $earlier['payload']['tender_rows'] ?? array() ), 'id' ) );
 			}

@@ -374,6 +374,30 @@ final class Session_Figures {
 	}
 
 	/**
+	 * Subtract the sale already counted so a reopened order contributes only the change.
+	 *
+	 * @param array|null $facts   Sale figures to add, if any.
+	 * @param array      $earlier Sale figures to take back.
+	 */
+	public static function sale_facts_less( ?array $facts, array $earlier ): array {
+		$rates = ( $facts['tax_rates'] ?? array() ) + $earlier['tax_rates'];
+		foreach ( array_keys( $rates ) as $id ) {
+			foreach ( array( 'net', 'tax', 'gross' ) as $field ) {
+				$rates[ $id ][ $field ] = Closure_Store::sum( array( $facts['tax_rates'][ $id ][ $field ] ?? '0', self::negate( $earlier['tax_rates'][ $id ][ $field ] ?? '0' ) ) );
+			}
+		}
+		return array(
+			'transaction_count' => ( $facts['transaction_count'] ?? 0 ) - $earlier['transaction_count'],
+			'items_sold'        => self::trim_quantity( Closure_Store::sum( array( $facts['items_sold'] ?? '0', self::negate( $earlier['items_sold'] ?? '0' ) ) ) ),
+			'discounts'         => array(
+				'count'  => ( $facts['discounts']['count'] ?? 0 ) - $earlier['discounts']['count'],
+				'amount' => Closure_Store::sum( array( $facts['discounts']['amount'] ?? '0', self::negate( $earlier['discounts']['amount'] ?? '0' ) ) ),
+			),
+			'tax_rates'         => $rates,
+		);
+	}
+
+	/**
 	 * Trim trailing decimal zeros from a quantity.
 	 *
 	 * @param string $sum Four-place quantity.
