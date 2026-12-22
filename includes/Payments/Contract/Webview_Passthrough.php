@@ -11,6 +11,7 @@ namespace WCPOS\WooCommercePOS\Payments\Contract;
 
 use WC_Order;
 use WC_Payment_Gateway;
+use WCPOS\WooCommercePOS\Form_Handler;
 use WCPOS\WooCommercePOS\Logger;
 
 /** Gates POS order-pay gateways and mints the server-owned ledger row for legacy webview payments. */
@@ -153,8 +154,8 @@ class Webview_Passthrough {
 			'register_id' => is_string( $_GET['wcpos_register'] ?? null ) ? sanitize_text_field( wp_unslash( $_GET['wcpos_register'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- WooCommerce verified the pay nonce before this action.
 			'session_id'  => is_string( $_GET['wcpos_session'] ?? null ) ? sanitize_text_field( wp_unslash( $_GET['wcpos_session'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- WooCommerce verified the pay nonce before this action.
 		);
-		// Only the WCPOS pay page has checked a cashier token (Form_Handler::pay_action()); WooCommerce's own pay link has not.
-		$at     = wcpos_request() ? ( new Completion_Origin( $body ) )->provenance() : array();
+		// The link names the till only with a valid cashier token; anyone can hold a pay link or add the wcpos marker to it.
+		$at     = '' === Form_Handler::cashier_token_status( $order ) ? ( new Completion_Origin( $body ) )->provenance() : array();
 		$rows   = Ledger::instance()->read( $order );
 		$amount = Ledger::instance()->balance( $order, $rows );
 		$live   = array_filter( $rows, static fn( $row ) => in_array( $row['status'] ?? '', Ledger::LIVE_STATUSES, true ) );

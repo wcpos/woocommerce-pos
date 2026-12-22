@@ -12,6 +12,7 @@ use WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Webview_Passthrough;
+use WCPOS\WooCommercePOS\Services\Auth;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Session_Figures;
@@ -336,13 +337,15 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * WooCommerce's ordinary pay link carries no cashier token, so it cannot choose the session (wcpos/monorepo#4259).
+	 * Without a valid cashier token the link cannot choose the session, also when it carries the wcpos marker (wcpos/monorepo#4259).
 	 *
-	 * @dataProvider plain_links
+	 * @dataProvider links_without_a_cashier
 	 *
-	 * @param string $link Session named by the link.
+	 * @param string $link   Session named by the link.
+	 * @param int    $marker Value of the wcpos marker in the request; 0 sends none.
+	 * @param string $token  Cashier token in the link, an empty string sends none.
 	 */
-	public function test_pay_form_on_the_ordinary_pay_link_ignores_the_links_till( string $link ): void {
+	public function test_pay_form_without_a_valid_cashier_token_ignores_the_links_till( string $link, int $marker, string $token ): void {
 		// Arrange.
 		$this->use_mode( 'server' );
 		list( $order, $first, $second ) = $this->part_paid_order();
@@ -356,7 +359,7 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		);
 
 		// Act.
-		$this->pay_on_pay_page( $order, $links[ $link ], false );
+		$this->pay_on_pay_page( $order, $links[ $link ], $marker, $token );
 		$facts = $this->facts( $order, $first, $second );
 
 		// Assert.
@@ -372,12 +375,15 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $this->figures_of( array(), array( 'cash' => '100.0000' ), false ), $facts['session 2'] );
 	}
 
-	/** Sessions named by WooCommerce's ordinary pay link. */
-	public static function plain_links(): array {
+	/** Pay links without a valid cashier token. */
+	public static function links_without_a_cashier(): array {
 		return array(
-			'open session'                       => array( 'open' ),
-			'closed session of another register' => array( 'closed' ),
-			'session that does not exist'        => array( 'unknown' ),
+			'ordinary link, open session'                       => array( 'open', 0, '' ),
+			'ordinary link, closed session of another register' => array( 'closed', 0, '' ),
+			'ordinary link, session that does not exist'        => array( 'unknown', 0, '' ),
+			'marked link without a token'                       => array( 'open', 1, '' ),
+			'link with another marker value, without a token'   => array( 'open', 2, '' ),
+			'marked link with a token that is not valid'        => array( 'open', 1, 'not-a-token' ),
 		);
 	}
 
@@ -836,18 +842,23 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 	 *
 	 * @param \WC_Order $order  Order.
 	 * @param array     $second Session the till is in.
-	 * @param bool      $pos_page Whether the form is posted at the WCPOS pay page; false is WooCommerce's ordinary pay link.
+	 * @param int       $marker Value of the wcpos marker in the request; 0 sends none.
+	 * @param ?string   $token  Cashier token in the link; null mints a valid one for the current user, an empty string sends none.
 	 */
-	private function pay_on_pay_page( \WC_Order $order, array $second, bool $pos_page = true ): void {
+	private function pay_on_pay_page( \WC_Order $order, array $second, int $marker = 1, ?string $token = null ): void {
 		$user       = get_current_user_id();
 		$query_vars = $GLOBALS['wp']->query_vars;
 		$get        = $_GET;
 		$post       = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test fixture; the form carries its nonce.
 		$request    = $_REQUEST;
 		$level      = ob_get_level();
+		if ( null === $token ) {
+			$token = Auth::instance()->generate_access_token( get_user_by( 'id', $user ) );
+			$this->assertIsString( $token );
+		}
 		wp_set_current_user( $order->get_customer_id() );
-		if ( $pos_page ) {
-			$GLOBALS['wp']->query_vars['wcpos'] = 1;
+		if ( $marker ) {
+			$GLOBALS['wp']->query_vars['wcpos'] = $marker;
 		} else {
 			unset( $GLOBALS['wp']->query_vars['wcpos'] );
 		}
@@ -858,6 +869,9 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 			'wcpos_register' => $second['register_id'],
 			'wcpos_session'  => $second['id'],
 		);
+		if ( '' !== $token ) {
+			$link['wcpos_jwt'] = $token;
+		}
 		$form                                   = array(
 			'woocommerce_pay'       => '1',
 			'payment_method'        => self::GATEWAY,

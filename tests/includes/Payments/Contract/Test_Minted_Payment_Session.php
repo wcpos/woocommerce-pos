@@ -10,6 +10,7 @@ namespace WCPOS\WooCommercePOS\Tests\Payments\Contract;
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\OrderHelper;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Services\Auth;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Session_Figures;
@@ -480,9 +481,12 @@ class Test_Minted_Payment_Session extends WCPOS_REST_Unit_Test_Case {
 	 * @param array     $session Session on the link.
 	 */
 	private function pay_on_link( \WC_Order $order, array $session ): void {
+		$token = Auth::instance()->generate_access_token( get_user_by( 'id', get_current_user_id() ) );
+		$this->assertIsString( $token );
 		$get                    = $_GET;
 		$_GET['wcpos_register'] = $session['register_id'];
 		$_GET['wcpos_session']  = $session['id'];
+		$_GET['wcpos_jwt']      = $token;
 		try {
 			$this->in_pos_request(
 				static function () use ( $order ): void {
