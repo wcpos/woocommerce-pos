@@ -13,8 +13,10 @@ use WC_Order;
 use WC_Unit_Test_Case;
 use WCPOS\WooCommercePOS\Form_Handler;
 use WCPOS\WooCommercePOS\Gateways;
+use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Services\Auth;
 use WCPOS\WooCommercePOS\Services\Cashier;
+use WCPOS\WooCommercePOS\Services\Settings\Payment_Gateways_Section;
 
 /**
  * Exercise the shop and POS lists through WooCommerce's payment entry points.
@@ -239,6 +241,39 @@ class Test_Gateway_List_Request extends WC_Unit_Test_Case {
 		return wc_get_order( $order->get_id() );
 	}
 
+	/** Enable the shop's COD gateway for the virtual product. */
+	private function enable_shop_cod(): void {
+		update_option(
+			'woocommerce_cod_settings',
+			array(
+				'enabled'            => 'yes',
+				'enable_for_virtual' => 'yes',
+			)
+		);
+		$registry                   = WC()->payment_gateways();
+		$registry->payment_gateways = array();
+		$registry->init();
+	}
+
+	/** An open till order for a guest. */
+	private function till_order(): WC_Order {
+		$order = $this->guest_order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->set_status( 'pos-open' );
+		$order->save();
+
+		return wc_get_order( $order->get_id() );
+	}
+
+	/** The shop processes COD without recording a payment at the till. */
+	private function assert_shop_cod_order( WC_Order $order ): void {
+		$fresh = wc_get_order( $order->get_id() );
+		$this->assertSame( 'processing', $fresh->get_status() );
+		$this->assertNull( $fresh->get_date_paid() );
+		$this->assertSame( array(), Ledger::instance()->read( $fresh ) );
+		$this->assertSame( 'cod', $fresh->get_payment_method() );
+	}
+
 	/** Prepare the pay form as the order's customer. WordPress parses the marker first. */
 	private function send_pay_form( WC_Order $order, string $gateway, array $get, array $post, array $server ): void {
 		$get['key']                                = $order->get_order_key();
@@ -284,6 +319,59 @@ class Test_Gateway_List_Request extends WC_Unit_Test_Case {
 		$this->assert_pay_page_refused( $order );
 	}
 
+	/**
+	 * The pay form uses the shop's COD rules for a guest.
+	 *
+	 * @dataProvider markers
+	 */
+	public function test_pay_page_cod_without_a_cashier_is_the_shops_order( array $get, array $post, array $server, bool $marked ): void {
+		$this->enable_shop_cod();
+		$order = $this->till_order();
+		$this->send_pay_form( $order, 'cod', $get, $post, $server );
+		$this->assertSame( $marked, wcpos_request() );
+
+		$this->pay();
+
+		$this->assert_shop_cod_order( $order );
+	}
+
+	/**
+	 * The Store API uses the shop's COD rules for a guest.
+	 *
+	 * @dataProvider markers
+	 */
+	public function test_block_pay_page_cod_without_a_cashier_is_the_shops_order( array $get, array $post, array $server, bool $marked ): void {
+		$this->enable_shop_cod();
+		$order = $this->till_order();
+		$order->set_billing_email( 'jane@example.org' ); // The Store API compares it with the request.
+		$order->save();
+		$this->send( $get, $post, $server );
+		$this->assertSame( $marked, wcpos_request() );
+		add_filter( 'woocommerce_store_api_disable_nonce_check', '__return_true' );
+		if ( ! has_action( 'woocommerce_rest_checkout_process_payment_with_context' ) ) {
+			// WooCommerce hooks its gateway call once per process; the suite drops it between tests.
+			( new \Automattic\WooCommerce\StoreApi\Legacy() )->init();
+		}
+		$request = new \WP_REST_Request( 'POST', '/wc/store/v1/checkout/' . $order->get_id() );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body(
+			wp_json_encode(
+				array(
+					'key'             => $order->get_order_key(),
+					'billing_email'   => 'jane@example.org',
+					'billing_address' => $this->billing_address(),
+					'payment_method'  => 'cod',
+					'payment_data'    => array(),
+				)
+			)
+		);
+
+		$response = rest_do_request( $request );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assert_shop_cod_order( $order );
+	}
+
 	/** The pay page keeps the cashier's token while the current user is the customer. */
 	private function send_with_token( WC_Order $order, string $gateway, \WP_User $cashier ): void {
 		$token = Auth::instance()->generate_access_token( $cashier );
@@ -315,6 +403,48 @@ class Test_Gateway_List_Request extends WC_Unit_Test_Case {
 		$this->assertSame( $gateway, $fresh->get_payment_method() );
 	}
 
+	/** A cashier gets the till's COD status and one captured payment. */
+	public function test_pay_page_cod_with_cashier_token_is_the_tills_order(): void {
+		remove_all_filters( 'option_woocommerce_pos_settings_payment_gateways' );
+		try {
+			update_option(
+				'woocommerce_pos_settings_payment_gateways',
+				array(
+					'default_gateway' => 'pos_cash',
+					'gateways'        => array(
+						'pos_cash' => array(
+							'enabled' => true,
+							'order'   => 0,
+						),
+						'cod'      => array(
+							'enabled'      => true,
+							'order'        => 1,
+							'order_status' => 'wc-completed',
+						),
+					),
+				)
+			);
+			$this->enable_shop_cod();
+			$order   = $this->till_order();
+			$cashier = $this->factory->user->create_and_get( array( 'role' => 'administrator' ) );
+			$this->send_with_token( $order, 'cod', $cashier );
+			$this->assertSame( 0, get_current_user_id() );
+
+			$this->pay();
+
+			$fresh = wc_get_order( $order->get_id() );
+			$this->assertSame( 'completed', $fresh->get_status() );
+			$this->assertNotNull( $fresh->get_date_paid() );
+			$rows = Ledger::instance()->read( $fresh );
+			$this->assertCount( 1, $rows );
+			$this->assertSame( 'webview', $rows[0]['source'] );
+			$this->assertSame( 'cod', $rows[0]['method_id'] );
+			$this->assertSame( 'captured', $rows[0]['status'] );
+		} finally {
+			Payment_Gateways_Section::register_free_tier_rule();
+		}
+	}
+
 	/** A cashier limited to their own orders gets the shop list for a web order. */
 	public function test_pay_page_token_of_a_user_who_may_not_edit_is_refused(): void {
 		$caps = array( 'read', 'access_woocommerce_pos', 'publish_shop_orders', 'edit_shop_orders' );
@@ -342,6 +472,37 @@ class Test_Gateway_List_Request extends WC_Unit_Test_Case {
 		}
 	}
 
+	/**
+	 * The cashier must be able to edit the order the gateway receives.
+	 *
+	 * @dataProvider gateways
+	 */
+	public function test_process_payment_checks_the_order_that_is_paid( string $gateway ): void {
+		$caps = array( 'read', 'access_woocommerce_pos', 'publish_shop_orders', 'edit_shop_orders' );
+		add_role( 'wcpos_test_minimal_pos', 'Minimal POS', array_fill_keys( $caps, true ) );
+		try {
+			$cashier = $this->factory->user->create_and_get( array( 'role' => 'wcpos_test_minimal_pos' ) );
+			$a       = $this->guest_order();
+			$a->update_meta_data( '_pos_user', (string) $cashier->ID );
+			$a->save();
+			$b = $this->guest_order();
+			$this->send_with_token( $a, $gateway, $cashier );
+			$this->assertSame( 0, get_current_user_id() );
+			$this->assertSame( '', Form_Handler::cashier_token_status( $a ) );
+			$this->assertSame( 'mismatch', Form_Handler::cashier_token_status( $b ) );
+
+			$result = Gateways::registered()[ $gateway ]->process_payment( $b->get_id() );
+
+			$this->assertSame( 'failure', $result['result'] );
+			$fresh = wc_get_order( $b->get_id() );
+			$this->assertSame( 'pending', $fresh->get_status() );
+			$this->assertNull( $fresh->get_date_paid() );
+			$this->assert_nothing_paid();
+		} finally {
+			remove_role( 'wcpos_test_minimal_pos' );
+		}
+	}
+
 	/** A signed-in cashier gets the configured POS list without an order. */
 	public function test_list_for_a_pos_user_is_the_pos_list(): void {
 		$this->login_as_administrator();
@@ -351,6 +512,18 @@ class Test_Gateway_List_Request extends WC_Unit_Test_Case {
 		$available = WC()->payment_gateways()->get_available_payment_gateways();
 
 		$this->assertSame( array( 'pos_cash', 'pos_card' ), array_keys( $available ) );
+	}
+
+	/** A signed-in cashier gets the shop list on an unmarked request. */
+	public function test_list_for_an_unmarked_pos_user_is_the_shop_list(): void {
+		$this->login_as_administrator();
+		$this->send( array(), array(), array() );
+		$this->assertFalse( wcpos_request() );
+
+		$available = WC()->payment_gateways()->get_available_payment_gateways();
+
+		$this->assertArrayNotHasKey( 'pos_cash', $available );
+		$this->assertArrayNotHasKey( 'pos_card', $available );
 	}
 
 	/**

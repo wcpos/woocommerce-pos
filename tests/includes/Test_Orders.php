@@ -69,6 +69,8 @@ class Test_Orders extends WC_Unit_Test_Case {
 	 */
 	public function setUp(): void {
 		parent::setUp();
+		// These are till requests: a cashier is signed in.
+		$this->login_as_administrator();
 		remove_all_filters( 'option_woocommerce_pos_settings_payment_gateways' ); // Model a Pro site: the free-tier rule is lifted the way Pro lifts it.
 
 		// Store original settings
@@ -1914,6 +1916,36 @@ class Test_Orders extends WC_Unit_Test_Case {
 		// Assert.
 		$fresh = wc_get_order( $order->get_id() );
 		$this->assertSame( 'on-hold', $fresh->get_status() );
+		$this->assertSame( $this->finished_result( $order ), $result, 'The filter must pass the result through untouched.' );
+	}
+
+	/**
+	 * Only a cashier gets the configured till status for an unpaid order.
+	 *
+	 * @covers \WCPOS\WooCommercePOS\Orders::apply_unpaid_gateway_order_status
+	 */
+	public function test_unpaid_gateway_success_without_a_cashier_leaves_the_order_open(): void {
+		// Arrange.
+		$this->set_gateway_settings( 'acme_quotes', 'wc-on-hold' );
+		$order = $this->create_pos_order( 'pos-open' );
+		$order->set_payment_method( 'acme_quotes' );
+		$order->save();
+
+		$_REQUEST['pos']         = '1';
+		$_SERVER['HTTP_X_WCPOS'] = '1';
+		wp_set_current_user( 0 );
+
+		// Act.
+		$result = apply_filters(
+			'woocommerce_payment_successful_result',
+			$this->finished_result( $order ),
+			$order->get_id()
+		);
+
+		// Assert.
+		$fresh = wc_get_order( $order->get_id() );
+		$this->assertSame( 'pos-open', $fresh->get_status() );
+		$this->assertNull( $fresh->get_date_paid() );
 		$this->assertSame( $this->finished_result( $order ), $result, 'The filter must pass the result through untouched.' );
 	}
 
