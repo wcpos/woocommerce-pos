@@ -145,17 +145,34 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 	protected function arrange_storage(): void {
 	}
 
-	/** A restricted v1 create for a named customer gets every withheld key from the record. */
-	public function test_customer_details_guard_restricted_v1_create_fills_full_billing_and_shipping(): void {
+	/**
+	 * Order save routes.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public function provide_lanes(): array {
+		return array(
+			'v1'      => array( '/wcpos/v1/orders' ),
+			'v2 push' => array( '/wcpos/v2/push/orders' ),
+		);
+	}
+
+	/**
+	 * A restricted create for a named customer gets every withheld key from the record.
+	 *
+	 * @dataProvider provide_lanes
+	 *
+	 * @param string $route Order save route.
+	 */
+	public function test_customer_details_guard_restricted_create_fills_full_billing_and_shipping( string $route ): void {
 		// Arrange.
 		$this->sign_in_with_token( $this->restricted );
 
 		// Act.
-		list( $status, $body ) = $this->serve( $this->json_post( '/wcpos/v1/orders', $this->sale_body( $this->customers['a'] ) ) );
+		$order = $this->save_on( $route, $this->sale_body( $this->customers['a'] ) );
 
 		// Assert.
-		$this->assertSame( 201, $status, (string) wp_json_encode( $body ) );
-		$this->assert_filled_from( self::FILL_CUSTOMER_A, $this->stored( (int) $body['id'] ) );
+		$this->assert_filled_from( self::FILL_CUSTOMER_A, $order );
 	}
 
 	/**
@@ -206,19 +223,23 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 		$this->assert_filled_from( self::FILL_CUSTOMER_A, $this->stored( (int) $body['document']['id'] ) );
 	}
 
-	/** A non-empty value the cashier typed is stored; the other keys come from the record. */
-	public function test_customer_details_guard_typed_value_wins_over_customer_record(): void {
+	/**
+	 * A non-empty value the cashier typed is stored; the other keys come from the record.
+	 *
+	 * @dataProvider provide_lanes
+	 *
+	 * @param string $route Order save route.
+	 */
+	public function test_customer_details_guard_typed_value_wins_over_customer_record( string $route ): void {
 		// Arrange.
 		$this->sign_in_with_token( $this->restricted );
 		$body                     = $this->sale_body( $this->customers['a'] );
 		$body['billing']['phone'] = '+61 499 000 000';
 
 		// Act.
-		list( $status, $response ) = $this->serve( $this->json_post( '/wcpos/v1/orders', $body ) );
+		$order = $this->save_on( $route, $body );
 
 		// Assert.
-		$this->assertSame( 201, $status, (string) wp_json_encode( $response ) );
-		$order = $this->stored( (int) $response['id'] );
 		$this->assertSame( '+61 499 000 000', $order->get_billing_phone() );
 		$this->assertSame( 'walk633@example.test', $order->get_billing_email() );
 		$this->assertSame( '633 Withheld St', $order->get_billing_address_1() );
@@ -226,26 +247,36 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '+61 400 633 634', $order->get_shipping_phone() );
 	}
 
-	/** Moving an order from customer A to customer B refills from B. */
-	public function test_customer_details_guard_customer_change_refills_from_new_customer(): void {
+	/**
+	 * Moving an order from customer A to customer B refills from B.
+	 *
+	 * @dataProvider provide_lanes
+	 *
+	 * @param string $route Order save route.
+	 */
+	public function test_customer_details_guard_customer_change_refills_from_new_customer( string $route ): void {
 		// Arrange.
 		$order = $this->order_for( self::FILL_CUSTOMER_A, $this->customers['a'] );
 		$this->sign_in_with_token( $this->restricted );
 
 		// Act.
-		list( $status, $body ) = $this->serve( $this->json_put( '/wcpos/v1/orders/' . $order->get_id(), $this->sale_body( $this->customers['b'] ) ) );
+		$stored = $this->save_on( $route, $this->sale_body( $this->customers['b'] ), $order );
 
 		// Assert.
-		$this->assertSame( 200, $status, (string) wp_json_encode( $body ) );
-		$stored = $this->stored( $order->get_id() );
 		$this->assertSame( $this->customers['b'], $stored->get_customer_id() );
 		$this->assertSame( 'other633@example.test', $stored->get_billing_email() );
 		$this->assertSame( '9 Other Rd', $stored->get_billing_address_1() );
 		$this->assert_filled_from( self::FILL_CUSTOMER_B, $stored );
 	}
 
-	/** Moving an order to a guest clears the previous customer's withheld keys and keeps what was posted. */
-	public function test_customer_details_guard_change_to_guest_clears_withheld_keys(): void {
+	/**
+	 * Moving an order to a guest clears the previous customer's withheld keys and keeps what was posted.
+	 *
+	 * @dataProvider provide_lanes
+	 *
+	 * @param string $route Order save route.
+	 */
+	public function test_customer_details_guard_change_to_guest_clears_withheld_keys( string $route ): void {
 		// Arrange.
 		$order = $this->order_for( self::FILL_CUSTOMER_A, $this->customers['a'] );
 		$this->sign_in_with_token( $this->restricted );
@@ -255,11 +286,9 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 		);
 
 		// Act.
-		list( $status, $response ) = $this->serve( $this->json_put( '/wcpos/v1/orders/' . $order->get_id(), $body ) );
+		$stored = $this->save_on( $route, $body, $order );
 
 		// Assert.
-		$this->assertSame( 200, $status, (string) wp_json_encode( $response ) );
-		$stored = $this->stored( $order->get_id() );
 		$this->assertSame( 0, $stored->get_customer_id() );
 		$this->assertSame( 'Guest', $stored->get_billing_first_name() );
 		foreach ( self::FILLED as $type => $keys ) {
@@ -269,8 +298,14 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 		}
 	}
 
-	/** A cashier who holds the permission gets today's behaviour: nothing is filled. */
-	public function test_customer_details_guard_permitted_user_is_untouched(): void {
+	/**
+	 * A cashier who holds the permission gets today's behaviour: nothing is filled.
+	 *
+	 * @dataProvider provide_lanes
+	 *
+	 * @param string $route Order save route.
+	 */
+	public function test_customer_details_guard_permitted_user_is_untouched( string $route ): void {
 		// Arrange.
 		$permitted = self::factory()->user->create( array( 'role' => 'cashier' ) );
 		get_user_by( 'id', $permitted )->add_cap( self::CUSTOMER_DETAILS_CAP );
@@ -278,11 +313,10 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 		$this->sign_in_with_token( $permitted );
 
 		// Act.
-		list( $status, $body ) = $this->serve( $this->json_post( '/wcpos/v1/orders', $this->sale_body( $this->customers['a'] ) ) );
+		$order = $this->save_on( $route, $this->sale_body( $this->customers['a'] ) );
 
 		// Assert.
-		$this->assertSame( 201, $status, (string) wp_json_encode( $body ) );
-		$this->assert_not_filled( $this->stored( (int) $body['id'] ) );
+		$this->assert_not_filled( $order );
 	}
 
 	/** A cookie wc/v3 create is not a WCPOS lane, so nothing is filled. */
@@ -301,8 +335,14 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 		$this->assert_not_filled( $this->stored( (int) $body['id'] ) );
 	}
 
-	/** An update that keeps the customer leaves an address an admin changed. */
-	public function test_customer_details_guard_update_without_customer_change_does_not_refill(): void {
+	/**
+	 * An update that keeps the customer leaves an address an admin changed.
+	 *
+	 * @dataProvider provide_lanes
+	 *
+	 * @param string $route Order save route.
+	 */
+	public function test_customer_details_guard_update_without_customer_change_does_not_refill( string $route ): void {
 		// Arrange.
 		$order = $this->order_for( self::FILL_CUSTOMER_A, $this->customers['a'] );
 		$order->set_billing_address_1( '1 Admin Changed Ave' );
@@ -310,17 +350,21 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 		$this->sign_in_with_token( $this->restricted );
 
 		// Act.
-		list( $status, $body ) = $this->serve( $this->json_put( '/wcpos/v1/orders/' . $order->get_id(), array( 'customer_note' => 'Leave at door' ) ) );
+		$stored = $this->save_on( $route, array( 'customer_note' => 'Leave at door' ), $order );
 
 		// Assert.
-		$this->assertSame( 200, $status, (string) wp_json_encode( $body ) );
-		$stored = $this->stored( $order->get_id() );
 		$this->assertSame( 'Leave at door', $stored->get_customer_note() );
 		$this->assertSame( '1 Admin Changed Ave', $stored->get_billing_address_1() );
 	}
 
-	/** With tax based on billing, the filled order is taxed at the customer's location. */
-	public function test_customer_details_guard_fill_feeds_totals_tax_location(): void {
+	/**
+	 * With tax based on billing, the filled order is taxed at the customer's location.
+	 *
+	 * @dataProvider provide_lanes
+	 *
+	 * @param string $route Order save route.
+	 */
+	public function test_customer_details_guard_fill_feeds_totals_tax_location( string $route ): void {
 		// Arrange.
 		update_option( 'woocommerce_calc_taxes', 'yes' );
 		update_option( 'woocommerce_tax_based_on', 'billing' );
@@ -355,11 +399,9 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 		$this->sign_in_with_token( $this->restricted );
 
 		// Act.
-		list( $status, $response ) = $this->serve( $this->json_post( '/wcpos/v1/orders', $body ) );
+		$stored = $this->save_on( $route, $body );
 
 		// Assert.
-		$this->assertSame( 201, $status, (string) wp_json_encode( $response ) );
-		$stored   = $this->stored( (int) $response['id'] );
 		$location = new ReflectionMethod( WC_Order::class, 'get_tax_location' );
 		$location->setAccessible( true );
 		$this->assertSame(
@@ -430,6 +472,52 @@ class Test_Customer_Details_Guard extends Sync_REST_Store_Test_Case {
 		$order->set_address( $fixture['shipping'], 'shipping' );
 		$order->save();
 		return wc_get_order( $order->get_id() );
+	}
+
+	/**
+	 * Save as the signed-in user and read the order fresh.
+	 *
+	 * @param string        $route Order save route.
+	 * @param array         $body  Order fields.
+	 * @param WC_Order|null $order Order to update, or null to create.
+	 */
+	private function save_on( string $route, array $body, ?WC_Order $order = null ): WC_Order {
+		$create = null === $order;
+		$v1     = '/wcpos/v1/orders' === $route;
+		if ( $v1 ) {
+			$request = $create
+				? $this->json_post( $route, $body )
+				: $this->json_put( $route . '/' . $order->get_id(), $body );
+		} else {
+			if ( $create ) {
+				$uuid                = wp_generate_uuid4();
+				$base                = null;
+				$body['status']      = 'pending';
+				$body['meta_data'][] = array(
+					'key'   => Pos_Uuid::META_KEY,
+					'value' => $uuid,
+				);
+				if ( ! isset( $body['line_items'] ) ) {
+					$product              = ProductHelper::create_simple_product( array( 'regular_price' => 10 ) );
+					$body['line_items'][] = array(
+						'product_id' => $product->get_id(),
+						'quantity'   => 1,
+					);
+				}
+			} else {
+				$uuid = Pos_Uuid::ensure_uuid( $order );
+				$base = $this->pulled_order( $order->get_id() )['sync']['revision'];
+			}
+			$request = $this->push_request( 'orders', $create ? 'create' : 'update', $uuid, $base, $body );
+			$this->assertSame( $route, $request->get_route() );
+		}
+
+		list( $status, $response ) = $this->serve( $request );
+		$this->assertSame( $create ? 201 : 200, $status, (string) wp_json_encode( $response ) );
+		if ( ! $create ) {
+			return $this->stored( $order->get_id() );
+		}
+		return $this->stored( (int) ( $v1 ? $response['id'] : $response['document']['id'] ) );
 	}
 
 	/**
