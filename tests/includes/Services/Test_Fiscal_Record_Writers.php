@@ -2151,6 +2151,57 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		);
 	}
 
+	/** Moving the sale takes back both the tea counted at close and the tea added by the correction. */
+	public function test_reopened_sale_held_by_a_later_correction_takes_back_that_completion(): void {
+		// Arrange.
+		$a     = $this->closure_session();
+		$order = $this->sale_for_facts( $a );
+		$id    = $order->get_id();
+		$this->cash_in( $order, $a, '1.09' );
+		$held      = $this->tea_facts_times( 1, 1 );
+		$closure_a = $this->close_counting( $a, array( $this->counted( $order, 1, $held ) ) );
+		$c         = $this->closure_session( $a['register_id'] );
+
+		// Act.
+		$order = $this->add_tea( $order );
+		$this->cash_in( $order, $a, '1.09' );
+		$this->complete_in( $order, $c );
+
+		// Assert.
+		$this->assertSame( array( $this->tea_facts_times( 1, 0 ), $this->tea_facts_times( -2, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+	}
+
+	/** The till takes back only the figures listed under the reopened sale's UUID. */
+	public function test_reopened_sale_ignores_the_figures_counted_for_another_sale(): void {
+		// Arrange.
+		$a     = $this->closure_session();
+		$first = $this->sale_for_facts( $a );
+		$this->cash_in( $first, $a, '1.09' );
+		$other = $this->sale_for_facts( $a );
+		$this->cash_in( $other, $a, '1.09' );
+		$first     = $this->add_tea( $first );
+		$closure_a = $this->close_counting(
+			$a,
+			array(
+				$this->counted( $other, 1, $this->tea_facts_times( 1, 1 ) ),
+				$this->counted( $first, 1, $this->tea_facts_times( 2, 1 ) ),
+				array(
+					'order_uuid'    => wp_generate_uuid4(),
+					'count'         => 1,
+					'counted_facts' => $this->tea_facts_times( 1, 1 ),
+				),
+			)
+		);
+		$c = $this->closure_session( $a['register_id'] );
+
+		// Act.
+		$this->cash_in( $first, $c, '1.09' );
+
+		// Assert.
+		$this->assertSame( array( $this->tea_facts_times( -2, -1 ) ), $this->facts_on( $first->get_id(), $closure_a['id'] ) );
+		$this->assertSame( array(), $this->late_sales( $other->get_id() ) );
+	}
+
 	/**
 	 * The shop can still reverse the original sale when the till sends unusable figures.
 	 *
@@ -2176,12 +2227,37 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 
 	/** Values that tell the shop nothing about the items counted at close. */
 	public static function provide_unusable_counted_facts(): array {
-		return array(
+		$sets = array(
 			'text'        => array( 'x' ),
 			'number'      => array( 3 ),
 			'empty array' => array( array() ),
 			'list'        => array( array( 'x' ) ),
 		);
+		$usable = array(
+			'transaction_count' => 1,
+			'items_sold'        => '2',
+			'discounts'         => array(
+				'count'  => 0,
+				'amount' => '0.0000',
+			),
+			'tax_rates'         => array(
+				7 => array(
+					'rate'  => 7,
+					'name'  => 'VAT 10%',
+					'net'   => '1.9800',
+					'tax'   => '0.2000',
+					'gross' => '2.1800',
+				),
+			),
+		);
+		foreach ( array( 'items_sold', 'discounts', 'tax_rates' ) as $field ) {
+			$facts = $usable;
+			unset( $facts[ $field ] );
+			$sets[ "$field missing" ] = array( $facts );
+			$facts[ $field ]          = 'x';
+			$sets[ "$field is text" ] = array( $facts );
+		}
+		return $sets;
 	}
 
 	/** The till reverses the full discount and tax even when it sends amounts without trailing zeros. */
@@ -2213,6 +2289,29 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 			'count'  => -1,
 			'amount' => '-0.5000',
 		);
+		$this->assertSame( array( $expected ), $this->facts_on( $id, $closure_a['id'] ) );
+	}
+
+	/** The till reverses the readable tax amounts even when the rate name is unreadable. */
+	public function test_reopened_sale_skips_unreadable_tax_rates_in_the_counted_facts(): void {
+		// Arrange.
+		$a     = $this->closure_session();
+		$order = $this->sale_for_facts( $a );
+		$id    = $order->get_id();
+		$this->cash_in( $order, $a, '1.09' );
+		$order                        = $this->add_tea( $order );
+		$held                         = $this->tea_facts_times( 2, 1 );
+		$held['tax_rates'][8]         = 'x';
+		$held['tax_rates'][7]['name'] = array( 'x' );
+		$closure_a = $this->close_counting( $a, array( $this->counted( $order, 1, $held ) ) );
+		$c         = $this->closure_session( $a['register_id'] );
+
+		// Act.
+		$this->cash_in( $order, $c, '1.09' );
+
+		// Assert.
+		$expected                         = $this->tea_facts_times( -2, -1 );
+		$expected['tax_rates'][7]['name'] = '';
 		$this->assertSame( array( $expected ), $this->facts_on( $id, $closure_a['id'] ) );
 	}
 
