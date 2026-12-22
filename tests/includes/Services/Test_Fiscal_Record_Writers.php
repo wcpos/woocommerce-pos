@@ -8,6 +8,7 @@
 namespace WCPOS\WooCommercePOS\Tests\Services;
 
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
+use WCPOS\WooCommercePOS\Payments\Contract\Completion_Stamp;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Money_Command;
 use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
@@ -1262,6 +1263,78 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 
 		$this->assertSame( $late, $this->late_sales( $id ) );
 		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** A held register delays the late sale without adding another order note. */
+	public function test_a_late_sale_whose_register_is_held_is_stamped_and_retried_later(): void {
+		$session = $this->closure_session();
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $session ) );
+		$order   = $this->order();
+		$id      = $order->get_id();
+		$stuck   = static fn( $value, $old ) => $old;
+
+		add_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck, 10, 2 );
+		try {
+			$this->cash_in( $order, $session, '100.00' );
+		} finally {
+			remove_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck );
+		}
+		$key    = 'late_sale:' . $this->sales( $id )[0]['source_id'];
+		$notes  = static fn() => wp_list_pluck( wc_get_order_notes( array( 'order_id' => $id ) ), 'content' );
+		$before = $notes();
+		$this->assertArrayHasKey( $key, $this->parked( $id ) );
+		$this->assertArrayNotHasKey( 'attempted_at', $this->parked( $id )[ $key ] );
+
+		$this->with_register_held(
+			$session,
+			static function () use ( $id ): void {
+				Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+			}
+		);
+		$this->assertSame( array(), $this->late_sales( $id ) );
+		$this->assertArrayHasKey( $key, $this->parked( $id ) );
+		$this->assertArrayHasKey( 'attempted_at', $this->parked( $id )[ $key ] );
+		$this->assertSame( $before, $notes() );
+
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+
+		$late = $this->late_sales( $id );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
+		$this->assertSame( '100.0000', $late[0]['payload']['expected_delta']['cash'] );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** The sweep drops a missing completion's late sale and leaves the sale records intact. */
+	public function test_a_parked_late_sale_whose_completion_is_gone_is_dropped(): void {
+		$session = $this->closure_session();
+		( new Closure_Store() )->create( $this->closure_fields( $session ) );
+		$order = $this->order();
+		$id    = $order->get_id();
+		$stuck = static fn( $value, $old ) => $old;
+
+		add_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck, 10, 2 );
+		try {
+			$this->cash_in( $order, $session, '100.00' );
+		} finally {
+			remove_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck );
+		}
+		$sales         = $this->sales( $id );
+		$completion_id = $sales[0]['source_id'];
+		$key           = 'late_sale:' . $completion_id;
+		$this->assertArrayHasKey( $key, $this->parked( $id ) );
+		$this->assertArrayNotHasKey( 'attempted_at', $this->parked( $id )[ $key ] );
+
+		$order = wc_get_order( $id );
+		$order->delete_meta_data( Completion_Stamp::META_KEY );
+		$order->save_meta_data();
+		$this->assertNull( Completion_History::of( wc_get_order( $id ) )->by_id( $completion_id ) );
+
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+
+		$this->assertSame( array(), $this->parked( $id ) );
+		$this->assertSame( array(), $this->late_sales( $id ) );
+		$this->assertSame( $sales, $this->sales( $id ) );
 	}
 
 	/** The completing session gets the first record number even when its payment came last. */
