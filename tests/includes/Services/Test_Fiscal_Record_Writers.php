@@ -825,7 +825,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( '20.0000', $late[1]['payload']['expected_delta']['cash'] );
 	}
 
-	/** A payment in B belongs to B's closure even when the completion falls back to the order's session A. */
+	/** A sale opened in A and paid in B completes in B, and is late against B's closure. */
 	public function test_a_payment_in_another_closed_session_is_late_against_that_session(): void {
 		// Arrange.
 		$a = $this->closure_session( null, 'open' );
@@ -851,18 +851,69 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 
 		// Assert.
 		$entry = Completion_History::of( wc_get_order( $order->get_id() ) )->latest();
-		$this->assertSame( $a['id'], $entry['session'] );
+		$this->assertSame( $b['id'], $entry['session'] );
 		$late = $this->late_sales( $order->get_id() );
 		$this->assertCount( 1, $late );
 		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
 		$this->assertSame( $b['register_id'], $late[0]['register_id'] );
 		$this->assertSame( $b['id'], $late[0]['session_id'] );
 		$this->assertNull( $late[0]['device_time'] );
+		$this->assertNull( $late[0]['device_tz'] );
 		$this->assertSame( $this->sales( $order->get_id() )[0]['id'], $late[0]['corrects_record_id'] );
 		$this->assertSame( '100.0000', $late[0]['payload']['expected_delta']['cash'] );
 		$corrections = $closures->corrections_for( $closure['id'] );
 		$this->assertCount( 1, $corrections );
 		$this->assertSame( '100.0000', $corrections[0]['figures']['sales_delta'] );
+	}
+
+	/**
+	 * A late sale inherits the order's clock only in the session that opened it.
+	 *
+	 * @dataProvider late_sale_sessions
+	 *
+	 * @param bool $own      Whether the order was paid in its own session.
+	 * @param bool $capitals Whether the order stores its till ids in capitals.
+	 */
+	public function test_a_late_sale_carries_the_orders_clock_only_for_the_orders_own_session( bool $own, bool $capitals ): void {
+		// Arrange.
+		$a     = $this->closure_session( null, $own ? 'counting' : 'closed' );
+		$taken = $own ? $a : $this->closure_session( $a['register_id'] );
+		( new Closure_Store() )->create( $this->closure_fields( $taken ) );
+		$order = $this->order();
+		$order->update_meta_data( '_wcpos_session', $capitals ? strtoupper( $a['id'] ) : $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $capitals ? strtoupper( $a['register_id'] ) : $a['register_id'] );
+		$order->save();
+		$at = array(
+			'session_id' => $taken['id'],
+			'register_id' => $taken['register_id'],
+		);
+
+		// Act.
+		Register_Sale::cash(
+			$order,
+			$at + array(
+				'method_id' => 'pos_cash',
+				'amount' => '100.00',
+			),
+			$at
+		);
+
+		// Assert.
+		$late = $this->late_sales( $order->get_id() );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $taken['id'], $late[0]['session_id'] );
+		$this->assertNotEmpty( $order->get_meta( '_wcpos_sale_time' ) );
+		$this->assertSame( $own ? $order->get_meta( '_wcpos_sale_time' ) : null, $late[0]['device_time'] );
+		$this->assertSame( $own ? $order->get_meta( '_wcpos_sale_tz' ) : null, $late[0]['device_tz'] );
+	}
+
+	/** Sessions that can take a late payment on the same register. */
+	public static function late_sale_sessions(): array {
+		return array(
+			'its own session' => array( true, false ),
+			'a later session on the same register' => array( false, false ),
+			'its own session, ids sent in capitals' => array( true, true ),
+		);
 	}
 
 	/** Each closed session gets only its own leg, and the completing session keeps its source id. */

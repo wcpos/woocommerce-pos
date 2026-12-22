@@ -1108,7 +1108,7 @@ class Test_Closure_Write_Race extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * A sale completed in A with a second cash payment in B.
+	 * A sale completed in A after a first cash payment in B.
 	 *
 	 * @param array $a Completing session.
 	 * @param array $b Other session.
@@ -1122,13 +1122,13 @@ class Test_Closure_Write_Race extends WCPOS_REST_Unit_Test_Case {
 		$order->save();
 		$this->order_ids[] = $order->get_id();
 		$rows = array();
-		foreach ( array( $a, $b ) as $i => $session ) {
+		foreach ( array( $b, $a ) as $i => $session ) {
 			$rows[] = array(
 				'id' => wp_generate_uuid4(),
 				'method_id' => 'pos_cash',
 				'kind' => 'cash',
 				'status' => 'captured',
-				'amount' => 0 === $i ? '60.00' : '40.00',
+				'amount' => 0 === $i ? '40.00' : '60.00',
 				'session_id' => $session['id'],
 				'register_id' => $session['register_id'],
 			);

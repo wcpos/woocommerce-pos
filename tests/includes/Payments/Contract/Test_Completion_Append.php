@@ -132,7 +132,8 @@ class Test_Completion_Append extends WC_Unit_Test_Case {
 
 	/**
 	 * The origin's precedence, first non-empty source wins: its own provenance, the stored stamp's, the till
-	 * tuple (completion 1 or order-pay only), the latest captured row's register and session.
+	 * tuple (completion 1 or order-pay only, unless the payment being counted names another register or session),
+	 * the latest captured row's register and session.
 	 *
 	 * @dataProvider precedence
 	 *
@@ -210,14 +211,14 @@ class Test_Completion_Append extends WC_Unit_Test_Case {
 				self::REGISTER_B,
 				self::SESSION_B,
 			),
-			'then the till tuple on entry 1'    => array(
+			'then the payment that completes entry 1' => array(
 				array(
 					'till' => true,
 					'row' => true,
 				),
 				array(),
-				self::REGISTER_A,
-				self::SESSION_A,
+				self::REGISTER_C,
+				self::SESSION_C,
 			),
 			'not the till tuple on entry 2'     => array(
 				array(
@@ -251,6 +252,126 @@ class Test_Completion_Append extends WC_Unit_Test_Case {
 				self::SESSION_A,
 			),
 			'nothing names nothing'             => array( array(), array(), null, null ),
+		);
+	}
+
+	/**
+	 * The completing payment decides whether the sale keeps the till's time and counter.
+	 *
+	 * @dataProvider completing_payments
+	 *
+	 * @param array $till     Till meta on the order.
+	 * @param array $rows     Ledger rows.
+	 * @param array $expected Register, session, sale time, time zone and counter.
+	 */
+	public function test_completing_payment_decides_between_the_till_tuple_and_its_own_session( array $till, array $rows, array $expected ): void {
+		// Arrange.
+		$order = $this->pos_order();
+		foreach ( $till as $key => $value ) {
+			$order->update_meta_data( $key, $value );
+		}
+		$order->save();
+		$seeded = array();
+		foreach ( $rows as $row ) {
+			$seeded[] = array_merge(
+				array(
+					'id'           => wp_generate_uuid4(),
+					'method_id'    => 'pos_cash',
+					'kind'         => 'cash',
+					'capture_mode' => 'manual',
+					'amount'       => '92.95',
+					'status'       => 'captured',
+				),
+				$row
+			);
+		}
+		Ledger_Seed::rows( $order, $seeded, false );
+
+		// Act.
+		$entry = Completion_Stamp::append( $this->fresh( $order->get_id() ), new Completion_Origin() );
+
+		// Assert.
+		$this->assertSame( $expected, array( $entry['register'], $entry['session'], $entry['sale_time'], $entry['sale_tz'], $entry['counter'] ) );
+	}
+
+	/** Till details and captured rows for the first completion. */
+	public static function completing_payments(): array {
+		$time  = '2026-10-19T08:00:00Z';
+		$clock = array(
+			'_wcpos_sale_time'    => $time,
+			'_wcpos_sale_tz'      => 'UTC',
+			'_wcpos_sale_counter' => '7',
+		);
+		$till  = array(
+			'_wcpos_register' => self::REGISTER_A,
+			'_wcpos_session'  => self::SESSION_A,
+		) + $clock;
+		$tuple = array( self::REGISTER_A, self::SESSION_A, $time, 'UTC', '7' );
+		$a     = array(
+			'register_id' => self::REGISTER_A,
+			'session_id'  => self::SESSION_A,
+		);
+		$b     = array(
+			'register_id' => self::REGISTER_B,
+			'session_id'  => self::SESSION_B,
+		);
+
+		$capitals = array(
+			'register_id' => strtoupper( self::REGISTER_A ),
+			'session_id'  => strtoupper( self::SESSION_A ),
+		);
+		$later    = array( self::REGISTER_B, self::SESSION_B, null, null, null );
+		return array(
+			'the same session keeps the tuple'                            => array( $till, array( $a ), $tuple ),
+			'the same ids in capitals keep the tuple'                     => array( $till, array( $capitals ), $tuple ),
+			'a payment that names nothing keeps the tuple'                => array( $till, array( array() ), $tuple ),
+			'a payment that names only the same register keeps the tuple' => array(
+				$till,
+				array( array( 'register_id' => self::REGISTER_A ) ),
+				$tuple,
+			),
+			'a payment that names only a session keeps the tuple'         => array(
+				$till,
+				array( array( 'session_id' => self::SESSION_B ) ),
+				$tuple,
+			),
+			'another session on the same register drops the clock'        => array(
+				$till,
+				array( array( 'session_id' => self::SESSION_B ) + $a ),
+				array( self::REGISTER_A, self::SESSION_B, null, null, null ),
+			),
+			'another register drops the clock'                            => array( $till, array( $b ), $later ),
+			'a tuple without a session takes the payment\'s'              => array(
+				array( '_wcpos_register' => self::REGISTER_A ) + $clock,
+				array( $a ),
+				$tuple,
+			),
+			'a clock without a register is not lent to one'               => array( $clock, array( $b ), $later ),
+			'the newest payment decides'                                  => array(
+				$till,
+				array(
+					$a + array(
+						'amount'          => '46.00',
+						'captured_at_gmt' => '2026-10-19T08:00:00+00:00',
+					),
+					$b + array(
+						'amount'          => '46.95',
+						'captured_at_gmt' => '2026-10-20T08:00:00+00:00',
+					),
+				),
+				$later,
+			),
+			'a tender correction is not a payment'                        => array(
+				$till,
+				array(
+					$b + array( 'captured_at_gmt' => '2026-10-20T08:00:00+00:00' ),
+					$a + array(
+						'entry'           => 'tender_correction',
+						'captured_at_gmt' => '2026-10-21T08:00:00+00:00',
+					),
+				),
+				$later,
+			),
 		);
 	}
 

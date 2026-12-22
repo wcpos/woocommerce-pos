@@ -79,7 +79,8 @@ final class Completion_Origin {
 
 	/**
 	 * The entry's provenance for completion n, from the first source that names any of it: this origin, the
-	 * stored awaiting stamp, then (completion 1 or order-pay only) the write-once till tuple. Failing all three,
+	 * stored awaiting stamp, then (completion 1 or order-pay only) the till tuple unless the payment this completion
+	 * counts was taken at another register or in another session. Then use that payment's register and session. As a last resort use
 	 * the register and session of the latest captured row, the register that last took money. Nothing is
 	 * invented: an absent value stays null. The cashier is this origin's, else the stamp's.
 	 *
@@ -93,7 +94,7 @@ final class Completion_Origin {
 		$paying  = self::paying( $fresh );
 		$sources = array( $this->provenance, is_array( $stamp['provenance'] ?? null ) ? self::validated( $stamp['provenance'], true ) : array(), self::validated( $paying['origin'] ?? array(), true ) );
 		if ( 1 === $n || $this->order_pay ) {
-			$sources[] = array_filter( self::till_tuple( $fresh ), static fn( $value ) => null !== $value );
+			$sources[] = self::till_or( $fresh, self::latest_captured( $fresh, true ) );
 		}
 		$entry = null;
 		foreach ( $sources as $source ) {
@@ -143,13 +144,46 @@ final class Completion_Origin {
 	}
 
 	/**
+	 * Keep the till tuple, filling a missing session from the payment. If the register or session differs,
+	 * use only the payment's pair. The sale time and counter belong to the till that gave them.
+	 * A payment that names no register leaves the till tuple as it is, since a session alone does not
+	 * say which register took the money.
+	 *
+	 * @param WC_Order   $order Order object.
+	 * @param array|null $row   Payment row, null when there is none.
+	 * @return array Entry-shaped provenance with absent values left out.
+	 */
+	public static function till_or( WC_Order $order, ?array $row ): array {
+		$till = array_filter( self::till_tuple( $order ), static fn( $value ) => null !== $value );
+		$at   = self::validated(
+			array_intersect_key(
+				$row ?? array(),
+				array(
+					'register_id' => true,
+					'session_id' => true,
+				)
+			),
+			false
+		);
+		if ( ! isset( $at['register'] ) ) {
+			return $till;
+		}
+		return array_diff_assoc( $at, $till + array( 'session' => $at['session'] ?? null ) ) ? $at : $till + $at;
+	}
+
+	/**
 	 * The most recently captured row on the order, if any: the register that last took money.
 	 *
-	 * @param WC_Order $order Order object.
+	 * @param WC_Order $order     Order object.
+	 * @param bool     $uncounted Skip tender corrections and payments counted by earlier completions.
 	 */
-	public static function latest_captured( WC_Order $order ): ?array {
-		$latest = null;
+	public static function latest_captured( WC_Order $order, bool $uncounted = false ): ?array {
+		$history = $uncounted ? Completion_History::of( $order ) : null;
+		$latest  = null;
 		foreach ( Ledger::instance()->read( $order ) as $row ) {
+			if ( null !== $history && ( 'tender_correction' === ( $row['entry'] ?? '' ) || $history->counted( $row['id'] ) ) ) {
+				continue;
+			}
 			if ( 'captured' === ( $row['status'] ?? '' ) && ( null === $latest || strcmp( (string) ( $row['captured_at_gmt'] ?? '' ), (string) ( $latest['captured_at_gmt'] ?? '' ) ) >= 0 ) ) {
 				$latest = $row;
 			}
