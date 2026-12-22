@@ -403,6 +403,126 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		);
 	}
 
+	/** The till shows changes in discounts and every tax rate, including rates removed from the sale. */
+	public function test_sale_facts_less_covers_the_rates_and_discounts_of_both_sales(): void {
+		// Arrange.
+		$new = array(
+			'transaction_count' => 1,
+			'items_sold'        => '2.5',
+			'discounts'         => array(
+				'count'  => 3,
+				'amount' => '4.0000',
+			),
+			'tax_rates'         => array(
+				1 => array(
+					'rate'  => 1,
+					'name'  => 'A',
+					'net'   => '10.0000',
+					'tax'   => '1.0000',
+					'gross' => '11.0000',
+				),
+				2 => array(
+					'rate'  => 2,
+					'name'  => 'B',
+					'net'   => '20.0000',
+					'tax'   => '4.0000',
+					'gross' => '24.0000',
+				),
+			),
+		);
+		$earlier = array(
+			'transaction_count' => 1,
+			'items_sold'        => '0.5',
+			'discounts'         => array(
+				'count'  => 1,
+				'amount' => '1.5000',
+			),
+			'tax_rates'         => array(
+				2 => array(
+					'rate'  => 2,
+					'name'  => 'Old',
+					'net'   => '5.0000',
+					'tax'   => '1.0000',
+					'gross' => '6.0000',
+				),
+				5 => array(
+					'rate'  => 5,
+					'name'  => 'C',
+					'net'   => '7.0000',
+					'tax'   => '0.0000',
+					'gross' => '7.0000',
+				),
+			),
+		);
+
+		// Act.
+		$difference = Session_Figures::sale_facts_less( $new, $earlier );
+		$reversal   = Session_Figures::sale_facts_less( null, $earlier );
+
+		// Assert.
+		$this->assertSame(
+			array(
+				'transaction_count' => 0,
+				'items_sold'        => '2',
+				'discounts'         => array(
+					'count'  => 2,
+					'amount' => '2.5000',
+				),
+				'tax_rates'         => array(
+					1 => array(
+						'rate'  => 1,
+						'name'  => 'A',
+						'net'   => '10.0000',
+						'tax'   => '1.0000',
+						'gross' => '11.0000',
+					),
+					2 => array(
+						'rate'  => 2,
+						'name'  => 'B',
+						'net'   => '15.0000',
+						'tax'   => '3.0000',
+						'gross' => '18.0000',
+					),
+					5 => array(
+						'rate'  => 5,
+						'name'  => 'C',
+						'net'   => '-7.0000',
+						'tax'   => '0.0000',
+						'gross' => '-7.0000',
+					),
+				),
+			),
+			$difference
+		);
+		$this->assertSame(
+			array(
+				'transaction_count' => -1,
+				'items_sold'        => '-0.5',
+				'discounts'         => array(
+					'count'  => -1,
+					'amount' => '-1.5000',
+				),
+				'tax_rates'         => array(
+					2 => array(
+						'rate'  => 2,
+						'name'  => 'Old',
+						'net'   => '-5.0000',
+						'tax'   => '-1.0000',
+						'gross' => '-6.0000',
+					),
+					5 => array(
+						'rate'  => 5,
+						'name'  => 'C',
+						'net'   => '-7.0000',
+						'tax'   => '0.0000',
+						'gross' => '-7.0000',
+					),
+				),
+			),
+			$reversal
+		);
+	}
+
 	/** A zero-rated line retains its sales base alongside a taxed line. */
 	public function test_tax_rates_zero_rated_line_keeps_net_and_gross(): void {
 		$zero = \WCPOS\WooCommercePOS\Tests\Helpers\TaxHelper::create_tax_rate(

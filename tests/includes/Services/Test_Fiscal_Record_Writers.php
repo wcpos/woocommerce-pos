@@ -2644,6 +2644,94 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array(), $this->parked( $id ) );
 	}
 
+	/** The first till removes one tea even when a refused correction arrives after the sale moves elsewhere. */
+	public function test_reopened_sale_refused_middle_correction_is_not_taken_back_twice(): void {
+		// Arrange.
+		$a         = $this->closure_session();
+		$order     = $this->sale_for_facts( $a );
+		$id        = $order->get_id();
+		$closure_a = $this->close_counting( $a, array( $this->counted( $order, 0 ) ) );
+		$this->cash_in( $order, $a, '1.09' );
+		$this->with_late_sales_refused( fn() => $this->complete_in( $order, $a ) );
+		$c = $this->closure_session();
+		$this->complete_in( $order, $c );
+		$this->assertSame( array( $this->tea_facts() ), $this->facts_on( $id, $closure_a['id'] ) );
+
+		// Act.
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+
+		// Assert.
+		$expected = array( $this->tea_facts(), $this->tea_facts_times( -1, -1 ) );
+		$this->assertSame( $expected, $this->facts_on( $id, $closure_a['id'] ) );
+		$history = Completion_History::of( wc_get_order( $id ) )->entries();
+		Fiscal_Record_Writers::instance()->record_sale( wc_get_order( $id ), $history[2] );
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+		$this->assertSame( $expected, $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** The closed till keeps one sale until another till completes it a third time. */
+	public function test_reopened_sale_twice_in_a_closed_session_leaves_it_for_a_third(): void {
+		// Arrange.
+		$a     = $this->closure_session();
+		$order = $this->sale_for_facts( $a );
+		$id    = $order->get_id();
+		$this->cash_in( $order, $a, '1.09' );
+		$closure_a = $this->close_counting( $a, array( $this->counted( $order, 1 ) ) );
+		$c         = $this->closure_session();
+
+		// Act.
+		$this->complete_in( $order, $a );
+		$this->complete_in( $order, $c );
+
+		// Assert.
+		$this->assertSame( array( $this->tea_facts_times( 0, 0 ), $this->tea_facts_times( -1, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+	}
+
+	/** The closed till gets only the extra cash when the first sale record is lost. */
+	public function test_reopened_sale_with_a_lost_first_record_never_gets_facts(): void {
+		// Arrange.
+		$a     = $this->closure_session();
+		$order = $this->sale_for_facts( $a );
+		$id    = $order->get_id();
+		$this->with_sale_inserts_failing( fn() => $this->cash_in( $order, $a, '1.09' ) );
+		$order = wc_get_order( $id );
+		$order->delete_meta_data( '_wcpos_fiscal_pending' );
+		$order->save();
+		$this->close_counting( $a, array( $this->counted( $order, 1 ) ) );
+		$order = $this->add_tea( $order );
+
+		// Act.
+		$this->cash_in( $order, $a, '1.09' );
+
+		// Assert.
+		$late = $this->late_sales( $id );
+		$this->assertSame( 1, count( $late ) );
+		$this->assertSame( '1.0900', $late[0]['payload']['expected_delta']['cash'] );
+		$this->assertSame( false, array_key_exists( 'sale_facts', $late[0]['payload'] ) );
+		$c = $this->closure_session();
+		$this->complete_in( $order, $c );
+		$this->assertSame( 1, count( $this->late_sales( $id ) ) );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** A till that listed the sale twice removes it only once when it moves elsewhere. */
+	public function test_reopened_sale_listed_more_often_than_known_is_taken_back_once(): void {
+		// Arrange.
+		$a     = $this->closure_session();
+		$order = $this->sale_for_facts( $a );
+		$id    = $order->get_id();
+		$this->cash_in( $order, $a, '1.09' );
+		$closure_a = $this->close_counting( $a, array( $this->counted( $order, 2 ) ) );
+		$c         = $this->closure_session();
+
+		// Act.
+		$this->complete_in( $order, $c );
+
+		// Assert.
+		$this->assertSame( array( $this->tea_facts_times( -1, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+	}
+
 	/** Only the initial refusal notes the order and signals a failure. */
 	public function test_a_late_sale_the_sweep_fails_to_write_stays_parked_without_a_note(): void {
 		$a       = $this->closure_session();
