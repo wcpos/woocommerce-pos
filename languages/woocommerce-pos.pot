@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-22T09:52:05+00:00\n"
+"POT-Creation-Date: 2026-12-22T11:23:38+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woocommerce-pos\n"
@@ -941,7 +941,7 @@ msgid "Another print of this order is in progress; try again."
 msgstr ""
 
 #: includes/API/V1/Receipts_Controller.php:403
-#: includes/API/V2/Closures_Controller.php:406
+#: includes/API/V2/Closures_Controller.php:408
 #: includes/Templates/Receipt.php:552
 msgid "The closure request could not be completed."
 msgstr ""
@@ -1950,17 +1950,17 @@ msgstr ""
 msgid "This movement id is already used by another session."
 msgstr ""
 
-#: includes/Services/Closure_Store.php:563
+#: includes/Services/Closure_Store.php:564
 #: includes/Services/Session_Carry.php:28
 #: includes/Services/Session_Carry.php:155
 msgid "The session cannot be closed."
 msgstr ""
 
-#: includes/Services/Closure_Store.php:625
+#: includes/Services/Closure_Store.php:626
 msgid "This session already has a closure; the count was recorded as a recount."
 msgstr ""
 
-#: includes/Services/Closure_Store.php:642
+#: includes/Services/Closure_Store.php:643
 #: includes/Services/Register_Session_Store.php:341
 #: includes/Services/Register_Session_Store.php:507
 #: includes/Services/Session_Carry.php:31
@@ -1969,11 +1969,11 @@ msgstr ""
 msgid "The session state has changed."
 msgstr ""
 
-#: includes/Services/Closure_Store.php:668
+#: includes/Services/Closure_Store.php:669
 msgid "The closure number is too far ahead of the register sequence."
 msgstr ""
 
-#: includes/Services/Closure_Store.php:679
+#: includes/Services/Closure_Store.php:680
 msgid "The closure number precedes the register sequence."
 msgstr ""
 
@@ -2062,18 +2062,18 @@ msgid "Invalid receipt document."
 msgstr ""
 
 #. translators: %s: fiscal record type (sale, refund, void, cancellation).
-#: includes/Services/Fiscal_Record_Writers.php:130
-#: includes/Services/Fiscal_Record_Writers.php:537
+#: includes/Services/Fiscal_Record_Writers.php:133
+#: includes/Services/Fiscal_Record_Writers.php:540
 #, php-format
 msgid "POS fiscal %s record could not be written; it will need recovery."
 msgstr ""
 
-#: includes/Services/Fiscal_Record_Writers.php:334
-#: includes/Services/Fiscal_Record_Writers.php:521
+#: includes/Services/Fiscal_Record_Writers.php:337
+#: includes/Services/Fiscal_Record_Writers.php:524
 msgid "POS fiscal sale record recovered."
 msgstr ""
 
-#: includes/Services/Fiscal_Record_Writers.php:1414
+#: includes/Services/Fiscal_Record_Writers.php:1417
 msgid "POS fiscal tender correction record could not be written; it will need recovery."
 msgstr ""
 
