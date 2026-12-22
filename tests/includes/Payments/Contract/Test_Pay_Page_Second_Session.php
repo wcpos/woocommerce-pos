@@ -11,10 +11,12 @@ use WCPOS\WooCommercePOS\Payments\Contract\Abstract_Capture_Mode_Handler;
 use WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry;
 use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Payments\Contract\Webview_Passthrough;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Session_Figures;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
+use WCPOS\WooCommercePOS\Tests\Helpers\Ledger_Seed;
 use WCPOS\WooCommercePOS\Tests\Helpers\Money_Route_Envelope;
 use WCPOS\WooCommercePOS\Tests\Services\Closure_Test_Fixture;
 
@@ -64,7 +66,9 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		parent::setUp();
 		\WC_Payment_Gateways::instance()->init();
 		wc_clear_notices();
-		Second_Session_Test_Gateway::$calls = 0;
+		Second_Session_Test_Gateway::$calls       = 0;
+		Second_Session_Test_Gateway::$transaction = 'second-session-transaction';
+		Second_Session_Test_Gateway::$also        = null;
 	}
 
 	/** Remove the gateway and its handler, then clean up the committed closure fixtures. */
@@ -257,6 +261,221 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 
 		// Assert.
 		$this->assertSame( $this->completed_in_second_session( self::GATEWAY, self::GATEWAY ), $this->facts( $order, $first, $second ) );
+	}
+
+	/** Repeating the callback before the gateway returns counts the balance once. */
+	public function test_pay_form_callback_repeated_in_the_request_records_one_payment(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second )    = $this->part_paid_order();
+		Second_Session_Test_Gateway::$also = static function ( $order_id ): void {
+			do_action( 'woocommerce_payment_complete', $order_id ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's hook.
+		};
+
+		// Act.
+		$this->pay_on_pay_page( $order, $second );
+
+		// Assert.
+		$this->assertSame( $this->completed_in_second_session( self::GATEWAY, self::GATEWAY ), $this->facts( $order, $first, $second ) );
+		$this->assertCount( 1, Completion_History::of( wc_get_order( $order->get_id() ) )->entries() );
+	}
+
+	/** A callback after the pay page closes counts the balance once. */
+	public function test_pay_form_callback_in_a_later_request_records_one_payment(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+
+		// Act.
+		$this->pay_on_pay_page( $order, $second );
+		do_action( 'woocommerce_before_pay_action', null ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's hook.
+		do_action( 'woocommerce_payment_complete', $order->get_id() ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's hook.
+		Ledger::flush_all();
+
+		// Assert.
+		$this->assertSame( $this->completed_in_second_session( self::GATEWAY, self::GATEWAY ), $this->facts( $order, $first, $second ) );
+		$this->assertCount( 1, Completion_History::of( wc_get_order( $order->get_id() ) )->entries() );
+	}
+
+	/**
+	 * The link must name both a register and a session to override the order's till.
+	 *
+	 * @dataProvider invalid_links
+	 *
+	 * @param string      $field Session field to replace.
+	 * @param string|null $value Missing or invalid id.
+	 */
+	public function test_pay_form_balance_without_a_valid_link_falls_back_to_the_order_till( string $field, $value ): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+
+		// Act.
+		$this->pay_on_pay_page( $order, array_merge( $second, array( $field => $value ) ) );
+		$facts = $this->facts( $order, $first, $second );
+
+		// Assert.
+		$this->assertSame(
+			array(
+				array( 'pos_cash', '0.50', 'captured', 'session 1' ),
+				array( self::GATEWAY, '0.59', 'captured', 'session 1' ),
+			),
+			$facts['rows']
+		);
+		$this->assertSame( 'session 1', $facts['completion'] );
+	}
+
+	/** Links missing a valid register or session. */
+	public static function invalid_links(): array {
+		return array(
+			'no session'       => array( 'id', null ),
+			'invalid session'  => array( 'id', 'not-a-uuid' ),
+			'no register'      => array( 'register_id', null ),
+			'invalid register' => array( 'register_id', 'not-a-uuid' ),
+		);
+	}
+
+	/** A pending payment leaves no balance for the pay form to record. */
+	public function test_pay_form_records_nothing_while_another_payment_is_pending(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+		$pending                        = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => self::GATEWAY,
+			'kind'         => 'card',
+			'capture_mode' => 'server',
+			'source'       => 'webview',
+			'amount'       => '0.59',
+			'currency'     => $order->get_currency(),
+			'status'       => 'pending',
+			'register_id'  => $second['register_id'],
+			'session_id'   => $second['id'],
+		);
+		Ledger_Seed::rows( $order, array( $pending ), false );
+
+		// Act.
+		$this->pay_on_pay_page( $order, $second );
+
+		// Assert.
+		$this->assertSame( array( 'captured', 'pending' ), array_column( Ledger::instance()->read( wc_get_order( $order->get_id() ) ), 'status' ) );
+	}
+
+	/** The gateway records the balance before the deferred callback runs. */
+	public function test_pay_form_records_nothing_when_the_payment_is_already_in_the_ledger(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second )    = $this->part_paid_order();
+		Second_Session_Test_Gateway::$also = static function ( $order_id ) use ( $second ): void {
+			$paid = wc_get_order( $order_id );
+			Ledger::instance()->adopt(
+				$paid,
+				Webview_Passthrough::row(
+					$paid,
+					array(
+						'amount'        => '0.59',
+						'register_id'   => $second['register_id'],
+						'session_id'    => $second['id'],
+						'provider_refs' => array( 'charge' => 'panel-charge' ),
+					)
+				)
+			);
+		};
+
+		// Act.
+		$this->pay_on_pay_page( $order, $second );
+
+		// Assert.
+		$this->assertSame( $this->completed_in_second_session( self::GATEWAY, self::GATEWAY )['rows'], $this->facts( $order, $first, $second )['rows'] );
+	}
+
+	/** A failed first attempt to build the row preserves the paying session. */
+	public function test_pay_form_balance_whose_row_was_lost_is_recorded_in_the_second_session(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+		$reads                          = 0;
+		$thrown                         = 0;
+		$crash                          = static function ( $total, $paying ) use ( $order, &$reads, &$thrown ) {
+			if ( $paying->get_id() !== $order->get_id() ) {
+				return $total;
+			}
+			foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS ) as $frame ) {
+				if ( 'mint' === ( $frame['function'] ?? '' ) && 2 === ++$reads ) {
+					++$thrown;
+					throw new \RuntimeException( 'total unavailable' );
+				}
+			}
+			return $total;
+		};
+		add_filter( 'wcpos_logging', '__return_false' );
+		add_filter( 'woocommerce_order_get_total', $crash, 10, 2 );
+		try {
+			// Act.
+			$this->pay_on_pay_page( $order, $second );
+		} finally {
+			remove_filter( 'woocommerce_order_get_total', $crash, 10 );
+			remove_filter( 'wcpos_logging', '__return_false' );
+		}
+
+		// Assert.
+		$this->assertSame( 1, $thrown );
+		$this->assertSame( $this->completed_in_second_session( self::GATEWAY, self::GATEWAY ), $this->facts( $order, $first, $second ) );
+	}
+
+	/** Each completion names the session that took its last payment. */
+	public function test_reopened_sale_paid_again_on_the_pay_page_belongs_to_the_later_session(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+		$this->pay_on_pay_page( $order, $second );
+		$order                                    = $this->reopen_with_a_fee( $order );
+		$third                                    = $this->closure_session( null, 'open' );
+		Second_Session_Test_Gateway::$transaction = 'third-session-transaction';
+
+		// Act.
+		$this->pay_on_pay_page( $order, $third );
+		$stored = wc_get_order( $order->get_id() );
+		$rows   = Ledger::instance()->read( $stored );
+
+		// Assert.
+		$this->assertSame( array( '0.50', '0.59', '1.00' ), array_column( $rows, 'amount' ) );
+		$this->assertSame( array( $first['id'], $second['id'], $third['id'] ), array_column( $rows, 'session_id' ) );
+		$this->assertSame( array( $second['id'], $third['id'] ), array_column( Completion_History::of( $stored )->entries(), 'session' ) );
+	}
+
+	/** Repeating the old transaction cannot pay the new fee. */
+	public function test_reopened_sale_answered_with_a_recorded_transaction_records_nothing(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+		$this->pay_on_pay_page( $order, $second );
+		$order = $this->reopen_with_a_fee( $order );
+		$third = $this->closure_session( null, 'open' );
+
+		// Act.
+		$this->pay_on_pay_page( $order, $third );
+		$rows = Ledger::instance()->read( wc_get_order( $order->get_id() ) );
+
+		// Assert.
+		$this->assertSame( array( '0.50', '0.59' ), array_column( $rows, 'amount' ) );
+	}
+
+	/**
+	 * Reopen a paid sale and add 1.00 to its balance.
+	 *
+	 * @param \WC_Order $order Paid order.
+	 */
+	private function reopen_with_a_fee( \WC_Order $order ): \WC_Order {
+		wc_get_order( $order->get_id() )->update_status( 'pos-open' );
+		$order = wc_get_order( $order->get_id() );
+		$fee   = new \WC_Order_Item_Fee();
+		$fee->set_name( 'Late fee' );
+		$fee->set_total( '1.00' );
+		$order->add_item( $fee );
+		$order->set_total( '2.09' );
+		$order->save();
+		return wc_get_order( $order->get_id() );
 	}
 
 	/**
@@ -484,6 +703,20 @@ class Second_Session_Test_Gateway extends \WC_Payment_Gateway {
 	 */
 	public static $calls = 0;
 
+	/**
+	 * Transaction the gateway answers with.
+	 *
+	 * @var string
+	 */
+	public static $transaction = 'second-session-transaction';
+
+	/**
+	 * Runs with the order id after the payment, inside process_payment().
+	 *
+	 * @var callable|null
+	 */
+	public static $also = null;
+
 	/** Register the gateway. */
 	public function __construct() {
 		$this->description  = '';
@@ -500,7 +733,10 @@ class Second_Session_Test_Gateway extends \WC_Payment_Gateway {
 	 */
 	public function process_payment( $order_id ) {
 		++self::$calls;
-		wc_get_order( $order_id )->payment_complete( 'second-session-transaction' );
+		wc_get_order( $order_id )->payment_complete( self::$transaction );
+		if ( self::$also ) {
+			( self::$also )( $order_id );
+		}
 		return array( 'result' => 'failure' ); // WooCommerce's success branch redirects and exits.
 	}
 }

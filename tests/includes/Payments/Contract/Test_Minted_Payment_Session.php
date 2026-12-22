@@ -8,6 +8,7 @@
 namespace WCPOS\WooCommercePOS\Tests\Payments\Contract;
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\OrderHelper;
+use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
@@ -233,6 +234,93 @@ class Test_Minted_Payment_Session extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array(), Session_Figures::late_legs( $stored, $closure ) );
 	}
 
+	/** Paying at the opening till keeps its sale time and counter. */
+	public function test_pay_page_payment_in_the_opening_session_keeps_the_till_entry(): void {
+		// Arrange.
+		$session = $this->closure_session();
+		$order   = $this->create_pos_order( $session );
+		$order->set_payment_method( 'pos_card' );
+		$order->set_transaction_id( 'ch_opening' );
+		$order->update_meta_data( '_wcpos_sale_time', '2026-10-19T08:00:00Z' );
+		$order->update_meta_data( '_wcpos_sale_tz', 'UTC' );
+		$order->update_meta_data( '_wcpos_sale_counter', '7' );
+		$order->save();
+
+		// Act.
+		$this->pay_on_link( $order, $session );
+		$stored  = wc_get_order( $order->get_id() );
+		$rows    = Ledger::instance()->read( $stored );
+		$entries = Completion_History::of( $stored )->entries();
+
+		// Assert.
+		$this->assertCount( 1, $rows );
+		$this->assertSame( '92.95', $rows[0]['amount'] );
+		$this->assertSame( $session['register_id'], $rows[0]['register_id'] );
+		$this->assertSame( $session['id'], $rows[0]['session_id'] );
+		$this->assertCount( 1, $entries );
+		$entry = $entries[0];
+		$this->assertSame(
+			array( $session['register_id'], $session['id'], '2026-10-19T08:00:00Z', 'UTC', '7' ),
+			array( $entry['register'], $entry['session'], $entry['sale_time'], $entry['sale_tz'], $entry['counter'] )
+		);
+	}
+
+	/** A later session takes the sale without the opening till's time or counter. */
+	public function test_pay_page_payment_in_a_later_session_names_that_session(): void {
+		// Arrange.
+		$opened = $this->closure_session();
+		$later  = $this->closure_session();
+		$order  = $this->create_pos_order( $opened );
+		$order->set_payment_method( 'pos_card' );
+		$order->set_transaction_id( 'ch_opening' );
+		$order->update_meta_data( '_wcpos_sale_time', '2026-10-19T08:00:00Z' );
+		$order->update_meta_data( '_wcpos_sale_tz', 'UTC' );
+		$order->update_meta_data( '_wcpos_sale_counter', '7' );
+		$order->save();
+
+		// Act.
+		$this->pay_on_link( $order, $later );
+		$stored  = wc_get_order( $order->get_id() );
+		$rows    = Ledger::instance()->read( $stored );
+		$entries = Completion_History::of( $stored )->entries();
+
+		// Assert.
+		$this->assertCount( 1, $rows );
+		$this->assertSame( '92.95', $rows[0]['amount'] );
+		$this->assertSame( $later['register_id'], $rows[0]['register_id'] );
+		$this->assertSame( $later['id'], $rows[0]['session_id'] );
+		$this->assertCount( 1, $entries );
+		$entry = $entries[0];
+		$this->assertSame(
+			array( $later['register_id'], $later['id'], null, null, null ),
+			array( $entry['register'], $entry['session'], $entry['sale_time'], $entry['sale_tz'], $entry['counter'] )
+		);
+	}
+
+	/** Paying an invoice on a later link answers the sending session's attempt. */
+	public function test_pay_page_payment_of_a_sent_invoice_keeps_the_senders_session(): void {
+		// Arrange.
+		$till     = $this->closure_session();
+		$sender   = $this->closure_session();
+		$order    = $this->create_pos_order( $till );
+		$attempt  = wp_generate_uuid4();
+		$response = $this->submit( $order, $attempt, $sender, 'wcpos_session_sent_test' );
+		$this->assertSame( 'sent', $response->get_data()['outcome'] );
+		$later = $this->closure_session();
+
+		// Act.
+		$this->pay_on_link( wc_get_order( $order->get_id() ), $later );
+		$stored = wc_get_order( $order->get_id() );
+		$rows   = Ledger::instance()->read( $stored );
+
+		// Assert.
+		$this->assertCount( 1, $rows );
+		$this->assertSame( $attempt, $rows[0]['id'] );
+		$this->assertSame( $sender['register_id'], $rows[0]['register_id'] );
+		$this->assertSame( $sender['id'], $rows[0]['session_id'] );
+		$this->assertSame( $sender['id'], Completion_History::of( $stored )->latest()['session'] );
+	}
+
 	/** A later callback answers the attempt from the session that sent the invoice. */
 	public function test_paid_invoice_takes_the_session_that_sent_it(): void {
 		// Arrange.
@@ -383,6 +471,30 @@ class Test_Minted_Payment_Session extends WCPOS_REST_Unit_Test_Case {
 		$request = $this->wp_rest_post_request( '/wcpos/v2/orders/' . $order->get_id() . '/payment-methods/' . $method . '/submit' );
 		$request->set_body_params( $this->envelope( $order, $body ) );
 		return $this->server->dispatch( $request );
+	}
+
+	/**
+	 * Pay through the link opened by the given session.
+	 *
+	 * @param \WC_Order $order   Order being paid.
+	 * @param array     $session Session on the link.
+	 */
+	private function pay_on_link( \WC_Order $order, array $session ): void {
+		$get                    = $_GET;
+		$_GET['wcpos_register'] = $session['register_id'];
+		$_GET['wcpos_session']  = $session['id'];
+		try {
+			$this->in_pos_request(
+				static function () use ( $order ): void {
+					do_action( 'woocommerce_before_pay_action', wc_get_order( $order->get_id() ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's hook.
+					wc_get_order( $order->get_id() )->payment_complete();
+					apply_filters( 'woocommerce_payment_successful_result', array( 'result' => 'success' ), $order->get_id() ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's filter.
+				}
+			);
+			Ledger::flush_all();
+		} finally {
+			$_GET = $get; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- restoring the test environment.
+		}
 	}
 
 	/**
