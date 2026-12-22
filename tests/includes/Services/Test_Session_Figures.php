@@ -324,6 +324,85 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	/** Repeated tax rates keep their first label and missing amounts count as zero. */
+	public function test_recorded_sale_facts_adds_repeated_rates_and_reads_missing_values_as_zero(): void {
+		// Arrange.
+		$payload = array(
+			'lines'       => array(
+				array( 'qty' => 1.5 ),
+				array( 'qty' => 8.5 ),
+				array(),
+			),
+			'discounts'   => array(
+				array( 'code' => 'a' ),
+				array( 'code' => 'b' ),
+			),
+			'totals'      => array(
+				'discount_total_incl' => 2.5,
+				'discount_total_excl' => 2.0,
+			),
+			'tax_summary' => array(
+				array(
+					'code'                => '3',
+					'label'               => 'VAT',
+					'taxable_amount_excl' => 10.0,
+					'tax_amount'          => 1.0,
+				),
+				array(
+					'code'                => '3',
+					'label'               => 'Other',
+					'taxable_amount_excl' => null,
+					'tax_amount'          => 0.5,
+				),
+				array( 'code' => '4' ),
+			),
+		);
+
+		// Act.
+		$facts = Session_Figures::recorded_sale_facts( $payload );
+
+		// Assert.
+		$this->assertSame(
+			array(
+				'transaction_count' => 1,
+				'items_sold'        => '10',
+				'discounts'         => array(
+					'count'  => 2,
+					'amount' => '2.5000',
+				),
+				'tax_rates'         => array(
+					3 => array(
+						'rate'  => 3,
+						'name'  => 'VAT',
+						'net'   => '10.0000',
+						'tax'   => '1.5000',
+						'gross' => '11.5000',
+					),
+					4 => array(
+						'rate'  => 4,
+						'name'  => '',
+						'net'   => '0.0000',
+						'tax'   => '0.0000',
+						'gross' => '0.0000',
+					),
+				),
+			),
+			$facts
+		);
+		$this->assertSame(
+			array(
+				'transaction_count' => 1,
+				'items_sold'        => '0',
+				'discounts'         => array(
+					'count'  => 0,
+					'amount' => '0.0000',
+				),
+				'tax_rates'         => array(),
+			),
+			Session_Figures::recorded_sale_facts( array() )
+		);
+	}
+
 	/** A zero-rated line retains its sales base alongside a taxed line. */
 	public function test_tax_rates_zero_rated_line_keeps_net_and_gross(): void {
 		$zero = \WCPOS\WooCommercePOS\Tests\Helpers\TaxHelper::create_tax_rate(

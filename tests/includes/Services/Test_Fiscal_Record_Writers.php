@@ -1300,8 +1300,10 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->cash_in( $order, $session, '0.50' );
 		$closure = $this->close_counting( $session, array() );
 		$table   = ( new Register_Session_Store() )->table_name();
-		$sql     = $wpdb->prepare( "SELECT * FROM {$table} WHERE id = %s", $session['id'] );
-		$before  = $wpdb->get_row( $sql, ARRAY_A );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table; the id is prepared.
+		$sql = $wpdb->prepare( "SELECT * FROM {$table} WHERE id = %s", $session['id'] );
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Owned table; the id is prepared.
+		$before = $wpdb->get_row( $sql, ARRAY_A );
 
 		// Act.
 		$this->cash_in( $order, $session, '0.59' );
@@ -1317,7 +1319,9 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		Fiscal_Record_Writers::instance()->record_sale( wc_get_order( $id ) );
 		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
 		$this->assertSame( $late, $this->late_sales( $id ) );
-		$this->assertSame( $before, $wpdb->get_row( $sql, ARRAY_A ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Owned table; the id is prepared.
+		$after = $wpdb->get_row( $sql, ARRAY_A );
+		$this->assertSame( $before, $after );
 		$store = new Closure_Store();
 		$this->assertSame( $closure, $store->get( $closure['id'] ) );
 		$corrections = $store->corrections_for( $closure['id'] );
@@ -1494,6 +1498,146 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		// Assert.
 		$this->assertSame( false, array_key_exists( 'sale_facts', $this->late_sales( $first->get_id() )[0]['payload'] ) );
 		$this->assertSame( $this->tea_facts(), $this->late_sales( $second->get_id() )[0]['payload']['sale_facts'] );
+	}
+
+	/** A completion without its own session corrects only the money taken. */
+	public function test_late_sale_facts_completion_without_its_own_session_writes_money_only(): void {
+		// Arrange.
+		$session = $this->closure_session();
+		$order   = $this->sale_for_facts( $session );
+		$id      = $order->get_id();
+		$this->close_counting( $session, array() );
+		$stuck = static fn( $value, $old ) => $old;
+		add_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck, 10, 2 );
+		try {
+			$this->cash_in( $order, $session, '1.09' );
+		} finally {
+			remove_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck );
+		}
+		$this->assertSame( array(), $this->late_sales( $id ) );
+		$order   = wc_get_order( $id );
+		$history = json_decode( (string) $order->get_meta( Completion_Stamp::META_KEY ), true );
+		$history[0]['session'] = null;
+		$order->update_meta_data( Completion_Stamp::META_KEY, wp_json_encode( $history ) );
+		$order->save();
+
+		// Act.
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+
+		// Assert.
+		$late = $this->late_sales( $id );
+		$this->assertSame( 1, count( $late ) );
+		$this->assertSame( '1.0900', $late[0]['payload']['expected_delta']['cash'] );
+		$this->assertArrayNotHasKey( 'sale_facts', $late[0]['payload'] );
+	}
+
+	/** Each session counts only the completions that took place there. */
+	public function test_late_sale_facts_position_counts_only_the_sessions_own_completions(): void {
+		// Arrange.
+		$a         = $this->closure_session();
+		$b         = $this->closure_session();
+		$order     = $this->sale_for_facts( $a );
+		$id        = $order->get_id();
+		$listed    = array( $this->counted( $order, 1 ) );
+		$closure_a = $this->close_counting( $a, $listed );
+		$this->close_counting( $b, $listed );
+
+		// Act.
+		$this->cash_in( $order, $a, '1.09' );
+		Register_Sale::complete(
+			$this->reopen( $order ),
+			array(
+				'register_id' => $b['register_id'],
+				'session_id'  => $b['id'],
+			)
+		);
+
+		// Assert.
+		$history = Completion_History::of( wc_get_order( $id ) )->entries();
+		$this->assertSame( array( $a['id'], $b['id'] ), array_column( $history, 'session' ) );
+		$late = $this->late_sales( $id );
+		$this->assertSame( 1, count( $late ) );
+		$this->assertSame( $closure_a['id'], $late[0]['closure_id'] );
+		$this->assertArrayNotHasKey( 'sale_facts', $late[0]['payload'] );
+	}
+
+	/** The sweep still treats the first completion as counted after a second completion. */
+	public function test_late_sale_facts_first_completion_keeps_its_place_when_swept_after_a_second(): void {
+		// Arrange.
+		$session = $this->closure_session();
+		$order   = $this->sale_for_facts( $session );
+		$id      = $order->get_id();
+		$this->close_counting( $session, array( $this->counted( $order, 1 ) ) );
+		$stuck = static fn( $value, $old ) => $old;
+		add_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck, 10, 2 );
+		try {
+			$this->cash_in( $order, $session, '1.09' );
+		} finally {
+			remove_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck );
+		}
+		$this->assertSame( array(), $this->late_sales( $id ) );
+		$this->assertSame( 1, count( $this->parked( $id ) ) );
+
+		// Act.
+		Register_Sale::complete(
+			$this->reopen( $order ),
+			array(
+				'register_id' => $session['register_id'],
+				'session_id'  => $session['id'],
+			)
+		);
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+
+		// Assert.
+		$sales = $this->sales( $id );
+		$late  = $this->late_sales( $id );
+		$this->assertSame( 2, count( $sales ) );
+		$this->assertSame( 1, count( $late ) );
+		$this->assertSame( $sales[1]['id'], $late[0]['corrects_record_id'] );
+		$this->assertSame( $this->tea_facts(), $late[0]['payload']['sale_facts'] );
+		$this->assertSame( '1.0900', $late[0]['payload']['expected_delta']['cash'] );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** Two entries for the same order cover both completions despite a malformed entry. */
+	public function test_late_sale_facts_listed_counts_of_one_order_add_up(): void {
+		// Arrange.
+		$session = $this->closure_session();
+		$order   = $this->sale_for_facts( $session );
+		$this->close_counting( $session, array( 'x', $this->counted( $order, 1 ), $this->counted( $order, 1 ) ) );
+
+		// Act.
+		$this->cash_in( $order, $session, '1.09' );
+		Register_Sale::complete(
+			$this->reopen( $order ),
+			array(
+				'register_id' => $session['register_id'],
+				'session_id'  => $session['id'],
+			)
+		);
+
+		// Assert.
+		$late = $this->late_sales( $order->get_id() );
+		$this->assertSame( 1, count( $late ) );
+		$this->assertArrayNotHasKey( 'sale_facts', $late[0]['payload'] );
+	}
+
+	/** An order without a UUID cannot match a listed entry that also lacks one. */
+	public function test_late_sale_facts_order_without_a_uuid_matches_no_entry(): void {
+		// Arrange.
+		$session = $this->closure_session();
+		$order   = $this->sale_for_facts( $session );
+		$order->delete_meta_data( Pos_Uuid::META_KEY );
+		$order->save();
+		$this->close_counting( $session, array( array( 'count' => 5 ) ) );
+
+		// Act.
+		$this->cash_in( $order, $session, '1.09' );
+
+		// Assert.
+		$late = $this->late_sales( $order->get_id() );
+		$this->assertSame( 1, count( $late ) );
+		$this->assertSame( $this->tea_facts(), $late[0]['payload']['sale_facts'] );
 	}
 
 	/**
