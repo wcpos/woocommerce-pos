@@ -146,6 +146,8 @@ final class Completion_Origin {
 	/**
 	 * Keep the till tuple, filling a missing session from the payment. If the register or session differs,
 	 * use only the payment's pair. The sale time and counter belong to the till that gave them.
+	 * A payment that names no register leaves the till tuple as it is, since a session alone does not
+	 * say which register took the money.
 	 *
 	 * @param WC_Order   $order Order object.
 	 * @param array|null $row   Payment row, null when there is none.
@@ -163,6 +165,9 @@ final class Completion_Origin {
 			),
 			false
 		);
+		if ( ! isset( $at['register'] ) ) {
+			return $till;
+		}
 		return array_diff_assoc( $at, $till + array( 'session' => $at['session'] ?? null ) ) ? $at : $till + $at;
 	}
 

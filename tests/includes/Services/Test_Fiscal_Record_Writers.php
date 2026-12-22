@@ -825,7 +825,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( '20.0000', $late[1]['payload']['expected_delta']['cash'] );
 	}
 
-	/** A payment in B belongs to B's closure even when the completion falls back to the order's session A. */
+	/** A sale opened in A and paid in B completes in B, and is late against B's closure. */
 	public function test_a_payment_in_another_closed_session_is_late_against_that_session(): void {
 		// Arrange.
 		$a = $this->closure_session( null, 'open' );
@@ -851,7 +851,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 
 		// Assert.
 		$entry = Completion_History::of( wc_get_order( $order->get_id() ) )->latest();
-		$this->assertSame( $a['id'], $entry['session'] );
+		$this->assertSame( $b['id'], $entry['session'] );
 		$late = $this->late_sales( $order->get_id() );
 		$this->assertCount( 1, $late );
 		$this->assertSame( $closure['id'], $late[0]['closure_id'] );

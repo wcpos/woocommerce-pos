@@ -330,6 +330,11 @@ class Test_Completion_Append extends WC_Unit_Test_Case {
 				array( array( 'register_id' => self::REGISTER_A ) ),
 				$tuple,
 			),
+			'a payment that names only a session keeps the tuple'         => array(
+				$till,
+				array( array( 'session_id' => self::SESSION_B ) ),
+				$tuple,
+			),
 			'another session on the same register drops the clock'        => array(
 				$till,
 				array( array( 'session_id' => self::SESSION_B ) + $a ),
