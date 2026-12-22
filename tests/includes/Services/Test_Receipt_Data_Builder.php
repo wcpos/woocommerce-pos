@@ -3554,4 +3554,76 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 		$this->assertEquals( 30, $data['totals']['total_excl'] );
 		$this->assertEquals( 36, $data['totals']['total_incl'] );
 	}
+
+	/**
+	 * A refunded negative fee (cash rounding) keeps its minus sign, so the refund
+	 * document's lines add up to its total, as the sale's lines add up to the sale's.
+	 */
+	public function test_refund_of_a_negative_fee_keeps_its_sign_so_lines_reconcile(): void {
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'Goods' );
+		$product->set_regular_price( '10.02' );
+		$product->save();
+
+		$order = wc_create_order();
+		$order->add_product( $product, 1 );
+		$rounding = new \WC_Order_Item_Fee();
+		$rounding->set_name( 'Rounding' );
+		$rounding->set_total( '-0.02' );
+		$rounding->set_tax_status( 'none' );
+		$order->add_item( $rounding );
+		$order->calculate_totals( false );
+		$order->save();
+		$this->assertEqualsWithDelta( 10.00, (float) $order->get_total(), 0.001 );
+
+		$line_id = 0;
+		$fee_id  = 0;
+		foreach ( $order->get_items( array( 'line_item', 'fee' ) ) as $item ) {
+			if ( $item instanceof \WC_Order_Item_Product ) {
+				$line_id = $item->get_id();
+			} elseif ( $item instanceof \WC_Order_Item_Fee ) {
+				$fee_id = $item->get_id();
+			}
+		}
+		$refund = wc_create_refund(
+			array(
+				'amount'     => '10.00',
+				'order_id'   => $order->get_id(),
+				'line_items' => array(
+					$line_id => array(
+						'qty'          => 1,
+						'refund_total' => '10.02',
+						'refund_tax'   => array(),
+					),
+					$fee_id  => array(
+						'refund_total' => '-0.02',
+						'refund_tax'   => array(),
+					),
+				),
+			)
+		);
+		$this->assertInstanceOf( \WC_Order_Refund::class, $refund );
+		$order = wc_get_order( $order->get_id() );
+
+		$data = $this->builder->build_refund_document( $order, $refund, 1, null );
+		$this->assertSame( 'Rounding', $data['fees'][0]['label'] );
+		$this->assertEqualsWithDelta( -0.02, $data['fees'][0]['total'], 0.0001 );
+		$this->assertEqualsWithDelta( -0.02, $data['fees'][0]['total_incl'], 0.0001 );
+		$this->assertEqualsWithDelta( -0.02, $data['fees'][0]['total_excl'], 0.0001 );
+		$this->assertEqualsWithDelta( 10.02, $data['lines'][0]['line_total_incl'], 0.0001 );
+		$this->assertEqualsWithDelta( 10.00, $data['totals']['total_incl'], 0.0001 );
+		$this->assertEqualsWithDelta(
+			$data['totals']['total_incl'],
+			array_sum( array_column( $data['lines'], 'line_total_incl' ) ) + array_sum( array_column( $data['fees'], 'total_incl' ) ),
+			0.0001
+		);
+
+		$embedded = $this->builder->build( $order, 'live' )['refunds'][0];
+		$this->assertEqualsWithDelta( -0.02, $embedded['fees'][0]['total_incl'], 0.0001 );
+		$this->assertEqualsWithDelta(
+			$embedded['amount'],
+			array_sum( array_column( $embedded['lines'], 'total_incl' ) ) + array_sum( array_column( $embedded['fees'], 'total_incl' ) ),
+			0.0001
+		);
+	}
 }

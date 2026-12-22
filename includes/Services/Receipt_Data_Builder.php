@@ -1202,7 +1202,7 @@ class Receipt_Data_Builder {
 	}
 
 	/**
-	 * Shape positive refund items for embedded refunds and standalone documents.
+	 * Shape refund items as amounts refunded for embedded refunds and standalone documents.
 	 *
 	 * @param \WC_Order_Refund $refund Refund source.
 	 * @param bool             $display_incl Tax display basis.
@@ -1238,8 +1238,11 @@ class Receipt_Data_Builder {
 			if ( ! $refund_fee instanceof \WC_Order_Item_Fee ) {
 				continue;
 			}
-			$fee_total_excl = abs( (float) $refund_fee->get_total() );
-			$fee_total_tax  = abs( (float) $refund_fee->get_total_tax() );
+			// WooCommerce stores a refund item as minus the amount refunded. Undo that, not abs():
+			// a refunded negative fee (cash rounding) stays negative, as on the sale, so the lines
+			// add up to the refund total. `0 -` keeps a zero from becoming -0.0 in the stored JSON.
+			$fee_total_excl = 0 - (float) $refund_fee->get_total();
+			$fee_total_tax  = 0 - (float) $refund_fee->get_total_tax();
 			$fee_total_incl = $fee_total_excl + $fee_total_tax;
 			$refund_fees[]  = array(
 				'label'      => (string) $refund_fee->get_name(),
@@ -1248,7 +1251,7 @@ class Receipt_Data_Builder {
 				'total_excl' => $fee_total_excl,
 				'taxes'      => array_map(
 					static function ( array $tax ): array {
-						$tax['amount'] = abs( (float) $tax['amount'] );
+						$tax['amount'] = 0 - (float) $tax['amount'];
 						return $tax;
 					},
 					$this->get_item_taxes( $refund_fee )
