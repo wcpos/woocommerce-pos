@@ -8,6 +8,7 @@
 namespace WCPOS\WooCommercePOS\Services;
 
 use WCPOS\WooCommercePOS\Sync\Meta_Entry;
+use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
 use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 
 /**
@@ -64,8 +65,13 @@ final class Refused_Coupon {
 		);
 		$subtotal  = $posted ? array_sum( array_map( 'floatval', array_column( $posted, 'subtotal' ) ) ) : (float) $order->get_subtotal();
 		$discounts = null;
-		$within    = static function () {
-			return false;
+		// Spend limits judge the till's lines, as wc/v3 will after the write (gross on a tax-inclusive store).
+		$spend = $subtotal + ( $order->get_prices_include_tax() ? array_sum( array_map( 'floatval', array_column( $posted, 'subtotal_tax' ) ) ) : 0 );
+		$below = static function ( $below, $coupon ) use ( $posted, $spend ) {
+			return $posted ? $coupon->get_minimum_amount() > $spend : $below;
+		};
+		$above = static function ( $above, $coupon ) use ( $posted, $spend ) {
+			return $posted ? $coupon->get_maximum_amount() < $spend : $above;
 		};
 		foreach ( $lines as $i => $line ) {
 			$code = is_array( $line ) && is_string( $line['code'] ?? null ) ? Quick_Discount::normalize_code( $line['code'] ) : '';
@@ -88,12 +94,11 @@ final class Refused_Coupon {
 			}
 			$discounts = $discounts ?? new \WC_Discounts( $order );
 			$coupon    = new \WC_Coupon( $code );
-			// Spend limits read the stored subtotal, not the till's lines: wc/v3 judges those after the write.
-			add_filter( 'woocommerce_coupon_validate_minimum_amount', $within, PHP_INT_MAX );
-			add_filter( 'woocommerce_coupon_validate_maximum_amount', $within, PHP_INT_MAX );
+			add_filter( 'woocommerce_coupon_validate_minimum_amount', $below, PHP_INT_MAX, 2 );
+			add_filter( 'woocommerce_coupon_validate_maximum_amount', $above, PHP_INT_MAX, 2 );
 			$valid = $discounts->is_coupon_valid( $coupon );
-			remove_filter( 'woocommerce_coupon_validate_minimum_amount', $within, PHP_INT_MAX );
-			remove_filter( 'woocommerce_coupon_validate_maximum_amount', $within, PHP_INT_MAX );
+			remove_filter( 'woocommerce_coupon_validate_minimum_amount', $below, PHP_INT_MAX );
+			remove_filter( 'woocommerce_coupon_validate_maximum_amount', $above, PHP_INT_MAX );
 			// The till's amount, gross on a tax-inclusive store as a fixed_cart amount is there.
 			$amount = (float) ( $line['discount'] ?? 0 ) + ( $order->get_prices_include_tax() ? (float) ( $line['discount_tax'] ?? 0 ) : 0 );
 			if ( ! is_wp_error( $valid ) || $amount <= 0 || ! self::spreads_uniformly( $coupon ) ) {
@@ -205,7 +210,8 @@ final class Refused_Coupon {
 
 	/**
 	 * Whether every stored and posted line has one tax status and class (or tax is off), so any split of
-	 * one amount over the lines records the same tax.
+	 * one amount over the lines records the same tax. A posted line's own tax_class and POS tax_status come
+	 * first, as wc/v3 and Orders apply them; a stored item's status already carries its POS override.
 	 *
 	 * @param \WC_Order $order  The stored order.
 	 * @param array     $posted The till's lines that carry a subtotal.
@@ -217,7 +223,13 @@ final class Refused_Coupon {
 		}
 		foreach ( $posted as $line ) {
 			$product = wc_get_product( (int) ( empty( $line['variation_id'] ) ? ( $line['product_id'] ?? 0 ) : $line['variation_id'] ) );
-			$kinds[ $product ? $product->get_tax_status() . '|' . $product->get_tax_class() : 'taxable|' . ( is_string( $line['tax_class'] ?? null ) ? $line['tax_class'] : '' ) ] = true;
+			$status  = $product ? $product->get_tax_status() : 'taxable';
+			foreach ( is_array( $line['meta_data'] ?? null ) ? $line['meta_data'] : array() as $entry ) {
+				$pos    = '_woocommerce_pos_data' === Meta_Entry::key( $entry ) ? Meta_Normalizer::decode_to_array( Meta_Entry::value( $entry ) ) : null;
+				$status = is_string( $pos['tax_status'] ?? null ) ? $pos['tax_status'] : $status;
+			}
+			$class                         = is_string( $line['tax_class'] ?? null ) ? $line['tax_class'] : ( $product ? $product->get_tax_class() : '' );
+			$kinds[ $status . '|' . $class ] = true;
 		}
 		return ! wc_tax_enabled() || count( $kinds ) < 2;
 	}

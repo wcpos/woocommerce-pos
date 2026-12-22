@@ -377,6 +377,14 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 
 	/** Standard 10% and reduced-rate 20% in GB; products A (standard) and B (reduced), $100 net each. */
 	private function two_rate_cart( string $inclusive, string $b_net = '100' ): array {
+		$this->two_rates( $inclusive );
+		$a = $this->product( 'yes' === $inclusive ? '110' : '100' );
+		$b = $this->product( 'yes' === $inclusive ? (string) ( 1.2 * $b_net ) : $b_net, 'reduced-rate' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $a, '100', '100' ), $this->line( $b, $b_net, $b_net ) ) );
+		return array( $id, $a, $b, $line_ids );
+	}
+
+	private function two_rates( string $inclusive ): void {
 		update_option( 'woocommerce_calc_taxes', 'yes' );
 		update_option( 'woocommerce_prices_include_tax', $inclusive );
 		update_option( 'woocommerce_tax_based_on', 'base' );
@@ -397,10 +405,48 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 				)
 			);
 		}
-		$a = $this->product( 'yes' === $inclusive ? '110' : '100' );
-		$b = $this->product( 'yes' === $inclusive ? (string) ( 1.2 * $b_net ) : $b_net, 'reduced-rate' );
-		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $a, '100', '100' ), $this->line( $b, $b_net, $b_net ) ) );
-		return array( $id, $a, $b, $line_ids );
+	}
+
+	public static function tax_overrides(): array {
+		$none = array(
+			'meta_data' => array(
+				array(
+					'key'   => '_woocommerce_pos_data',
+					'value' => '{"tax_status":"none"}',
+				),
+			),
+		);
+		return array(
+			'tax_class on the posted line'  => array( array( 'tax_class' => 'reduced-rate' ), false ),
+			'POS tax_status none, posted'   => array( $none, false ),
+			'POS tax_status none, stored'   => array( $none, true ),
+		);
+	}
+
+	/**
+	 * Two standard-rate products, one line's tax overridden on the line: the lines are taxed differently, so
+	 * a deleted coupon's fixed_cart replay would move tax between them. It keeps today's refusal.
+	 *
+	 * @dataProvider tax_overrides
+	 */
+	public function test_deleted_coupon_over_a_line_tax_override_keeps_todays_refusal( array $override, bool $stored ): void {
+		$this->two_rates( 'no' );
+		$a = $this->product( '100' );
+		$c = $this->product( '50' );
+		list( $id, $line_ids ) = $this->saved_cart( array( ( $stored ? $override : array() ) + $this->line( $a, '100', '100' ) ) );
+		$this->coupon( 'gone10' )->delete( true );
+
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $a, '100', '90', $line_ids[0] ), ( $stored ? array() : $override ) + $this->line( $c, '50', '45' ) ),
+				'coupon_lines' => array( $this->claimed( 'gone10', '15', '1' ) ),
+			),
+			$id
+		);
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
 	}
 
 	/**
@@ -518,6 +564,34 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '', $item->get_meta( '_wcpos_refused_coupon', true ) );
 		$this->assertSame( '24.00', wc_format_decimal( wc_get_order( $id )->get_total(), 2 ) );
 		$this->assertSame( 1, ( new WC_Coupon( $coupon->get_id() ) )->get_usage_count() );
+	}
+
+	public static function spend_limits(): array {
+		return array(
+			'minimum raised to $20' => array( array( 'minimum_amount' => 20 ) ),
+			'maximum cut to $10'    => array( array( 'maximum_amount' => 10 ) ),
+		);
+	}
+
+	/**
+	 * The spend limit changed after the till synced and the till's $16 no longer fits it: that is the
+	 * refusal, so the claim becomes the named discount.
+	 *
+	 * @dataProvider spend_limits
+	 */
+	public function test_claim_refused_only_on_spend_becomes_a_named_manual_discount( array $limit ): void {
+		$this->coupon(
+			'spend',
+			$limit + array(
+				'discount_type' => 'fixed_cart',
+				'amount'        => 1.6,
+			)
+		);
+
+		list( $id, , $response ) = $this->offline_sale( array( $this->claimed( 'spend', '1.6' ) ) );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assert_named_discount( $id, 'spend', 'fixed_cart', '1.6', '1.60', '14.40' );
 	}
 
 	/**
