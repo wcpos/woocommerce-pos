@@ -637,6 +637,7 @@ final class Fiscal_Record_Writers {
 	 * @param array    $sale       Its sale record.
 	 * @param array    $sessions   Sessions in correction order.
 	 * @param bool     $notify     Whether a refusal notes the order.
+	 * @return bool True when every session's correction was written or was not owed.
 	 * @throws \Throwable The first session error.
 	 */
 	private function write_late_sales( WC_Order $order, array $completion, array $sale, array $sessions, bool $notify ): bool {
@@ -687,7 +688,7 @@ final class Fiscal_Record_Writers {
 			$source_id = $own
 				? Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] )
 				: Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] . ':' . $closure['id'] );
-			// A later completion may already have carried these legs by the time the sweep runs.
+			// Legs another completion's late correction already carried (an earlier one, or a later one by the time the sweep runs) are not late again.
 			$carried = $this->carried_leg_ids( $order->get_id(), $source_id );
 			// Another session can also hold payments from a later completion.
 			$rows = array_values(
