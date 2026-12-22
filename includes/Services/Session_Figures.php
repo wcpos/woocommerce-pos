@@ -439,7 +439,8 @@ final class Session_Figures {
 						$facts['legs'][ $id ][] = $slim;
 					}
 					// Equal or absent timestamps retain the last row in ledger order.
-					if ( null === $last || strtotime( $row['created_at_gmt'] ?? '' ) >= strtotime( $last['created_at_gmt'] ?? '' ) ) {
+					// A tender correction moves money between tenders, it is not a payment.
+					if ( ! self::is_correction( $row ) && ( null === $last || strtotime( $row['created_at_gmt'] ?? '' ) >= strtotime( $last['created_at_gmt'] ?? '' ) ) ) {
 						$last = $row;
 					}
 				}
@@ -448,11 +449,12 @@ final class Session_Figures {
 					continue;
 				}
 				$history = Completion_History::of( $order );
-				// Sale facts belong to the latest completion. Without history, only completed orders use the last captured payment.
+				// Sale facts belong to the latest completion. Without history, a completed order is one sale
+				// in the session of its last captured payment.
 				if ( $history->is_empty() ) {
 					$completed = self::completed( $order, $amounts );
-					$counted = $completed && $has_legs ? 1 : 0;
 					$session_id = $completed ? ( $last['session_id'] ?? null ) : null;
+					$counted = (string) $session['id'] === $session_id ? 1 : 0;
 				} else {
 					$counted = $history->in_session( (string) $session['id'] );
 					$completion = $history->latest();
@@ -524,8 +526,8 @@ final class Session_Figures {
 	/**
 	 * Count the completions in this session (ADR 0040): each completion entry naming the session is
 	 * one sale document, so a sale reopened and completed again in the same session counts twice.
-	 * An order with payments in this session but no completion history counts once only when
-	 * the order has completed. This keeps an open session's earlier sales in the count on deploy.
+	 * An order without completion history counts once, when it has completed, in the session
+	 * that took its last payment. This keeps an open session's earlier sales in the count on deploy.
 	 *
 	 * @throws \RuntimeException On read failure.
 	 */
