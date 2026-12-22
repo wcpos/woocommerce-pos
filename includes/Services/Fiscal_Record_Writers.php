@@ -672,7 +672,7 @@ final class Fiscal_Record_Writers {
 	}
 
 	/**
-	 * Correct one closed session for payments its closure missed.
+	 * Correct one closed session for the payments this completion counted and the closure missed.
 	 *
 	 * @param WC_Order $order      Source order.
 	 * @param array    $completion Completion entry.
@@ -690,12 +690,12 @@ final class Fiscal_Record_Writers {
 				: Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] . ':' . $closure['id'] );
 			// Legs another completion's late correction already carried (an earlier one, or a later one by the time the sweep runs) are not late again.
 			$carried = $this->carried_leg_ids( $order->get_id(), $source_id );
-			// Another session can also hold payments from a later completion.
+			// A payment this completion did not count can still be voided or belongs to a later completion.
 			$rows = array_values(
 				array_filter(
 					Session_Figures::late_legs( $order, $closure ),
 					static fn( $leg ) => ! in_array( $leg['id'] ?? null, $carried, true )
-						&& ( $own || in_array( $leg['id'] ?? null, (array) ( $completion['payment_ids'] ?? array() ), true ) )
+						&& in_array( $leg['id'] ?? null, (array) ( $completion['payment_ids'] ?? array() ), true )
 				)
 			);
 			if ( $rows ) {
@@ -1379,7 +1379,7 @@ final class Fiscal_Record_Writers {
 	}
 
 	/**
-	 * Park a correction or stamp its next failed attempt on a fresh read under the order lock.
+	 * Park a correction, stamp its next failed attempt or remove its entry on a fresh read under the order lock.
 	 *
 	 * @param int        $order_id Order ID.
 	 * @param string     $key      Prefixed map key.

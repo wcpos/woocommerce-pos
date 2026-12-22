@@ -1136,6 +1136,75 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array(), $this->parked( $id ) );
 	}
 
+	/**
+	 * A payment taken after a reopen and voided after the sweep appears in no write-once record.
+	 *
+	 * @dataProvider provide_refused_records
+	 * @param string $refused Record type refused while the sale completed.
+	 */
+	public function test_a_payment_voided_after_the_sweep_is_in_no_late_sale( string $refused ): void {
+		$a       = $this->closure_session();
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $a ) );
+		$order   = $this->order();
+		$id      = $order->get_id();
+		$stuck   = static fn( $value, $old ) => $old;
+
+		add_filter( 'pre_update_option_wcpos_fiscal_sequence_' . $refused, $stuck, 10, 2 );
+		try {
+			$counted = $this->cash_in( $order, $a, '100.00' );
+		} finally {
+			remove_filter( 'pre_update_option_wcpos_fiscal_sequence_' . $refused, $stuck );
+		}
+		$this->assertNotEmpty( $this->parked( $id ) );
+		$this->assertSame( array(), $this->late_sales( $id ) );
+
+		$reopened = $this->reopen( $order );
+		$reopened->set_total( '150.00' );
+		$reopened->save();
+		$extra = $this->cash_in( $order, $a, '20.00' );
+		$this->assertIsArray( $extra );
+		$this->assertNull( Completion_History::of( wc_get_order( $id ) )->standing() );
+
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+		$late = $this->late_sales( $id );
+		$this->assertCount( 1, $late );
+		$this->assertSame( array( $counted['id'] ), array_column( $late[0]['payload']['tender_rows'], 'id' ) );
+		$this->assertSame( '100.0000', $late[0]['payload']['expected_delta']['cash'] );
+		$this->assertSame( $this->sales( $id )[0]['id'], $late[0]['corrects_record_id'] );
+		$this->assertSame( array(), $this->parked( $id ) );
+
+		$voided = Ledger::instance()->void( wc_get_order( $id ), $extra['id'], 'Changed mind' );
+		$this->assertSame( 'voided', $voided['status'] );
+		$last = $this->cash_in( $order, $a, '50.00' );
+		$this->assertCount( 2, Completion_History::of( wc_get_order( $id ) )->entries() );
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+
+		$late = $this->late_sales( $id );
+		$this->assertCount( 2, $late );
+		$this->assertSame( array( $closure['id'], $closure['id'] ), array_column( $late, 'closure_id' ) );
+		$expected = array( $counted['id'], $last['id'] );
+		$actual   = array_column( array_merge( $late[0]['payload']['tender_rows'], $late[1]['payload']['tender_rows'] ), 'id' );
+		sort( $expected );
+		sort( $actual );
+		$this->assertSame( $expected, $actual );
+		$this->assertNotContains( $extra['id'], $actual );
+
+		$cash = 0.0;
+		foreach ( ( new Closure_Store() )->corrections_for( $closure['id'] ) as $correction ) {
+			$cash += (float) ( $correction['figures']['expected_delta']['cash'] ?? 0 );
+		}
+		$this->assertSame( 150.0, $cash );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** Provides the record types refused during sale completion. */
+	public static function provide_refused_records(): array {
+		return array(
+			'late sale refused' => array( 'late_sale' ),
+			'sale refused'      => array( 'sale' ),
+		);
+	}
+
 	/** Only the initial refusal notes the order and signals a failure. */
 	public function test_a_late_sale_the_sweep_fails_to_write_stays_parked_without_a_note(): void {
 		$a       = $this->closure_session();
