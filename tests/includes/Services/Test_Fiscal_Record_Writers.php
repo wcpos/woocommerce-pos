@@ -1500,6 +1500,27 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $this->tea_facts(), $this->late_sales( $second->get_id() )[0]['payload']['sale_facts'] );
 	}
 
+	/** An uppercase order UUID matches a lowercase entry in the till's counted sales. */
+	public function test_late_sale_facts_uppercase_order_uuid_matches_a_lowercase_entry(): void {
+		// Arrange.
+		$session = $this->closure_session();
+		$order   = $this->sale_for_facts( $session );
+		$entry   = $this->counted( $order, 1 );
+		$upper   = strtoupper( $entry['order_uuid'] );
+		$order->update_meta_data( Pos_Uuid::META_KEY, $upper );
+		$order->save();
+		$this->close_counting( $session, array( $entry ) );
+
+		// Act.
+		$this->cash_in( $order, $session, '1.09' );
+
+		// Assert.
+		$this->assertSame( $upper, wc_get_order( $order->get_id() )->get_meta( Pos_Uuid::META_KEY ) );
+		$late = $this->late_sales( $order->get_id() );
+		$this->assertSame( 1, count( $late ) );
+		$this->assertArrayNotHasKey( 'sale_facts', $late[0]['payload'] );
+	}
+
 	/** A completion without its own session corrects only the money taken. */
 	public function test_late_sale_facts_completion_without_its_own_session_writes_money_only(): void {
 		// Arrange.
