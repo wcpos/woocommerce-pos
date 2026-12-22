@@ -140,6 +140,30 @@ class Test_Rest_Dispatch_Refused_Create_Draft extends Sync_REST_Store_Test_Case 
 		$this->assertSame( $before, self::order_ids() );
 	}
 
+	/** A refusal naming an order this request did not create removes nothing. */
+	public function test_refusal_naming_another_order_leaves_that_order_alone(): void {
+		$other = wc_create_order();
+		$other->set_status( 'checkout-draft' );
+		$other->save();
+		$rename = static function ( $response ) use ( $other ) {
+			if ( is_wp_error( $response ) && isset( $response->get_error_data()['new_draft_order_id'] ) ) {
+				$response->add_data( array_merge( $response->get_error_data(), array( 'new_draft_order_id' => $other->get_id() ) ) );
+			}
+			return $response;
+		};
+		add_filter( 'rest_request_after_callbacks', $rename );
+
+		try {
+			$response = $this->push( 'create', $this->sale( array( 'refused-expired' ) ) );
+		} finally {
+			remove_filter( 'rest_request_after_callbacks', $rename );
+		}
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( $other->get_id(), (int) $response->get_data()['data']['new_draft_order_id'] );
+		$this->assertSame( 'checkout-draft', wc_get_order( $other->get_id() )->get_status() );
+	}
+
 	/** The draft carried the till's uuid, so the retry used to be answered with the draft itself. */
 	public function test_retry_after_a_refused_create_is_a_first_attempt(): void {
 		$refused = $this->push( 'create', $this->sale( array( 'refused-expired' ) ) );
