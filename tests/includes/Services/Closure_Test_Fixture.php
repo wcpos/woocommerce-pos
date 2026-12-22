@@ -164,6 +164,7 @@ trait Closure_Test_Fixture {
 	}
 
 	/** Seed captured sales, refund forms and excluded rows.
+	 * The order is paid but has no completion history.
 	 *
 	 * @param array $session Session row.
 	 */
@@ -173,6 +174,7 @@ trait Closure_Test_Fixture {
 		$order->set_total( '1000' );
 		$order->update_meta_data( '_wcpos_session', $session['id'] );
 		$order->update_meta_data( '_wcpos_register', $session['register_id'] );
+		$order->set_date_paid( time() );
 		$order->save();
 		$base = array(
 			'method_id' => 'pos_cash',

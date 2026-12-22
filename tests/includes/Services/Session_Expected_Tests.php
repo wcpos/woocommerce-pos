@@ -142,6 +142,8 @@ trait Session_Expected_Tests {
 					)
 				);
 				Ledger_Seed::rows( $order, $rows, false );
+				$order->set_date_paid( time() );
+				$order->save();
 			}
 			$this->assertSame(
 				array(
