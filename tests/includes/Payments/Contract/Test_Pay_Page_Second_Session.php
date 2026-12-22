@@ -1,0 +1,555 @@
+<?php
+/**
+ * A sale part paid in one register session and finished on the pay page in the next (wcpos/monorepo#4259).
+ *
+ * @package WCPOS\WooCommercePOS\Tests\Payments\Contract
+ */
+
+namespace WCPOS\WooCommercePOS\Tests\Payments\Contract;
+
+use WCPOS\WooCommercePOS\Payments\Contract\Abstract_Capture_Mode_Handler;
+use WCPOS\WooCommercePOS\Payments\Contract\Capture_Mode_Registry;
+use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
+use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Services\Closure_Store;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
+use WCPOS\WooCommercePOS\Services\Session_Figures;
+use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
+use WCPOS\WooCommercePOS\Tests\Helpers\Money_Route_Envelope;
+use WCPOS\WooCommercePOS\Tests\Services\Closure_Test_Fixture;
+
+/**
+ * Session 1 takes 0.50 of 1.09 in cash and closes; the 0.59 is taken in session 2.
+ *
+ * Pro ships the `server` and `device` modes. Here a test gateway declares the mode and a test handler
+ * stands in for the provider, so these tests cover Free's side only.
+ */
+class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
+	use Closure_Test_Fixture {
+		tearDown as private closure_tear_down;
+	}
+	use Money_Route_Envelope;
+
+	private const GATEWAY = 'wcpos_second_session_test';
+
+	/**
+	 * Capture mode the test gateway declares; `webview` is what an ordinary gateway resolves to.
+	 *
+	 * @var string
+	 */
+	private $mode = 'webview';
+
+	/**
+	 * Orders whose fiscal records need cleanup.
+	 *
+	 * @var int[]
+	 */
+	private $order_ids = array();
+
+	/** Enable the test gateway before the REST routes are registered. */
+	public function setUp(): void {
+		add_filter( 'woocommerce_payment_gateways', array( $this, 'gateways' ) );
+		add_filter( 'wcpos_payment_method_capture_mode', array( $this, 'mode' ), 10, 2 );
+		add_filter( 'option_woocommerce_pos_settings_payment_gateways', array( $this, 'keep_fixture_enabled' ), 20 );
+		update_option(
+			'woocommerce_pos_settings_payment_gateways',
+			array(
+				'default_gateway' => 'pos_cash',
+				'gateways'        => array(
+					'pos_cash'    => array( 'enabled' => true ),
+					self::GATEWAY => array( 'enabled' => true ),
+				),
+			)
+		);
+		parent::setUp();
+		\WC_Payment_Gateways::instance()->init();
+		wc_clear_notices();
+		Second_Session_Test_Gateway::$calls = 0;
+	}
+
+	/** Remove the gateway and its handler, then clean up the committed closure fixtures. */
+	public function tearDown(): void {
+		remove_filter( 'woocommerce_payment_gateways', array( $this, 'gateways' ) );
+		remove_filter( 'wcpos_payment_method_capture_mode', array( $this, 'mode' ), 10 );
+		remove_filter( 'option_woocommerce_pos_settings_payment_gateways', array( $this, 'keep_fixture_enabled' ), 20 );
+		delete_option( 'woocommerce_pos_settings_payment_gateways' );
+		\WC_Payment_Gateways::instance()->init();
+		wc_clear_notices();
+		$instance = new \ReflectionProperty( Capture_Mode_Registry::class, 'instance' );
+		wcpos_tests_reflection_access( $instance );
+		$instance->setValue( null, null );
+		$this->closure_tear_down();
+
+		global $wpdb;
+		foreach ( $this->order_ids as $id ) {
+			$wpdb->delete( ( new Fiscal_Record_Store() )->table_name(), array( 'order_id' => $id ) );
+		}
+		$wpdb->query( 'COMMIT' );
+	}
+
+	/**
+	 * Register the test gateway.
+	 *
+	 * @param array $gateways WooCommerce gateways.
+	 */
+	public function gateways( array $gateways ): array {
+		return array_merge( $gateways, array( Second_Session_Test_Gateway::class ) );
+	}
+
+	/**
+	 * Declare the test gateway's capture mode.
+	 *
+	 * @param string              $mode    Capture mode.
+	 * @param \WC_Payment_Gateway $gateway Gateway.
+	 */
+	public function mode( $mode, $gateway ): string {
+		return self::GATEWAY === $gateway->id ? $this->mode : $mode;
+	}
+
+	/**
+	 * Re-enable the test gateway after Free's settings filter runs.
+	 *
+	 * @param mixed $options Gateway settings.
+	 * @return mixed
+	 */
+	public function keep_fixture_enabled( $options ) {
+		if ( isset( $options['gateways'][ self::GATEWAY ] ) ) {
+			$options['gateways'][ self::GATEWAY ]['enabled'] = true;
+		}
+		return $options;
+	}
+
+	/** An ordinary gateway is refused with nothing changed, and cash then finishes the sale in session 2. */
+	public function test_ordinary_gateway_is_refused_and_cash_completes_the_sale_in_the_second_session(): void {
+		// Arrange.
+		list( $order, $first, $second ) = $this->part_paid_order();
+		$part_paid                      = $this->facts( $order, $first, $second );
+
+		// Act.
+		$this->pay_on_pay_page( $order, $second );
+		$errors = array_column( wc_get_notices( 'error' ), 'notice' );
+
+		// Assert. Refused before the gateway is asked, and nothing moved.
+		$this->assertSame(
+			array(
+				'This sale has a payment recorded at the till. Finish it at the till.',
+				'Invalid payment method.', // WooCommerce's own: the gateway is not on this order's list.
+			),
+			$errors
+		);
+		$this->assertSame( 0, Second_Session_Test_Gateway::$calls );
+		$this->assertSame( $part_paid, $this->facts( $order, $first, $second ) );
+		$this->assertSame(
+			array(
+				'status'     => 'pos-partial',
+				'rows'       => array( array( 'pos_cash', '0.50', 'captured', 'session 1' ) ),
+				'completion' => null,
+				'session 1'  => $this->figures_of( array( 'cash' => '0.5000' ), array( 'cash' => '100.5000' ), false ),
+				'session 2'  => $this->figures_of( array(), array( 'cash' => '100.0000' ), false ),
+			),
+			$part_paid
+		);
+
+		// Act. The till takes the rest in cash.
+		$response = $this->command(
+			$order,
+			'',
+			array(
+				'payment'    => array(
+					'id'          => wp_generate_uuid4(),
+					'method_id'   => 'pos_cash',
+					'amount'      => '0.59',
+					'register_id' => $second['register_id'],
+					'session_id'  => $second['id'],
+				),
+				'provenance' => array(
+					'register_id' => $second['register_id'],
+					'session_id'  => $second['id'],
+				),
+			)
+		);
+
+		// Assert.
+		$this->assertContains( $response->get_status(), array( 200, 201 ), (string) wp_json_encode( $response->get_data() ) );
+		$this->assertSame( $this->completed_in_second_session( 'pos_cash', 'cash' ), $this->facts( $order, $first, $second ) );
+	}
+
+	/** Modes whose gateway may take the balance on the pay page. */
+	public static function balance_modes(): array {
+		return array(
+			'server' => array( 'server' ),
+			'device' => array( 'device' ),
+		);
+	}
+
+	/**
+	 * The pay form's gateway takes the balance and marks the sale paid through WooCommerce.
+	 *
+	 * @dataProvider balance_modes
+	 *
+	 * @param string $mode Capture mode.
+	 */
+	public function test_pay_form_balance_belongs_to_the_second_session( string $mode ): void {
+		// Arrange.
+		$this->use_mode( $mode );
+		list( $order, $first, $second ) = $this->part_paid_order();
+
+		// Act.
+		$this->pay_on_pay_page( $order, $second );
+
+		// Assert.
+		$this->assertSame( array(), wc_get_notices( 'error' ) );
+		$this->assertSame( 1, Second_Session_Test_Gateway::$calls );
+		$this->assertSame( $this->completed_in_second_session( self::GATEWAY, self::GATEWAY ), $this->facts( $order, $first, $second ) );
+	}
+
+	/** How the provider settles the payment, and whether the order names the session that opened it. */
+	public static function panel_payments(): array {
+		return array(
+			'captured on the status poll'                   => array( 'captured', true ),
+			'authorized, then captured'                     => array( 'authorized', true ),
+			'captured on the status poll, no till on order' => array( 'captured', false ),
+		);
+	}
+
+	/**
+	 * Pro's pay page panel sends the link's register and session on the payment, and no provenance
+	 * (woocommerce-pos-pro assets/js/order-pay-panel.js).
+	 *
+	 * @dataProvider panel_payments
+	 *
+	 * @param string $poll    Status the provider answers the poll with.
+	 * @param bool   $stamped Whether the order carries session 1's till meta.
+	 */
+	public function test_pay_page_panel_balance_belongs_to_the_second_session( string $poll, bool $stamped ): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		Second_Session_Test_Handler::$poll = $poll;
+		list( $order, $first, $second )    = $this->part_paid_order( $stamped );
+		$id                                = wp_generate_uuid4();
+
+		// Act.
+		$intent = $this->command(
+			$order,
+			'/' . $id . '/intent',
+			array(
+				'payment' => array(
+					'id'            => $id,
+					'method_id'     => self::GATEWAY,
+					'amount'        => '0.59',
+					'register_id'   => $second['register_id'],
+					'session_id'    => $second['id'],
+					'currency'      => $order->get_currency(),
+					'source'        => 'webview',
+					'capture_mode'  => 'server',
+					'provider_refs' => array( 'reader' => 'reader-1' ),
+				),
+				'context' => array( 'reader' => 'reader-1' ),
+			)
+		);
+		$this->assertSame( 200, $intent->get_status(), (string) wp_json_encode( $intent->get_data() ) );
+		$status = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/orders/' . $order->get_id() . '/payments/' . $id . '/status' ) );
+		$this->assertSame( 200, $status->get_status(), (string) wp_json_encode( $status->get_data() ) );
+		if ( 'authorized' === $poll ) {
+			$capture = $this->command( $order, '/' . $id . '/capture', array( 'context' => array() ) );
+			$this->assertSame( 200, $capture->get_status(), (string) wp_json_encode( $capture->get_data() ) );
+		}
+
+		// Assert.
+		$this->assertSame( $this->completed_in_second_session( self::GATEWAY, self::GATEWAY ), $this->facts( $order, $first, $second ) );
+	}
+
+	/**
+	 * Declare the gateway's mode and register the handler Pro would.
+	 *
+	 * @param string $mode Capture mode.
+	 */
+	private function use_mode( string $mode ): void {
+		$this->mode = $mode;
+		Capture_Mode_Registry::instance()->register( $mode, Second_Session_Test_Handler::class );
+	}
+
+	/**
+	 * A 1.09 sale (0.10 tax, one item) opened in session 1 with 0.50 cash taken there; session 1 is closed.
+	 *
+	 * @param bool $stamped Whether the order carries session 1's till meta, as a till's order does.
+	 * @return array Order, session 1, session 2.
+	 */
+	private function part_paid_order( bool $stamped = true ): array {
+		$first = $this->closure_session();
+		$order = wc_create_order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->set_status( 'pos-open' );
+		$item = new \WC_Order_Item_Product();
+		$item->set_name( 'Split payment item' );
+		$item->set_quantity( 1 );
+		$item->set_subtotal( '0.99' );
+		$item->set_total( '0.99' );
+		$item->set_taxes(
+			array(
+				'subtotal' => array( 1 => '0.10' ),
+				'total'    => array( 1 => '0.10' ),
+			)
+		);
+		$order->add_item( $item );
+		$tax = new \WC_Order_Item_Tax();
+		$tax->set_rate_id( 1 );
+		$tax->set_label( 'VAT 10%' );
+		$tax->set_rate_percent( '10' );
+		$tax->set_tax_total( '0.10' );
+		$order->add_item( $tax );
+		$order->set_cart_tax( '0.10' );
+		$order->set_total( '1.09' );
+		if ( $stamped ) {
+			$order->update_meta_data( '_wcpos_register', $first['register_id'] );
+			$order->update_meta_data( '_wcpos_session', $first['id'] );
+		}
+		$order->save();
+		$this->order_ids[] = $order->get_id();
+
+		$row = Ledger::instance()->record(
+			$order,
+			array(
+				'id'          => wp_generate_uuid4(),
+				'method_id'   => 'pos_cash',
+				'amount'      => '0.50',
+				'register_id' => $first['register_id'],
+				'session_id'  => $first['id'],
+			)
+		);
+		$this->assertIsArray( $row );
+
+		$fields = $this->closure_fields( $first );
+		unset( $fields['period_sales_total'], $fields['period_refunds_total'], $fields['perpetual_sales_total'], $fields['perpetual_refunds_total'] );
+		$closure = ( new Closure_Store() )->create( $fields );
+		$this->assertIsArray( $closure );
+		$this->assertSame( '0.5000', $closure['period_sales_total'] );
+
+		return array( wc_get_order( $order->get_id() ), $first, $this->closure_session( null, 'open' ) );
+	}
+
+	/**
+	 * POST WooCommerce's pay form at the link the till opens in session 2.
+	 *
+	 * @param \WC_Order $order  Order.
+	 * @param array     $second Session the till is in.
+	 */
+	private function pay_on_pay_page( \WC_Order $order, array $second ): void {
+		$user       = get_current_user_id();
+		$query_vars = $GLOBALS['wp']->query_vars;
+		$get        = $_GET;
+		$post       = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test fixture; the form carries its nonce.
+		$request    = $_REQUEST;
+		$level      = ob_get_level();
+		wp_set_current_user( $order->get_customer_id() );
+		$GLOBALS['wp']->query_vars['wcpos']     = 1;
+		$GLOBALS['wp']->query_vars['order-pay'] = $order->get_id();
+		$link                                   = array(
+			'pay_for_order'  => 'true',
+			'key'            => $order->get_order_key(),
+			'wcpos_register' => $second['register_id'],
+			'wcpos_session'  => $second['id'],
+		);
+		$form                                   = array(
+			'woocommerce_pay'       => '1',
+			'payment_method'        => self::GATEWAY,
+			'woocommerce-pay-nonce' => wp_create_nonce( 'woocommerce-pay' ),
+		);
+		$_GET                                   = array_merge( $_GET, $link );
+		$_POST                                  = array_merge( $_POST, $form ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test fixture; the form carries its nonce.
+		$_REQUEST                               = array_merge( $_REQUEST, $link, $form );
+
+		try {
+			\WC_Form_Handler::pay_action();
+			Ledger::flush_all(); // Production's shutdown: the deferred row and completion are written here.
+		} finally {
+			while ( ob_get_level() > $level ) {
+				ob_end_clean();
+			}
+			$GLOBALS['wp']->query_vars = $query_vars;
+			$_GET                      = $get;
+			$_POST                     = $post;
+			$_REQUEST                  = $request;
+			wp_set_current_user( $user );
+		}
+	}
+
+	/**
+	 * POST a money command under the order's payments route.
+	 *
+	 * @param \WC_Order $order Order.
+	 * @param string    $path  Path below `/payments`.
+	 * @param array     $body  Command body.
+	 */
+	private function command( \WC_Order $order, string $path, array $body ): \WP_REST_Response {
+		$request = $this->wp_rest_post_request( '/wcpos/v2/orders/' . $order->get_id() . '/payments' . $path );
+		$request->set_body_params( $this->envelope( $order, $body ) );
+		return $this->server->dispatch( $request );
+	}
+
+	/**
+	 * What the order and both sessions hold, with session ids named.
+	 *
+	 * @param \WC_Order $order  Order.
+	 * @param array     $first  Session 1.
+	 * @param array     $second Session 2.
+	 */
+	private function facts( \WC_Order $order, array $first, array $second ): array {
+		$stored = wc_get_order( $order->get_id() );
+		$names  = array(
+			$first['id']  => 'session 1',
+			$second['id'] => 'session 2',
+		);
+		$latest = Completion_History::of( $stored )->latest();
+		return array(
+			'status'     => $stored->get_status(),
+			'rows'       => array_map(
+				static fn( $row ) => array( $row['method_id'], $row['amount'], $row['status'], $names[ $row['session_id'] ] ?? $row['session_id'] ),
+				Ledger::instance()->read( $stored )
+			),
+			'completion' => null === $latest ? null : ( $names[ $latest['session'] ] ?? $latest['session'] ),
+			'session 1'  => $this->figures( $first ),
+			'session 2'  => $this->figures( $second ),
+		);
+	}
+
+	/**
+	 * A session's figures.
+	 *
+	 * @param array $session Session row.
+	 */
+	private function figures( array $session ): array {
+		$figures = Session_Figures::for_session( $session );
+		return array(
+			'takings'  => array_map( static fn( $method ) => $method['sales'], $figures->payment_methods() ),
+			'expected' => $figures->expected(),
+			'tax'      => array_column( $figures->tax_rates(), 'tax' ),
+			'items'    => $figures->items_sold(),
+			'sales'    => $figures->sales_count(),
+		);
+	}
+
+	/**
+	 * Expected figures; the tax, the item and the sale go together.
+	 *
+	 * @param array $takings  Sales by payment method.
+	 * @param array $expected Expected balances; each drawer starts with a float of 100.
+	 * @param bool  $sale     Whether the session completed the sale.
+	 */
+	private function figures_of( array $takings, array $expected, bool $sale ): array {
+		return array(
+			'takings'  => $takings,
+			'expected' => $expected,
+			'tax'      => $sale ? array( '0.1000' ) : array(),
+			'items'    => $sale ? '1' : '0',
+			'sales'    => $sale ? 1 : 0,
+		);
+	}
+
+	/**
+	 * Session 1 keeps its 0.50; session 2 has the 0.59 and the sale.
+	 *
+	 * @param string $method_id Method that took the 0.59.
+	 * @param string $key       Its key in the figures.
+	 */
+	private function completed_in_second_session( string $method_id, string $key ): array {
+		return array(
+			'status'     => 'completed',
+			'rows'       => array(
+				array( 'pos_cash', '0.50', 'captured', 'session 1' ),
+				array( $method_id, '0.59', 'captured', 'session 2' ),
+			),
+			'completion' => 'session 2',
+			'session 1'  => $this->figures_of( array( 'cash' => '0.5000' ), array( 'cash' => '100.5000' ), false ),
+			'session 2'  => $this->figures_of(
+				array( $key => '0.5900' ),
+				'cash' === $key ? array( 'cash' => '100.5900' ) : array(
+					'cash' => '100.0000',
+					$key   => '0.5900',
+				),
+				true
+			),
+		);
+	}
+}
+
+// phpcs:disable Generic.Files.OneObjectStructurePerFile.MultipleFound -- The fixtures stay with their tests.
+
+/** A gateway that charges on the pay form and marks the order paid through WooCommerce. */
+class Second_Session_Test_Gateway extends \WC_Payment_Gateway {
+	/**
+	 * Calls to process_payment().
+	 *
+	 * @var int
+	 */
+	public static $calls = 0;
+
+	/** Register the gateway. */
+	public function __construct() {
+		$this->description  = '';
+		$this->id           = 'wcpos_second_session_test';
+		$this->method_title = 'Second session';
+		$this->title        = 'Second session';
+		$this->enabled      = 'yes';
+	}
+
+	/**
+	 * Take payment through WooCommerce.
+	 *
+	 * @param int $order_id Order ID.
+	 */
+	public function process_payment( $order_id ) {
+		++self::$calls;
+		wc_get_order( $order_id )->payment_complete( 'second-session-transaction' );
+		return array( 'result' => 'failure' ); // WooCommerce's success branch redirects and exits.
+	}
+}
+
+/** Stands in for Pro's server and device handlers. */
+class Second_Session_Test_Handler extends Abstract_Capture_Mode_Handler {
+	/**
+	 * Status the provider answers a poll with.
+	 *
+	 * @var string
+	 */
+	public static $poll = 'captured';
+
+	/**
+	 * Describe only the pay page flag.
+	 *
+	 * @param \WC_Payment_Gateway $gateway Gateway.
+	 */
+	public function describe( \WC_Payment_Gateway $gateway ): array {
+		return array( 'capture' => array( 'webview_available' => true ) );
+	}
+
+	/**
+	 * Leave the payment pending at the reader.
+	 *
+	 * @param array $row     Payment row.
+	 * @param array $context Provider context.
+	 */
+	public function intent( array $row, array $context ) {
+		return $row;
+	}
+
+	/**
+	 * Answer the poll.
+	 *
+	 * @param array $row Payment row.
+	 */
+	public function status( array $row ) {
+		return array( 'status' => self::$poll );
+	}
+
+	/**
+	 * Confirm the capture.
+	 *
+	 * @param array $row     Payment row.
+	 * @param array $context Provider context.
+	 */
+	public function capture( array $row, array $context ) {
+		return array( 'status' => 'captured' );
+	}
+}
+// phpcs:enable Generic.Files.OneObjectStructurePerFile.MultipleFound
