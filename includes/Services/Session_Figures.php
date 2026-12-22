@@ -561,16 +561,19 @@ final class Session_Figures {
 					continue;
 				}
 				$history = Completion_History::of( $order );
-				// Sale facts belong to the latest completion. Without history, a completed order is one sale
-				// in the session of its last captured payment.
+				// Sale facts belong to the latest completion that names a session. Without history, a completed
+				// order is one sale in the session of its last captured payment.
 				if ( $history->is_empty() ) {
 					$completed = self::completed( $order, $amounts );
 					$session_id = $completed ? ( $last['session_id'] ?? null ) : null;
 					$counted = (string) $session['id'] === $session_id ? 1 : 0;
 				} else {
 					$counted = $history->in_session( (string) $session['id'] );
-					$completion = $history->latest();
-					$session_id = $completion['session'] ?? null;
+					// A completion without a session takes the sale from none: the last one that names a session keeps it.
+					$session_id = null;
+					foreach ( $history->entries() as $entry ) {
+						$session_id = $entry['session'] ?? $session_id;
+					}
 				}
 				$facts['sales_count'] += $counted;
 				if ( $counted > 0 ) {
