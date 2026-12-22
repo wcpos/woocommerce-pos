@@ -858,6 +858,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $b['register_id'], $late[0]['register_id'] );
 		$this->assertSame( $b['id'], $late[0]['session_id'] );
 		$this->assertNull( $late[0]['device_time'] );
+		$this->assertNull( $late[0]['device_tz'] );
 		$this->assertSame( $this->sales( $order->get_id() )[0]['id'], $late[0]['corrects_record_id'] );
 		$this->assertSame( '100.0000', $late[0]['payload']['expected_delta']['cash'] );
 		$corrections = $closures->corrections_for( $closure['id'] );

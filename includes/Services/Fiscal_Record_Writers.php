@@ -729,7 +729,8 @@ final class Fiscal_Record_Writers {
 				$delta = Session_Figures::tender_totals( $rows );
 				// Where and when the completion took the money, as the sale row says (the order's write-once
 				// tuple only where the entry names nothing).
-				$provenance = $this->store->provenance_from_order( $order );
+				$till       = $this->store->provenance_from_order( $order );
+				$provenance = $till;
 				foreach ( array(
 					'register_id' => 'register',
 					'session_id'  => 'session',
@@ -737,6 +738,11 @@ final class Fiscal_Record_Writers {
 					'device_tz'   => 'sale_tz',
 				) as $column => $field ) {
 					$provenance[ $column ] = $completion[ $field ] ?? $provenance[ $column ];
+				}
+				if ( $provenance['register_id'] !== $till['register_id'] || $provenance['session_id'] !== $till['session_id'] ) {
+					// The order's clock belongs to the till that opened it.
+					$provenance['device_time'] = $completion['sale_time'] ?? null;
+					$provenance['device_tz']   = $completion['sale_tz'] ?? null;
 				}
 				if ( ! $own ) {
 					// The completion's clock cannot date a payment taken in another session.
