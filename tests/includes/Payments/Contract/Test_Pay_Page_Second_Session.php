@@ -461,6 +461,139 @@ class Test_Pay_Page_Second_Session extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array( '0.50', '0.59' ), array_column( $rows, 'amount' ) );
 	}
 
+	/** A fully covered sale has no balance to record. */
+	public function test_pay_form_records_nothing_when_the_ledger_already_covers_the_sale(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+		$captured                       = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => self::GATEWAY,
+			'kind'         => 'card',
+			'capture_mode' => 'server',
+			'source'       => 'webview',
+			'amount'       => '0.59',
+			'currency'     => $order->get_currency(),
+			'status'       => 'captured',
+			'register_id'  => $second['register_id'],
+			'session_id'   => $second['id'],
+		);
+		Ledger_Seed::rows( $order, array( $captured ), false );
+
+		// Act.
+		$this->pay_on_pay_page( $order, $second );
+
+		// Assert.
+		$this->assertSame( array( '0.50', '0.59' ), array_column( Ledger::instance()->read( wc_get_order( $order->get_id() ) ), 'amount' ) );
+	}
+
+	/** A voided payment leaves the balance due in the second session. */
+	public function test_pay_form_balance_is_recorded_next_to_a_voided_payment(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+		$voided                         = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => self::GATEWAY,
+			'kind'         => 'card',
+			'capture_mode' => 'server',
+			'source'       => 'webview',
+			'amount'       => '0.59',
+			'currency'     => $order->get_currency(),
+			'status'       => 'voided',
+			'register_id'  => $second['register_id'],
+			'session_id'   => $second['id'],
+		);
+		Ledger_Seed::rows( $order, array( $voided ), false );
+
+		// Act.
+		$this->pay_on_pay_page( $order, $second );
+		$rows = Ledger::instance()->read( wc_get_order( $order->get_id() ) );
+
+		// Assert.
+		$this->assertSame( array( 'captured', 'voided', 'captured' ), array_column( $rows, 'status' ) );
+		$this->assertSame( array( '0.50', '0.59', '0.59' ), array_column( $rows, 'amount' ) );
+		$this->assertSame( $second['id'], $rows[2]['session_id'] );
+	}
+
+	/** A payment recorded while the pay form builds its row counts once. */
+	public function test_pay_form_records_nothing_when_the_payment_lands_in_the_ledger_while_the_row_is_built(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+		$captured                       = array(
+			'id'           => wp_generate_uuid4(),
+			'method_id'    => self::GATEWAY,
+			'kind'         => 'card',
+			'capture_mode' => 'server',
+			'source'       => 'webview',
+			'amount'       => '0.59',
+			'currency'     => $order->get_currency(),
+			'status'       => 'captured',
+			'register_id'  => $second['register_id'],
+			'session_id'   => $second['id'],
+		);
+		$reads                          = 0;
+		$seeded                         = 0;
+		$seed                           = static function ( $total, $paying ) use ( $order, $captured, &$reads, &$seeded ) {
+			if ( $seeded || $paying->get_id() !== $order->get_id() ) {
+				return $total;
+			}
+			foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS ) as $frame ) {
+				if ( 'mint' === ( $frame['function'] ?? '' ) && 2 === ++$reads ) {
+					++$seeded;
+					Ledger_Seed::rows( wc_get_order( $order->get_id() ), array( $captured ), false );
+					break;
+				}
+			}
+			return $total;
+		};
+		add_filter( 'woocommerce_order_get_total', $seed, 10, 2 );
+		try {
+			// Act.
+			$this->pay_on_pay_page( $order, $second );
+		} finally {
+			remove_filter( 'woocommerce_order_get_total', $seed, 10 );
+		}
+
+		// Assert.
+		$this->assertSame( 1, $seeded );
+		$this->assertSame( array( '0.50', '0.59' ), array_column( Ledger::instance()->read( wc_get_order( $order->get_id() ) ), 'amount' ) );
+	}
+
+	/** The pay form's till and balance apply only to the order being paid. */
+	public function test_another_order_completed_while_the_pay_form_is_open_keeps_its_own_till_and_total(): void {
+		// Arrange.
+		$this->use_mode( 'server' );
+		list( $order, $first, $second ) = $this->part_paid_order();
+		$other                          = wc_create_order();
+		$other->set_created_via( 'woocommerce-pos' );
+		$other->set_status( 'pos-open' );
+		$other->set_total( '5.00' );
+		$other->set_payment_method( self::GATEWAY );
+		$other->update_meta_data( '_wcpos_register', $first['register_id'] );
+		$other->update_meta_data( '_wcpos_session', $first['id'] );
+		$other->save();
+		$this->order_ids[]                 = $other->get_id();
+		Second_Session_Test_Gateway::$also = static function ( $order_id ) use ( $order, $other ): void {
+			if ( $order->get_id() === $order_id ) {
+				wc_get_order( $other->get_id() )->payment_complete( 'other-transaction' );
+			}
+		};
+
+		// Act.
+		$this->pay_on_pay_page( $order, $second );
+
+		// Assert.
+		$rows = Ledger::instance()->read( wc_get_order( $other->get_id() ) );
+		$this->assertCount( 1, $rows );
+		$this->assertSame(
+			array( '5.00', $first['register_id'], $first['id'] ),
+			array( $rows[0]['amount'], $rows[0]['register_id'], $rows[0]['session_id'] )
+		);
+		$this->assertSame( array( '0.50', '0.59' ), array_column( Ledger::instance()->read( wc_get_order( $order->get_id() ) ), 'amount' ) );
+	}
+
 	/**
 	 * Reopen a paid sale and add 1.00 to its balance.
 	 *
