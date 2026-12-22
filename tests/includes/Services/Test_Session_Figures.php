@@ -462,7 +462,7 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		// Assert.
 		$this->assertSame(
 			array(
-				'transaction_count' => 0,
+				'transaction_count' => 1,
 				'items_sold'        => '2',
 				'discounts'         => array(
 					'count'  => 2,
@@ -496,7 +496,7 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		);
 		$this->assertSame(
 			array(
-				'transaction_count' => -1,
+				'transaction_count' => 0,
 				'items_sold'        => '-0.5',
 				'discounts'         => array(
 					'count'  => -1,

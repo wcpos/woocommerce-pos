@@ -770,7 +770,8 @@ final class Fiscal_Record_Writers {
 	}
 
 	/**
-	 * Count the latest sale once by taking back any earlier figures the till still holds.
+	 * Take back earlier figures so the till holds the latest sale's items, tax and discounts once.
+	 * The sales count stays.
 	 *
 	 * @param WC_Order $order      Source order.
 	 * @param array    $completion Completion entry.
@@ -826,7 +827,7 @@ final class Fiscal_Record_Writers {
 		if ( ! $held && null !== $earlier ) {
 			foreach ( $this->late_sale_records( $order->get_id() ) as $record ) {
 				if ( $closure['id'] === $record['closure_id'] && $earlier['id'] === $record['corrects_record_id']
-					&& 0 <= ( $record['payload']['sale_facts']['transaction_count'] ?? -1 ) ) {
+					&& 0 < ( $record['payload']['sale_facts']['transaction_count'] ?? 0 ) ) {
 					$held = true;
 					break;
 				}

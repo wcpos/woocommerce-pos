@@ -1472,7 +1472,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		if ( $facts[1] ) {
 			$second = $by_sale[ $sales[1]['id'] ];
 			$this->assertSame( array(), $second['tender_rows'] );
-			$this->assertSame( $this->tea_facts_times( 0, 0 ), $second['sale_facts'] );
+			$this->assertSame( $this->tea_facts_times( 0, 1 ), $second['sale_facts'] );
 		}
 	}
 
@@ -1587,7 +1587,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array( $closure_a['id'], $closure_a['id'] ), array_column( $late, 'closure_id' ) );
 		$this->assertSame( array( $sales[0]['id'], $sales[1]['id'] ), array_column( $late, 'corrects_record_id' ) );
 		$this->assertSame( false, array_key_exists( 'sale_facts', $late[0]['payload'] ) );
-		$this->assertSame( $this->tea_facts_times( -1, -1 ), $late[1]['payload']['sale_facts'] );
+		$this->assertSame( $this->tea_facts_times( -1, 0 ), $late[1]['payload']['sale_facts'] );
 	}
 
 	/** The sweep still treats the first completion as counted after a second completion. */
@@ -1623,7 +1623,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 2, count( $sales ) );
 		$this->assertSame( 1, count( $late ) );
 		$this->assertSame( $sales[1]['id'], $late[0]['corrects_record_id'] );
-		$this->assertSame( $this->tea_facts_times( 0, 0 ), $late[0]['payload']['sale_facts'] );
+		$this->assertSame( $this->tea_facts_times( 0, 1 ), $late[0]['payload']['sale_facts'] );
 		$this->assertSame( '1.0900', $late[0]['payload']['expected_delta']['cash'] );
 		$this->assertSame( array(), $this->parked( $id ) );
 	}
@@ -2037,11 +2037,11 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array(), $payload['tender_rows'] );
 		$this->assertSame( array( 'cash' => '0.0000' ), $payload['expected_delta'] );
 		$this->assertSame( array( 'cash' => '0.0000' ), $payload['variance_delta'] );
-		$this->assertSame( $this->tea_facts_times( -1, -1 ), $payload['sale_facts'] );
+		$this->assertSame( $this->tea_facts_times( -1, 0 ), $payload['sale_facts'] );
 		$current = $this->session_facts( $c );
 		$this->assertSame( $this->tea_facts_times( 2, 1 ), $current );
 		$total = $this->facts_together( array( $held, $payload['sale_facts'], $current ) );
-		$this->assertSame( 1, $total['transaction_count'] );
+		$this->assertSame( 2, $total['transaction_count'] );
 		$this->assertSame( '2.0000', $total['items_sold'] );
 		$this->assertSame( '1.9800', $total['tax_rates'][7]['net'] );
 		$this->assertSame( '0.2000', $total['tax_rates'][7]['tax'] );
@@ -2066,7 +2066,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $closure_a, $store->get( $closure_a['id'] ) );
 		$corrections = $store->corrections_for( $closure_a['id'] );
 		$this->assertSame( 1, count( $corrections ) );
-		$this->assertSame( $this->tea_facts_times( -1, -1 ), $corrections[0]['figures']['sale_facts'] );
+		$this->assertSame( $this->tea_facts_times( -1, 0 ), $corrections[0]['figures']['sale_facts'] );
 	}
 
 	/**
@@ -2095,10 +2095,10 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 1, count( $late ) );
 		$this->assertSame( $closure_a['id'], $late[0]['closure_id'] );
 		$correction = $late[0]['payload']['sale_facts'];
-		$this->assertSame( $this->tea_facts_times( $taken_back, -1 ), $correction );
+		$this->assertSame( $this->tea_facts_times( $taken_back, 0 ), $correction );
 		if ( null !== $held ) {
 			$total = $this->facts_together( array( $held, $correction, $this->session_facts( $c ) ) );
-			$this->assertSame( 1, $total['transaction_count'] );
+			$this->assertSame( 2, $total['transaction_count'] );
 			$this->assertSame( '2.0000', $total['items_sold'] );
 			$this->assertSame( '0.2000', $total['tax_rates'][7]['tax'] );
 		}
@@ -2140,7 +2140,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		// Assert.
 		$late = $this->late_sales( $id );
 		$this->assertSame( '1.0900', $late[0]['payload']['expected_delta']['cash'] );
-		$this->assertSame( array( $this->tea_facts_times( $added, 0 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( $added, 1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
 	}
 
 	/** Only an older till needs the extra tea added to its original sale. */
@@ -2168,7 +2168,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->complete_in( $order, $c );
 
 		// Assert.
-		$this->assertSame( array( $this->tea_facts_times( 1, 0 ), $this->tea_facts_times( -2, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( 1, 1 ), $this->tea_facts_times( -2, 0 ) ), $this->facts_on( $id, $closure_a['id'] ) );
 	}
 
 	/** The till takes back only the figures listed under the reopened sale's UUID. */
@@ -2198,7 +2198,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->cash_in( $first, $c, '1.09' );
 
 		// Assert.
-		$this->assertSame( array( $this->tea_facts_times( -2, -1 ) ), $this->facts_on( $first->get_id(), $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( -2, 0 ) ), $this->facts_on( $first->get_id(), $closure_a['id'] ) );
 		$this->assertSame( array(), $this->late_sales( $other->get_id() ) );
 	}
 
@@ -2222,7 +2222,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->cash_in( $order, $c, '1.09' );
 
 		// Assert.
-		$this->assertSame( array( $this->tea_facts_times( -1, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( -1, 0 ) ), $this->facts_on( $id, $closure_a['id'] ) );
 	}
 
 	/** Values that tell the shop nothing about the items counted at close. */
@@ -2284,7 +2284,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->cash_in( $order, $c, '1.09' );
 
 		// Assert.
-		$expected              = $this->tea_facts_times( -2, -1 );
+		$expected              = $this->tea_facts_times( -2, 0 );
 		$expected['discounts'] = array(
 			'count'  => -1,
 			'amount' => '-0.5000',
@@ -2310,7 +2310,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->cash_in( $order, $c, '1.09' );
 
 		// Assert.
-		$expected                         = $this->tea_facts_times( -2, -1 );
+		$expected                         = $this->tea_facts_times( -2, 0 );
 		$expected['tax_rates'][7]['name'] = '';
 		$this->assertSame( array( $expected ), $this->facts_on( $id, $closure_a['id'] ) );
 	}
@@ -2332,7 +2332,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->complete_in( $order, $c );
 
 		// Assert.
-		$this->assertSame( array( $this->tea_facts_times( 0, 0 ), $this->tea_facts_times( -2, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( 0, 1 ), $this->tea_facts_times( -2, 0 ) ), $this->facts_on( $id, $closure_a['id'] ) );
 	}
 
 	/** The till can take back both teas from its closing report even if the first sale record was lost. */
@@ -2354,7 +2354,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->cash_in( $order, $c, '1.09' );
 
 		// Assert.
-		$this->assertSame( array( $this->tea_facts_times( -2, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( -2, 0 ) ), $this->facts_on( $id, $closure_a['id'] ) );
 	}
 
 	/** Completing the same sale at another till leaves one tea in the shop's totals. */
@@ -2375,11 +2375,11 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$late = $this->late_sales( $id );
 		$this->assertSame( 1, count( $late ) );
 		$this->assertSame( $closure_a['id'], $late[0]['closure_id'] );
-		$this->assertSame( $this->tea_facts_times( -1, -1 ), $late[0]['payload']['sale_facts'] );
+		$this->assertSame( $this->tea_facts_times( -1, 0 ), $late[0]['payload']['sale_facts'] );
 		$current = $this->session_facts( $c );
 		$this->assertSame( $this->tea_facts(), $current );
 		$total = $this->facts_together( array( $held, $late[0]['payload']['sale_facts'], $current ) );
-		$this->assertSame( 1, $total['transaction_count'] );
+		$this->assertSame( 2, $total['transaction_count'] );
 		$this->assertSame( '1.0000', $total['items_sold'] );
 		$this->assertSame( '0.9900', $total['tax_rates'][7]['net'] );
 		$this->assertSame( '0.1000', $total['tax_rates'][7]['tax'] );
@@ -2407,11 +2407,11 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		// Assert.
 		$late = $this->late_sales( $id );
 		$this->assertSame( 1, count( $late ) );
-		$this->assertSame( $this->tea_facts_times( -1, -1 ), $late[0]['payload']['sale_facts'] );
+		$this->assertSame( $this->tea_facts_times( -1, 0 ), $late[0]['payload']['sale_facts'] );
 		$this->assertSame( array(), $this->parked( $id ) );
 	}
 
-	/** A sale reported after closing leaves that till's totals just once. */
+	/** The items reported after closing leave that till's totals just once. */
 	public function test_reopened_sale_whose_facts_came_late_is_taken_back_once(): void {
 		// Arrange.
 		$a         = $this->closure_session();
@@ -2425,7 +2425,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->complete_in( $order, $c );
 
 		// Assert.
-		$expected = array( $this->tea_facts(), $this->tea_facts_times( -1, -1 ) );
+		$expected = array( $this->tea_facts(), $this->tea_facts_times( -1, 0 ) );
 		$this->assertSame( $expected, $this->facts_on( $id, $closure_a['id'] ) );
 		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
 		$history = Completion_History::of( wc_get_order( $id ) )->entries();
@@ -2485,7 +2485,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		);
 	}
 
-	/** Only the last of three tills keeps the sale in its totals. */
+	/** Only the last of three tills keeps the items in its totals. */
 	public function test_reopened_sale_over_three_sessions_is_taken_back_once_from_each(): void {
 		// Arrange.
 		$a     = $this->closure_session();
@@ -2504,8 +2504,8 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		// Assert.
 		$facts_a = $this->facts_on( $id, $closure_a['id'] );
 		$facts_b = $this->facts_on( $id, $closure_b['id'] );
-		$this->assertSame( array( $this->tea_facts_times( -1, -1 ) ), $facts_a );
-		$this->assertSame( array( $this->tea_facts_times( -1, -1 ) ), $facts_b );
+		$this->assertSame( array( $this->tea_facts_times( -1, 0 ) ), $facts_a );
+		$this->assertSame( array( $this->tea_facts_times( -1, 0 ) ), $facts_b );
 		$late = $this->late_sales( $id );
 		$this->assertSame( 2, count( $late ) );
 		$by_closure = array_column( $late, 'corrects_record_id', 'closure_id' );
@@ -2513,13 +2513,13 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $sales[1]['id'], $by_closure[ $closure_a['id'] ] );
 		$this->assertSame( $sales[2]['id'], $by_closure[ $closure_b['id'] ] );
 		$total = $this->facts_together( array( $this->tea_facts(), $facts_a[0], $this->tea_facts(), $facts_b[0], $this->session_facts( $c ) ) );
-		$this->assertSame( 1, $total['transaction_count'] );
+		$this->assertSame( 3, $total['transaction_count'] );
 		$this->assertSame( '1.0000', $total['items_sold'] );
 		$this->assertSame( '0.1000', $total['tax_rates'][7]['tax'] );
 	}
 
-	/** The shop counts one sale even when the first till gets its correction last. */
-	public function test_reopened_sale_middle_correction_swept_after_the_third_completion_still_counts_once(): void {
+	/** The shop counts one tea even when the first till gets its correction last. */
+	public function test_reopened_sale_middle_correction_swept_after_the_third_completion_still_holds_the_items_once(): void {
 		// Arrange.
 		$a     = $this->closure_session();
 		$order = $this->sale_for_facts( $a );
@@ -2531,13 +2531,13 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$closure_b = $this->close_counting( $b, array( $this->counted( $order, 1 ) ) );
 		$c         = $this->closure_session();
 		$this->complete_in( $order, $c );
-		$this->assertSame( array( $this->tea_facts_times( -1, -1 ) ), $this->facts_on( $id, $closure_b['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( -1, 0 ) ), $this->facts_on( $id, $closure_b['id'] ) );
 
 		// Act.
 		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
 
 		// Assert.
-		$this->assertSame( array( $this->tea_facts_times( -1, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( -1, 0 ) ), $this->facts_on( $id, $closure_a['id'] ) );
 		$this->assertSame( 2, count( $this->late_sales( $id ) ) );
 		$this->assertSame( array(), $this->parked( $id ) );
 	}
@@ -2565,10 +2565,10 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$late = $this->late_sales( $id );
 		$this->assertSame( 1, count( $late ) );
 		$this->assertSame( $closure_a['id'], $late[0]['closure_id'] );
-		$this->assertSame( $this->tea_facts_times( -1, -1 ), $late[0]['payload']['sale_facts'] );
+		$this->assertSame( $this->tea_facts_times( -1, 0 ), $late[0]['payload']['sale_facts'] );
 	}
 
-	/** The closed till gets one correction for the extra cash and the sale it no longer counts. */
+	/** The closed till gets one correction for the extra cash and the tea it no longer counts. */
 	public function test_reopened_sale_with_a_payment_late_for_the_closed_session_writes_one_record(): void {
 		// Arrange.
 		$a     = $this->closure_session();
@@ -2593,7 +2593,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $leg['id'], $payload['tender_rows'][0]['id'] );
 		$this->assertSame( '0.50', $payload['tender_rows'][0]['amount'] );
 		$this->assertSame( '0.5000', $payload['expected_delta']['cash'] );
-		$this->assertSame( $this->tea_facts_times( -1, -1 ), $payload['sale_facts'] );
+		$this->assertSame( $this->tea_facts_times( -1, 0 ), $payload['sale_facts'] );
 	}
 
 	/** The first till removes the full discount and both taxes, including tax on fees and shipping. */
@@ -2677,7 +2677,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 1, count( $late ) );
 		$facts = $late[0]['payload']['sale_facts'];
 		$total = $this->facts_together( array( $held, $facts ) );
-		$this->assertSame( 0, $total['transaction_count'] );
+		$this->assertSame( 1, $total['transaction_count'] );
 		$this->assertSame( '0.0000', $total['items_sold'] );
 		$this->assertSame(
 			array(
@@ -2693,7 +2693,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		);
 		$this->assertSame( $zero, $total['tax_rates'][1] );
 		$this->assertSame( $zero, $total['tax_rates'][2] );
-		$this->assertSame( -1, $facts['transaction_count'] );
+		$this->assertSame( 0, $facts['transaction_count'] );
 		$this->assertSame( '-5', $facts['items_sold'] );
 		$this->assertSame(
 			array(
@@ -2760,7 +2760,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 	 * @param int        $count    Completions counted at close.
 	 * @param array|null $expected Teas and transactions to add, or null for money only.
 	 */
-	public function test_reopened_sale_twice_in_a_closed_session_sums_to_one_sale( int $count, ?array $expected ): void {
+	public function test_reopened_sale_twice_in_a_closed_session_holds_the_items_once( int $count, ?array $expected ): void {
 		// Arrange.
 		$a     = $this->closure_session();
 		$order = $this->sale_for_facts( $a );
@@ -2789,13 +2789,13 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 	public static function provide_counts_of_two_completions(): array {
 		return array(
 			'count 0' => array( 0, array( 2, 1 ) ),
-			'count 1' => array( 1, array( 1, 0 ) ),
+			'count 1' => array( 1, array( 1, 1 ) ),
 			'count 2' => array( 2, null ),
 		);
 	}
 
 	/** The till still counts one tea when the earlier correction arrives last. */
-	public function test_reopened_sale_twice_in_a_closed_session_sums_to_one_sale_when_swept_out_of_order(): void {
+	public function test_reopened_sale_twice_in_a_closed_session_holds_the_items_once_when_swept_out_of_order(): void {
 		// Arrange.
 		$a     = $this->closure_session();
 		$order = $this->sale_for_facts( $a );
@@ -2810,7 +2810,31 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
 
 		// Assert.
-		$this->assertSame( array( $this->tea_facts(), $this->tea_facts_times( -1, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts(), $this->tea_facts_times( -1, 0 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** When both corrections were refused, only the last completion adds the tea back. */
+	public function test_reopened_sale_two_refused_corrections_swept_together_hold_the_items_once(): void {
+		// Arrange.
+		$a     = $this->closure_session();
+		$order = $this->sale_for_facts( $a );
+		$id    = $order->get_id();
+		$this->cash_in( $order, $a, '1.09' );
+		$closure_a = $this->close_counting( $a, array( $this->counted( $order, 1 ) ) );
+		$this->with_late_sales_refused(
+			function () use ( $order, $a ) {
+				$this->complete_in( $order, $a );
+				$this->complete_in( $order, $a );
+			}
+		);
+		$this->assertSame( array(), $this->late_sales( $id ) );
+
+		// Act.
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+
+		// Assert.
+		$this->assertSame( array( $this->tea_facts_times( -1, 0 ), $this->tea_facts_times( 1, 1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
 		$this->assertSame( array(), $this->parked( $id ) );
 	}
 
@@ -2835,7 +2859,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array(), $this->late_sales( $id ) );
 	}
 
-	/** The sale leaves the first till only when another till claims it. */
+	/** The items leave the first till only when another till claims the sale. */
 	public function test_reopened_sale_skips_a_completion_without_a_session(): void {
 		// Arrange.
 		$a     = $this->closure_session();
@@ -2859,7 +2883,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->complete_in( $order, $c );
 
 		// Assert.
-		$this->assertSame( array( $this->tea_facts_times( -1, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( -1, 0 ) ), $this->facts_on( $id, $closure_a['id'] ) );
 		$this->assertSame( $this->sales( $id )[2]['id'], $this->late_sales( $id )[0]['corrects_record_id'] );
 	}
 
@@ -2907,7 +2931,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 2, count( $this->sales( $id ) ) );
 		$late = $this->late_sales( $id );
 		$this->assertSame( 1, count( $late ) );
-		$this->assertSame( $this->tea_facts_times( -1, -1 ), $late[0]['payload']['sale_facts'] );
+		$this->assertSame( $this->tea_facts_times( -1, 0 ), $late[0]['payload']['sale_facts'] );
 		$this->assertSame( $sales[0]['id'], $late[0]['corrects_record_id'] );
 		$this->assertSame( array(), $this->parked( $id ) );
 	}
@@ -2955,7 +2979,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
 
 		// Assert.
-		$expected = array( $this->tea_facts(), $this->tea_facts_times( -1, -1 ) );
+		$expected = array( $this->tea_facts(), $this->tea_facts_times( -1, 0 ) );
 		$this->assertSame( $expected, $this->facts_on( $id, $closure_a['id'] ) );
 		$history = Completion_History::of( wc_get_order( $id ) )->entries();
 		Fiscal_Record_Writers::instance()->record_sale( wc_get_order( $id ), $history[2] );
@@ -2964,7 +2988,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array(), $this->parked( $id ) );
 	}
 
-	/** The closed till keeps one sale until another till completes it a third time. */
+	/** The closed till keeps one tea until another till completes the sale a third time. */
 	public function test_reopened_sale_twice_in_a_closed_session_leaves_it_for_a_third(): void {
 		// Arrange.
 		$a     = $this->closure_session();
@@ -2979,7 +3003,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->complete_in( $order, $c );
 
 		// Assert.
-		$this->assertSame( array( $this->tea_facts_times( 0, 0 ), $this->tea_facts_times( -1, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( 0, 1 ), $this->tea_facts_times( -1, 0 ) ), $this->facts_on( $id, $closure_a['id'] ) );
 	}
 
 	/** The closed till gets only the extra cash when the first sale record is lost. */
@@ -3009,7 +3033,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array(), $this->parked( $id ) );
 	}
 
-	/** A till that listed the sale twice removes it only once when it moves elsewhere. */
+	/** A till that listed the sale twice removes the items only once when it moves elsewhere. */
 	public function test_reopened_sale_listed_more_often_than_known_is_taken_back_once(): void {
 		// Arrange.
 		$a     = $this->closure_session();
@@ -3023,7 +3047,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->complete_in( $order, $c );
 
 		// Assert.
-		$this->assertSame( array( $this->tea_facts_times( -1, -1 ) ), $this->facts_on( $id, $closure_a['id'] ) );
+		$this->assertSame( array( $this->tea_facts_times( -1, 0 ) ), $this->facts_on( $id, $closure_a['id'] ) );
 	}
 
 	/** Only the initial refusal notes the order and signals a failure. */

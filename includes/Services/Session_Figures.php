@@ -405,6 +405,7 @@ final class Session_Figures {
 
 	/**
 	 * Subtract the sale already counted so a reopened order contributes only the change.
+	 * The sales count is not taken back because each completion has its own sale record (ADR 0040).
 	 *
 	 * @param array|null $facts   Sale figures to add, if any.
 	 * @param array      $earlier Sale figures to take back.
@@ -417,7 +418,7 @@ final class Session_Figures {
 			}
 		}
 		return array(
-			'transaction_count' => ( $facts['transaction_count'] ?? 0 ) - $earlier['transaction_count'],
+			'transaction_count' => $facts['transaction_count'] ?? 0,
 			'items_sold'        => self::trim_quantity( Closure_Store::sum( array( $facts['items_sold'] ?? '0', self::negate( $earlier['items_sold'] ?? '0' ) ) ) ),
 			'discounts'         => array(
 				'count'  => ( $facts['discounts']['count'] ?? 0 ) - $earlier['discounts']['count'],
