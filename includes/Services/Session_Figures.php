@@ -423,6 +423,7 @@ final class Session_Figures {
 					continue;
 				}
 				$last = null;
+				$last_time = null;
 				$amounts = array();
 				foreach ( Ledger::instance()->read( $order ) as $row ) {
 					if ( 'captured' !== ( $row['status'] ?? null ) ) {
@@ -438,10 +439,15 @@ final class Session_Figures {
 						}
 						$facts['legs'][ $id ][] = $slim;
 					}
-					// Equal or absent timestamps retain the last row in ledger order.
 					// A tender correction moves money between tenders, it is not a payment.
-					if ( ! self::is_correction( $row ) && ( null === $last || strtotime( $row['created_at_gmt'] ?? '' ) >= strtotime( $last['created_at_gmt'] ?? '' ) ) ) {
+					if ( self::is_correction( $row ) ) {
+						continue;
+					}
+					// The later row in the ledger wins when the times are equal or either row has no time.
+					$time = self::payment_time( $row );
+					if ( null === $last || null === $time || null === $last_time || $time >= $last_time ) {
 						$last = $row;
+						$last_time = $time;
 					}
 				}
 				$has_legs = isset( $facts['legs'][ $id ] );
@@ -785,6 +791,18 @@ final class Session_Figures {
 	 */
 	public static function is_correction( array $row ): bool {
 		return 'tender_correction' === ( $row['entry'] ?? '' );
+	}
+
+	/** Payment time in milliseconds since the epoch, or null if missing or unreadable.
+	 *
+	 * @param array $row Payment row.
+	 */
+	private static function payment_time( array $row ): ?int {
+		$value = $row['created_at_gmt'] ?? null;
+		if ( ! is_string( $value ) || false === strtotime( $value ) ) {
+			return null;
+		}
+		return (int) ( new \DateTimeImmutable( $value, new \DateTimeZone( 'UTC' ) ) )->format( 'Uv' );
 	}
 
 	/** Derive correction deltas without a session, float or movements.

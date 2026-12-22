@@ -1566,6 +1566,130 @@ class Test_Session_Figures extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	/** The app's test holds the same table (wcpos/monorepo#4271). */
+	public static function last_payment_cases(): array {
+		return array(
+			'same second, first later' => array(
+				array(
+					'S1' => array( '0.50', '2026-09-11T09:00:00.900Z' ),
+					'S2' => array( '0.59', '2026-09-11T09:00:00.100Z' ),
+				),
+				'S1',
+			),
+			'equal milliseconds' => array(
+				array(
+					'S1' => array( '0.50', '2026-09-11T09:00:00.500Z' ),
+					'S2' => array( '0.59', '2026-09-11T09:00:00.500Z' ),
+				),
+				'S2',
+			),
+			'second untimed' => array(
+				array(
+					'S1' => array( '0.50', '2026-09-11T09:00:00Z' ),
+					'S2' => array( '0.59', null ),
+				),
+				'S2',
+			),
+			'both untimed' => array(
+				array(
+					'S1' => array( '0.50', null ),
+					'S2' => array( '0.59', null ),
+				),
+				'S2',
+			),
+			'correction last' => array(
+				array(
+					'S1' => array( '0.50', '2026-09-11T09:00:00Z' ),
+					'S2' => array( '0.59', '2026-09-11T10:00:00Z' ),
+				),
+				'S2',
+				'2026-09-11T11:00:00Z',
+			),
+			'completed by hand, short paid' => array(
+				array(
+					'S1' => array( '0.30', '2026-09-11T09:00:00Z' ),
+					'S2' => array( '0.30', '2026-09-11T10:00:00Z' ),
+				),
+				'S2',
+			),
+			'untimed in the middle' => array(
+				array(
+					'S1' => array( '0.30', '2026-09-11T09:00:05Z' ),
+					'S2' => array( '0.30', null ),
+					'S3' => array( '0.49', '2026-09-11T09:00:03Z' ),
+				),
+				'S3',
+			),
+		);
+	}
+
+	/**
+	 * Only the last payment's session counts the sale.
+	 *
+	 * @dataProvider last_payment_cases
+	 * @param array       $payments      Amount and time by session in ledger order.
+	 * @param string      $expected      Session that counts the sale.
+	 * @param string|null $correction_at Time of the correction to S1's payment in S1.
+	 */
+	public function test_order_without_history_last_payment_follows_the_shared_case_table( array $payments, string $expected, ?string $correction_at = null ): void {
+		// Arrange.
+		$sessions = array();
+		$rows     = array();
+		$times    = array();
+		foreach ( $payments as $name => list( $amount, $time ) ) {
+			$sessions[ $name ] = $this->closure_session( null, 'open' );
+			$rows[]            = array(
+				'session_id'     => $sessions[ $name ]['id'],
+				'amount'         => $amount,
+				'created_at_gmt' => $time,
+			);
+			$times[] = $time;
+		}
+		$corrections = array();
+		if ( null !== $correction_at ) {
+			$corrections[] = array( 0, $sessions['S1'], $correction_at );
+			$times[]       = $correction_at;
+			$times[]       = $correction_at;
+		}
+		$order = $this->sale_without_history( $rows, $corrections );
+		// The ledger fills in missing times on write.
+		$untimed = array_keys( $times, null, true );
+		if ( $untimed ) {
+			$raw    = $order->get_meta( Ledger::META_KEY );
+			$ledger = is_array( $raw ) ? $raw : json_decode( $raw );
+			foreach ( $untimed as $index ) {
+				if ( is_array( $ledger ) ) {
+					unset( $ledger['payments'][ $index ]['created_at_gmt'] );
+				} else {
+					unset( $ledger->payments[ $index ]->created_at_gmt );
+				}
+			}
+			$order->update_meta_data( Ledger::META_KEY, is_array( $raw ) ? $ledger : wp_json_encode( $ledger ) );
+			$order->save_meta_data();
+		}
+		$saved  = wc_get_order( $order->get_id() );
+		$stored = Ledger::instance()->read( $saved );
+		$this->assertCount( count( $times ), $stored );
+		foreach ( $times as $index => $time ) {
+			if ( null === $time ) {
+				$this->assertArrayNotHasKey( 'created_at_gmt', $stored[ $index ] );
+			} else {
+				$this->assertSame( $time, $stored[ $index ]['created_at_gmt'] );
+			}
+		}
+		$this->assertTrue( Completion_History::of( $saved )->is_empty() );
+
+		// Act and assert.
+		foreach ( $sessions as $name => $session ) {
+			$figures = Session_Figures::for_session( $session );
+			if ( $expected === $name ) {
+				$this->assert_one_sale( $saved, $figures );
+			} else {
+				$this->assert_no_sale( $figures );
+			}
+		}
+	}
+
 	/** A later cash-to-card correction moves tender amounts and leaves the sale in the payment session. */
 	public function test_order_without_history_corrected_in_a_later_session_keeps_the_sale_in_the_first(): void {
 		// Arrange.
