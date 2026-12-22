@@ -544,6 +544,7 @@ final class Closure_Store {
 		$existing = $this->get( $fields['id'] );
 		if ( $existing ) {
 			$this->log_replay( $existing );
+			Fiscal_Record_Writers::instance()->correct_unlisted_sales( $existing );
 			return $existing;
 		}
 		$sessions = new Register_Session_Store();
@@ -894,6 +895,7 @@ final class Closure_Store {
 			}
 			if ( $replay ) {
 				$this->log_replay( $replay );
+				Fiscal_Record_Writers::instance()->correct_unlisted_sales( $replay );
 			}
 		}
 		$row = $this->get( $fields['id'] );
@@ -934,6 +936,8 @@ final class Closure_Store {
 				'user_id' => $row['closed_by'],
 			)
 		);
+		// The close has committed and the register lock is released.
+		Fiscal_Record_Writers::instance()->correct_unlisted_sales( $row );
 		return $row;
 	}
 

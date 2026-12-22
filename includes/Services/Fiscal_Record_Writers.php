@@ -51,6 +51,9 @@ final class Fiscal_Record_Writers {
 	/** A completion can still owe a late_sale after its sale row exists. */
 	private const LATE_SALE_PARK_PREFIX = 'late_sale:';
 
+	/** The till waits for the close to answer. The sweep writes the rest. */
+	private const UNLISTED_SALES_PER_CLOSE = 25;
+
 	/** WP-Cron hook that retries a refund's late check after its register was held by a close. */
 	public const REFUND_RETRY_HOOK = 'wcpos_fiscal_refund_retry';
 
@@ -1524,6 +1527,87 @@ final class Fiscal_Record_Writers {
 		} finally {
 			Order_Lock::instance()->release( $order_id );
 		}
+	}
+
+	/** A repeated close repairs what an interrupted request missed. Never throws. Call with no register lock or open transaction.
+	 *
+	 * @param array $closure Stored closure.
+	 * @return void
+	 */
+	public function correct_unlisted_sales( array $closure ): void {
+		$listed = $closure['breakdowns']['counted_sales'] ?? null;
+		if ( ! is_array( $listed ) || array_values( $listed ) !== $listed ) {
+			return;
+		}
+		try {
+			$left             = self::UNLISTED_SALES_PER_CLOSE;
+			$args             = array( 'session_id' => $closure['session_id'] );
+			$args['type']     = 'sale';
+			$args['per_page'] = Fiscal_Record_Store::MAX_PER_PAGE;
+			$args['page']     = 1;
+			do {
+				$sales = $this->store->list( $args );
+				foreach ( $sales as $sale ) {
+					$left = $this->correct_unlisted_sale( $closure, $sale, $left );
+					Order_Meta_Store::forget( (int) $sale['order_id'] );
+				}
+				++$args['page'];
+			} while ( isset( $sales[ Fiscal_Record_Store::MAX_PER_PAGE - 1 ] ) );
+		} catch ( \Throwable $error ) {
+			Logger::log( sprintf( 'Fiscal sale check for closure %s failed: %s', $closure['id'], $error->getMessage() ) );
+		}
+	}
+
+	/** Correct one recorded sale or park it for the sweep.
+	 *
+	 * @param array $closure Stored closure.
+	 * @param array $sale    Sale record.
+	 * @param int   $left    Corrections this request may still write.
+	 * @return int Remaining corrections, zero to park all later ones.
+	 */
+	private function correct_unlisted_sale( array $closure, array $sale, int $left ): int {
+		try {
+			if ( null === $sale['source_id'] || null !== $this->store->find_by_source( 'late_sale', Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] ) ) ) {
+				return $left;
+			}
+			$order      = Order_Meta_Store::fresh( (int) $sale['order_id'] );
+			$completion = $order instanceof WC_Order ? Completion_History::of( $order )->by_id( $sale['source_id'] ) : null;
+			if ( null === $completion ) {
+				return $left;
+			}
+			$owed = $this->owed_sale_facts( $order, $completion, $sale, $closure );
+			if ( null === $owed ) {
+				return $left;
+			}
+			if ( false !== $owed && $left > 0 ) {
+				// Stop on a busy lock, refusal or exception so lock waits never add up.
+				$remaining = $left;
+				$left      = 0;
+				$started   = false;
+				$sessions  = $this->sale_sessions( $order, $completion );
+				$work      = function () use ( $order, $completion, $sale, $sessions, $remaining, &$started, &$left ): void {
+					$started = true;
+					// The order may have reopened and completed again before we took the lock.
+					Order_Meta_Store::reread_meta( $order );
+					if ( $this->write_late_sales( $order, $completion, $sale, $sessions, false ) ) {
+						$left = $remaining - 1;
+					}
+				};
+				$this->under_close_locks( $order->get_id(), $sessions, $work );
+				if ( $started ) {
+					return $left;
+				}
+			}
+			$key                       = strtolower( self::LATE_SALE_PARK_PREFIX . $completion['id'] );
+			$document                  = array( 'kind' => 'late_sale' );
+			$document['completion_id'] = $completion['id'];
+			if ( ! isset( self::parked( $order )[ $key ] ) && ! $this->update_parked_entry( $order->get_id(), $key, $document ) ) {
+				Logger::log( sprintf( 'Could not park completion %s on order #%d. Only a repeated close will write its correction.', $completion['id'], $order->get_id() ) );
+			}
+		} catch ( \Throwable $error ) {
+			Logger::log( sprintf( 'Fiscal correction for sale #%d on order #%d failed: %s', $sale['id'], $sale['order_id'], $error->getMessage() ) );
+		}
+		return $left;
 	}
 
 	/**

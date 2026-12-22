@@ -15,6 +15,7 @@ use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
+use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 use WCPOS\WooCommercePOS\Services\Register_Session_Store;
 use WCPOS\WooCommercePOS\Services\Service_Groups;
 use WCPOS\WooCommercePOS\Services\Session_Figures;
@@ -1785,21 +1786,23 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( '0.5000', $payloads[ $closure_b['id'] ]['expected_delta']['cash'] );
 	}
 
-	/** A tender correction carries no sale figures even with an empty list. */
+	/** The tender correction carries no sale figures. The close already corrected the sale its list left out. */
 	public function test_late_sale_facts_tender_correction_has_none(): void {
 		// Arrange.
 		$session = $this->closure_session();
 		list( $order, $card ) = $this->card_sale_in( $session );
-		$this->close_counting( $session, array() );
+		$closure = $this->close_counting( $session, array() );
 
 		// Act.
 		$this->correct_to_cash( $order, $card['id'] );
 
 		// Assert.
 		$late = $this->late_sales( $order->get_id() );
-		$this->assertSame( 1, count( $late ) );
+		$this->assertSame( 2, count( $late ) );
 		$this->assertSame( 'tender_correction', $late[0]['payload']['kind'] );
 		$this->assertSame( false, array_key_exists( 'sale_facts', $late[0]['payload'] ) );
+		$this->assertSame( true, array_key_exists( 'sale_facts', $late[1]['payload'] ) );
+		$this->assertSame( 1, count( $this->facts_on( $order->get_id(), $closure['id'] ) ) );
 	}
 
 	/** The late sale matches the open session's item, discount and tax figures. */
@@ -1908,6 +1911,1099 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( '14.0000', $facts['tax_rates'][2]['net'] );
 		$this->assertSame( '0.7000', $facts['tax_rates'][2]['tax'] );
 		$this->assertSame( '14.7000', $facts['tax_rates'][2]['gross'] );
+	}
+
+	/**
+	 * Start counting an open session.
+	 *
+	 * @param array $session Open session row.
+	 */
+	private function start_count( array $session ): array {
+		return ( new Register_Session_Store() )->transition(
+			$session,
+			array(
+				'status'                  => 'counting',
+				'counting_started_at_gmt' => '2026-09-11 11:00:00',
+			)
+		);
+	}
+
+	/** Closing with the payment counted and the sale unlisted writes one correction for the sale facts alone. */
+	public function test_unlisted_recorded_sale_close_writes_one_facts_only_correction(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$order   = $this->sale_for_facts( $session );
+		$id      = $order->get_id();
+		$this->cash_in( $order, $session, '1.09' );
+		$sales = $this->sales( $id );
+		$this->assertSame( 1, count( $sales ) );
+		$this->assertSame( $session['id'], $sales[0]['session_id'] );
+
+		// Act.
+		$counting = $this->start_count( $session );
+		$closure  = $this->close_counting( $counting, array() );
+
+		// Assert.
+		$this->assertSame( '1.0900', $closure['period_sales_total'] );
+		$this->assertSame( array( 'cash' => '101.0900' ), $closure['expected'] );
+		$this->assertSame( array(), $closure['breakdowns']['counted_sales'] );
+		$fresh = wc_get_order( $id );
+		$fresh->read_meta_data( true );
+		$rows = Ledger::instance()->read( $fresh );
+		$this->assertSame( 1, count( $rows ) );
+		$this->assertSame( $closure['id'], $rows[0]['closure_id'] );
+		$this->assertSame( $closure, ( new Closure_Store() )->get( $closure['id'] ) );
+
+		$late = $this->late_sales( $id );
+		$this->assertSame( 1, count( $late ) );
+		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
+		$this->assertSame( $session['id'], $late[0]['session_id'] );
+		$this->assertSame( $sales[0]['id'], $late[0]['corrects_record_id'] );
+		$this->assertSame( Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sales[0]['id'] ), $late[0]['source_id'] );
+		$this->assertSame(
+			array(
+				'tender_rows'    => array(),
+				'expected_delta' => array( 'cash' => '0.0000' ),
+				'variance_delta' => array( 'cash' => '0.0000' ),
+				'sale_facts'     => $this->tea_facts(),
+			),
+			$late[0]['payload']
+		);
+
+		$corrections = ( new Closure_Store() )->corrections_for( $closure['id'] );
+		$this->assertSame( 1, count( $corrections ) );
+		$this->assertSame(
+			array(
+				'expected_delta' => array( 'cash' => '0.0000' ),
+				'sales_delta'    => '0.0000',
+				'refunds_delta'  => '0.0000',
+				'sale_facts'     => $this->tea_facts(),
+			),
+			$corrections[0]['figures']
+		);
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** A closure that lists the recorded sale needs no correction. */
+	public function test_listed_recorded_sale_close_writes_no_correction(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$order   = $this->sale_for_facts( $session );
+		$id      = $order->get_id();
+		$this->cash_in( $order, $session, '1.09' );
+		$sales = $this->sales( $id );
+		$this->assertSame( 1, count( $sales ) );
+		$this->assertSame( $session['id'], $sales[0]['session_id'] );
+
+		// Act.
+		$counting = $this->start_count( $session );
+		$this->close_counting( $counting, array( $this->counted( $order, 1 ) ) );
+
+		// Assert.
+		$this->assertSame( array(), $this->late_sales( $id ) );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** A closure without a counted sales list leaves the recorded sale alone. */
+	public function test_recorded_sale_close_without_a_counted_sales_key_writes_no_correction(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$order   = $this->sale_for_facts( $session );
+		$id      = $order->get_id();
+		$this->cash_in( $order, $session, '1.09' );
+		$sales = $this->sales( $id );
+		$this->assertSame( 1, count( $sales ) );
+		$this->assertSame( $session['id'], $sales[0]['session_id'] );
+
+		// Act.
+		$counting = $this->start_count( $session );
+		$closure  = ( new Closure_Store() )->create( $this->closure_fields( $counting ) );
+
+		// Assert.
+		$this->assertArrayNotHasKey( 'counted_sales', $closure['breakdowns'] );
+		$this->assertSame( array(), $this->late_sales( $id ) );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** Closing with only the first of two recorded sales listed corrects the second alone. */
+	public function test_two_recorded_sales_one_listed_close_corrects_only_the_other(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$first   = $this->sale_for_facts( $session );
+		$second  = $this->sale_for_facts( $session );
+		$this->cash_in( $first, $session, '1.09' );
+		$this->cash_in( $second, $session, '1.09' );
+		foreach ( array( $first, $second ) as $order ) {
+			$sales = $this->sales( $order->get_id() );
+			$this->assertSame( 1, count( $sales ) );
+			$this->assertSame( $session['id'], $sales[0]['session_id'] );
+		}
+
+		// Act.
+		$counting = $this->start_count( $session );
+		$this->close_counting( $counting, array( $this->counted( $first, 1 ) ) );
+
+		// Assert.
+		$this->assertSame( array(), $this->late_sales( $first->get_id() ) );
+		$late = $this->late_sales( $second->get_id() );
+		$this->assertSame( 1, count( $late ) );
+		$this->assertSame( array(), $late[0]['payload']['tender_rows'] );
+		$this->assertSame( $this->tea_facts(), $late[0]['payload']['sale_facts'] );
+	}
+
+	/** Replaying the closure and sweeping the order preserve the original correction. */
+	public function test_unlisted_recorded_sale_close_replayed_then_swept_keeps_one_correction(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$order   = $this->sale_for_facts( $session );
+		$id      = $order->get_id();
+		$this->cash_in( $order, $session, '1.09' );
+		$sales = $this->sales( $id );
+		$this->assertSame( 1, count( $sales ) );
+		$this->assertSame( $session['id'], $sales[0]['session_id'] );
+		$counting = $this->start_count( $session );
+		$fields   = $this->closure_fields( $counting );
+		$fields['breakdowns']['counted_sales'] = array();
+
+		// Act.
+		$closure = ( new Closure_Store() )->create( $fields );
+
+		// Assert.
+		$late = $this->late_sales( $id );
+		$this->assertSame( 1, count( $late ) );
+		$this->assertSame( $closure, ( new Closure_Store() )->create( $fields ) );
+		$this->assertSame( $late, $this->late_sales( $id ) );
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+		$this->assertSame( $late, $this->late_sales( $id ) );
+	}
+
+	/** Closing A counts its share of a split payment and leaves both sales completed in B alone. */
+	public function test_unlisted_recorded_sale_of_another_session_is_not_corrected(): void {
+		// Arrange.
+		$a     = $this->closure_session( null, 'open' );
+		$b     = $this->closure_session( null, 'open' );
+		$first = $this->sale_for_facts( $b );
+		$split = $this->sale_for_facts( $b );
+		$this->cash_in( $first, $b, '1.09' );
+		$this->cash_in( $split, $a, '0.50' );
+		$this->cash_in( $split, $b, '0.59' );
+		foreach ( array( $first, $split ) as $order ) {
+			$sales = $this->sales( $order->get_id() );
+			$this->assertSame( 1, count( $sales ) );
+			$this->assertSame( $b['id'], $sales[0]['session_id'] );
+		}
+
+		// Act.
+		$counting = $this->start_count( $a );
+		$closure  = $this->close_counting( $counting, array() );
+
+		// Assert.
+		$this->assertSame( '0.5000', $closure['period_sales_total'] );
+		foreach ( array( $first, $split ) as $order ) {
+			$this->assertSame( array(), $this->late_sales( $order->get_id() ) );
+			$this->assertSame( array(), $this->parked( $order->get_id() ) );
+		}
+	}
+
+	/**
+	 * Record paid orders in the open session, oldest first.
+	 *
+	 * @param array $session Session row.
+	 * @param int   $count   Number of sales.
+	 * @return \WC_Order[]
+	 */
+	private function recorded_sales( array $session, int $count = 1 ): array {
+		$orders = array();
+		for ( $i = 0; $i < $count; ++$i ) {
+			$order = $this->sale_for_facts( $session );
+			$this->cash_in( $order, $session, '1.09' );
+			$this->assertCount( 1, $this->sales( $order->get_id() ) );
+			$orders[] = $order;
+		}
+		return $orders;
+	}
+
+	/**
+	 * Post a closure or replay its ID as JSON.
+	 *
+	 * @param array $fields Closure fields.
+	 */
+	private function rest_close( array $fields ) {
+		wp_get_current_user()->add_cap( 'manage_woocommerce_pos_cash' );
+		wp_get_current_user()->add_cap( 'manage_woocommerce_pos_closures' );
+		wp_get_current_user()->add_cap( 'view_woocommerce_pos_expected_cash' );
+		foreach ( array( 'opened_at', 'closed_at', 'printed_at' ) as $key ) {
+			if ( array_key_exists( $key . '_gmt', $fields ) ) {
+				$fields[ $key ] = null === $fields[ $key . '_gmt' ] ? null : str_replace( ' ', 'T', $fields[ $key . '_gmt' ] ) . 'Z';
+				unset( $fields[ $key . '_gmt' ] );
+			}
+		}
+		$request = $this->wp_rest_post_request( '/wcpos/v2/closures' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body( wp_json_encode( $fields ) );
+		return $this->server->dispatch( $request );
+	}
+
+	/**
+	 * Make an open order with discounted teas, two tax rates, a fee and shipping.
+	 *
+	 * @param array $session Session row.
+	 * @param int   $teas    Number of teas.
+	 */
+	private function basket_sale( array $session, int $teas ): \WC_Order {
+		$order = $this->order();
+		$order->update_meta_data( Pos_Uuid::META_KEY, wp_generate_uuid4() );
+		$order->update_meta_data( '_wcpos_session', $session['id'] );
+		$order->update_meta_data( '_wcpos_register', $session['register_id'] );
+		$item = new \WC_Order_Item_Product();
+		$item->set_name( 'Tea' );
+		$item->set_quantity( $teas );
+		$item->set_subtotal( $teas + 0.50 );
+		$item->set_total( $teas );
+		$item->set_taxes(
+			array(
+				'total'    => array(
+					1 => $teas * 0.20,
+					2 => $teas * 0.05,
+				),
+				'subtotal' => array(
+					1 => ( $teas + 0.50 ) * 0.20,
+					2 => ( $teas + 0.50 ) * 0.05,
+				),
+			)
+		);
+		$order->add_item( $item );
+		$fee = new \WC_Order_Item_Fee();
+		$fee->set_total( '2.00' );
+		$fee->set_taxes( array( 'total' => array( 1 => '0.40' ) ) );
+		$order->add_item( $fee );
+		$shipping = new \WC_Order_Item_Shipping();
+		$shipping->set_total( '5.00' );
+		$shipping->set_taxes( array( 'total' => array( 1 => '1.00' ) ) );
+		$order->add_item( $shipping );
+		$coupon = new \WC_Order_Item_Coupon();
+		$coupon->set_code( 'tea' );
+		$coupon->set_discount( '0.50' );
+		$coupon->set_discount_tax( '0.125' );
+		$order->add_item( $coupon );
+		foreach ( array( array( 1, '20', $teas * 0.20 + 0.40, '1.00' ), array( 2, '5', $teas * 0.05, '0' ) ) as list( $rate, $percent, $tax, $shipping_tax ) ) {
+			$line = new \WC_Order_Item_Tax();
+			$line->set_rate_id( $rate );
+			$line->set_label( 'VAT ' . $percent . '%' );
+			$line->set_rate_percent( $percent );
+			$line->set_tax_total( $tax );
+			$line->set_shipping_tax_total( $shipping_tax );
+			$order->add_item( $line );
+		}
+		$order->set_discount_total( '0.50' );
+		$order->set_discount_tax( '0.125' );
+		$order->set_cart_tax( $teas * 0.25 + 0.40 );
+		$order->set_shipping_tax( '1.00' );
+		$order->set_shipping_total( '5.00' );
+		$order->set_total( $teas * 1.25 + 8.40 );
+		$order->save();
+		return wc_get_order( $order->get_id() );
+	}
+
+	/** A refusal leaves the session closed and both corrections for the sweep. */
+	public function test_unlisted_sales_whose_correction_is_refused_are_parked_and_swept_once(): void {
+		// Arrange.
+		$session  = $this->closure_session( null, 'open' );
+		$orders   = $this->recorded_sales( $session, 2 );
+		$counting = $this->start_count( $session );
+		$closure  = null;
+		$notes    = array();
+		foreach ( $orders as $order ) {
+			$id           = $order->get_id();
+			$notes[ $id ] = wc_get_order_notes( array( 'order_id' => $id ) );
+		}
+		$failures = 0;
+		$observe  = static function () use ( &$failures ): void {
+			++$failures;
+		};
+
+		// Act.
+		add_action( 'wcpos_fiscal_record_failed', $observe );
+		try {
+			$this->with_late_sales_refused(
+				function () use ( $counting, &$closure ): void {
+					$closure = $this->close_counting( $counting, array() );
+				}
+			);
+		} finally {
+			remove_action( 'wcpos_fiscal_record_failed', $observe );
+		}
+
+		// Assert.
+		$this->assertSame( 0, $failures );
+		$this->assertIsArray( $closure );
+		$this->assertSame( $closure, ( new Closure_Store() )->get( $closure['id'] ) );
+		$this->assertSame( 'closed', ( new Register_Session_Store() )->get( $session['id'] )['status'] );
+		foreach ( $orders as $order ) {
+			$id     = $order->get_id();
+			$sale   = $this->sales( $id )[0];
+			$parked = $this->parked( $id );
+			$key    = strtolower( 'late_sale:' . $sale['source_id'] );
+			$this->assertEquals( $notes[ $id ], wc_get_order_notes( array( 'order_id' => $id ) ) );
+			$this->assertSame( array(), $this->late_sales( $id ) );
+			$this->assertSame( array( $key ), array_keys( $parked ) );
+			$this->assertArrayNotHasKey( 'attempted_at', $parked[ $key ] );
+			$this->assertSame( $sale['source_id'], $parked[ $key ]['completion_id'] );
+		}
+		foreach ( $orders as $order ) {
+			$id = $order->get_id();
+			Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+			Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+			$this->assertCount( 1, $this->late_sales( $id ) );
+			$this->assertSame( array( $this->tea_facts() ), $this->facts_on( $id, $closure['id'] ) );
+			$this->assertSame( array(), $this->parked( $id ) );
+		}
+	}
+
+	/** A held order stops further waits and only a repeated close can find that order again. */
+	public function test_unlisted_sale_whose_order_is_held_stops_the_inline_writing(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$orders  = $this->recorded_sales( $session, 2 );
+		$older   = $orders[0]->get_id();
+		$held    = $orders[1]->get_id();
+		$fields  = $this->closure_fields( $this->start_count( $session ) );
+		$fields['breakdowns']['counted_sales'] = array();
+		$store     = new Closure_Store();
+		$name      = 'wcpos_order_' . $held . '_' . get_current_blog_id();
+		$contender = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$committed = false;
+		$acquired  = null;
+		$locks     = array();
+		$hold      = static function ( $sql ) use ( $session, $name, $contender, &$committed, &$acquired, &$locks ) {
+			if ( 'COMMIT' === $sql ) {
+				$committed = true;
+			} elseif ( $committed && null === $acquired && false !== strpos( $sql, "type = 'sale'" ) && false !== strpos( $sql, "session_id = '{$session['id']}'" ) ) {
+				$acquired = (string) $contender->get_var( $contender->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) );
+			} elseif ( '1' === $acquired && false !== strpos( $sql, 'GET_LOCK(' ) ) {
+				$locks[] = $sql;
+				return str_replace( "GET_LOCK('{$name}', 5)", "GET_LOCK('{$name}', 0)", $sql );
+			}
+			return $sql;
+		};
+
+		// Act.
+		add_filter( 'query', $hold );
+		try {
+			$closure = $store->create( $fields );
+		} finally {
+			remove_filter( 'query', $hold );
+			$contender->get_var( $contender->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
+			$contender->close();
+		}
+
+		// Assert.
+		$this->assertSame( '1', $acquired );
+		$this->assertIsArray( $closure );
+		$this->assertSame( $closure, $store->get( $fields['id'] ) );
+		$this->assertSame( array( "SELECT GET_LOCK('{$name}', 5)" ), array_values( preg_grep( '/, 5\s*\)/', $locks ) ) );
+		$this->assertSame( array(), preg_grep( '/wcpos_register_/', $locks ) );
+		$this->assertSame( array(), $this->late_sales( $older ) );
+		$this->assertSame( array(), $this->late_sales( $held ) );
+		$this->assertArrayHasKey( strtolower( 'late_sale:' . $this->sales( $older )[0]['source_id'] ), $this->parked( $older ) );
+		$this->assertSame( array(), $this->parked( $held ) );
+
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $older ) );
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $held ) );
+		$this->assertCount( 1, $this->late_sales( $older ) );
+		$this->assertSame( array(), $this->late_sales( $held ) );
+		$this->assertSame( $closure, $store->create( $fields ) );
+		$this->assertCount( 1, $this->late_sales( $older ) );
+		$this->assertCount( 1, $this->late_sales( $held ) );
+	}
+
+	/** A busy register costs one wait before the sweep takes over both sales. */
+	public function test_unlisted_sales_whose_register_is_held_wait_for_the_lock_once(): void {
+		// Arrange.
+		$session   = $this->closure_session( null, 'open' );
+		$orders    = $this->recorded_sales( $session, 2 );
+		$counting  = $this->start_count( $session );
+		$name      = 'wcpos_register_' . strtolower( $session['register_id'] );
+		$contender = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$committed = false;
+		$held      = null;
+		$waits     = 0;
+		$hold      = static function ( $sql ) use ( $session, $name, $contender, &$committed, &$held, &$waits ) {
+			if ( 'COMMIT' === $sql ) {
+				$committed = true;
+			} elseif ( $committed && null === $held && false !== strpos( $sql, "type = 'sale'" ) && false !== strpos( $sql, "session_id = '{$session['id']}'" ) ) {
+				$held = (string) $contender->get_var( $contender->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) );
+			} elseif ( '1' === $held && false !== strpos( $sql, "GET_LOCK( '{$name}', 10 )" ) ) {
+				++$waits;
+				return str_replace( "GET_LOCK( '{$name}', 10 )", "GET_LOCK( '{$name}', 0 )", $sql );
+			}
+			return $sql;
+		};
+
+		// Act.
+		add_filter( 'query', $hold );
+		try {
+			$closure = $this->close_counting( $counting, array() );
+		} finally {
+			remove_filter( 'query', $hold );
+			$contender->get_var( $contender->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
+			$contender->close();
+		}
+
+		// Assert.
+		$this->assertSame( '1', $held );
+		$this->assertSame( $closure, ( new Closure_Store() )->get( $closure['id'] ) );
+		$this->assertSame( 1, $waits );
+		foreach ( $orders as $order ) {
+			$id = $order->get_id();
+			$this->assertSame( array(), $this->late_sales( $id ) );
+			$this->assertArrayHasKey( strtolower( 'late_sale:' . $this->sales( $id )[0]['source_id'] ), $this->parked( $id ) );
+		}
+		foreach ( $orders as $order ) {
+			$id = $order->get_id();
+			Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+			Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+			$this->assertCount( 1, $this->late_sales( $id ) );
+			$this->assertSame( array(), $this->parked( $id ) );
+		}
+	}
+
+	/** The close reads one page and locks only the unlisted order. */
+	public function test_listed_sales_take_no_lock_and_one_lookup_at_the_close(): void {
+		// Arrange.
+		$session   = $this->closure_session( null, 'open' );
+		$orders    = $this->recorded_sales( $session, 3 );
+		$list      = array( $this->counted( $orders[1], 1 ), $this->counted( $orders[2], 1 ) );
+		$counting  = $this->start_count( $session );
+		$committed = false;
+		$locked    = array();
+		$lookups   = 0;
+		$observe   = static function ( $sql ) use ( $session, &$committed, &$locked, &$lookups ) {
+			if ( 'COMMIT' === $sql ) {
+				$committed = true;
+			} elseif ( $committed ) {
+				if ( preg_match( "/GET_LOCK\('wcpos_order_(\d+)_/", $sql, $matches ) ) {
+					$locked[] = (int) $matches[1];
+				}
+				if ( false !== strpos( $sql, "type = 'sale'" ) && false !== strpos( $sql, "session_id = '{$session['id']}'" ) ) {
+					++$lookups;
+				}
+			}
+			return $sql;
+		};
+
+		// Act.
+		add_filter( 'query', $observe );
+		try {
+			$this->close_counting( $counting, $list );
+		} finally {
+			remove_filter( 'query', $observe );
+		}
+
+		// Assert.
+		$this->assertSame( array( $orders[0]->get_id() ), array_values( array_unique( $locked ) ) );
+		$this->assertSame( 1, $lookups );
+		$this->assertCount( 1, $this->late_sales( $orders[0]->get_id() ) );
+		$this->assertSame( array(), $this->late_sales( $orders[1]->get_id() ) );
+		$this->assertSame( array(), $this->late_sales( $orders[2]->get_id() ) );
+		foreach ( $orders as $order ) {
+			$this->assertSame( array(), $this->parked( $order->get_id() ) );
+		}
+	}
+
+	/** Waiting for the first sale record leaves the other sale eligible for correction. */
+	public function test_unlisted_sale_waiting_for_an_earlier_record_does_not_stop_the_others(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$plain   = $this->recorded_sales( $session )[0];
+		$waiting = $this->sale_for_facts( $session );
+		$id      = $waiting->get_id();
+		$this->with_sale_inserts_failing(
+			function () use ( $waiting, $session ): void {
+				$this->cash_in( $waiting, $session, '1.09' );
+				$this->cash_in( $this->add_tea( $waiting ), $session, '1.09' );
+			}
+		);
+		$history = Completion_History::of( wc_get_order( $id ) )->entries();
+		$calls   = 0;
+		$refuse  = static function ( $value, $old ) use ( &$calls ) {
+			return 1 === ++$calls ? $old : $value;
+		};
+		add_filter( 'pre_update_option_wcpos_fiscal_sequence_sale', $refuse, 10, 2 );
+		try {
+			Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+		} finally {
+			remove_filter( 'pre_update_option_wcpos_fiscal_sequence_sale', $refuse, 10 );
+		}
+		$sales = $this->sales( $id );
+		$this->assertCount( 1, $sales );
+		$this->assertSame( $history[1]['id'], $sales[0]['source_id'] );
+		$this->assertArrayHasKey( $history[0]['id'], $this->parked( $id ) );
+
+		// Act.
+		$closure = $this->close_counting( $this->start_count( $session ), array( $this->counted( $waiting, 1 ) ) );
+
+		// Assert.
+		$this->assertCount( 1, $this->late_sales( $plain->get_id() ) );
+		$this->assertSame( array(), $this->parked( $plain->get_id() ) );
+		$this->assertSame( array(), $this->late_sales( $id ) );
+		$this->assertArrayHasKey( strtolower( 'late_sale:' . $history[1]['id'] ), $this->parked( $id ) );
+
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+		$this->assertCount( 2, $this->sales( $id ) );
+		$this->assertCount( 1, $this->late_sales( $id ) );
+		$this->assertSame( array( $this->tea_facts_times( 1, 1 ) ), $this->facts_on( $id, $closure['id'] ) );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** A failed sale lookup leaves the caller with the committed closure. */
+	public function test_close_returns_its_row_when_the_unlisted_sale_check_throws(): void {
+		// Arrange.
+		$session   = $this->closure_session( null, 'open' );
+		$order     = $this->recorded_sales( $session )[0];
+		$counting  = $this->start_count( $session );
+		$committed = false;
+		$threw     = false;
+		$fail      = static function ( $sql ) use ( $session, &$committed, &$threw ) {
+			if ( 'COMMIT' === $sql ) {
+				$committed = true;
+			} elseif ( $committed && ! $threw && false !== strpos( $sql, "type = 'sale'" ) && false !== strpos( $sql, "session_id = '{$session['id']}'" ) ) {
+				$threw = true;
+				throw new \Error( 'Sale lookup failed.' );
+			}
+			return $sql;
+		};
+
+		// Act.
+		add_filter( 'query', $fail );
+		try {
+			$closure = $this->close_counting( $counting, array() );
+		} finally {
+			remove_filter( 'query', $fail );
+		}
+
+		// Assert.
+		$this->assertTrue( $threw );
+		$this->assertSame( $closure, ( new Closure_Store() )->get( $closure['id'] ) );
+		$this->assertSame( 'closed', ( new Register_Session_Store() )->get( $session['id'] )['status'] );
+		$this->assertSame( array(), $this->late_sales( $order->get_id() ) );
+	}
+
+	/** An error inserting the first correction leaves both sales for the sweep. */
+	public function test_unlisted_sale_whose_insert_throws_is_parked_with_the_rest(): void {
+		// Arrange.
+		$session  = $this->closure_session( null, 'open' );
+		$orders   = $this->recorded_sales( $session, 2 );
+		$counting = $this->start_count( $session );
+		$table    = ( new Fiscal_Record_Store() )->table_name();
+		$throws   = 0;
+		$fail     = static function ( $sql ) use ( $table, &$throws ) {
+			if ( 0 === $throws && 0 === strpos( $sql, "INSERT INTO `{$table}`" ) && false !== strpos( $sql, "'late_sale'" ) ) {
+				++$throws;
+				throw new \Error( 'Correction insert failed.' );
+			}
+			return $sql;
+		};
+
+		// Act.
+		add_filter( 'query', $fail );
+		try {
+			$closure = $this->close_counting( $counting, array() );
+		} finally {
+			remove_filter( 'query', $fail );
+		}
+
+		// Assert.
+		$this->assertSame( 1, $throws );
+		$this->assertSame( $closure, ( new Closure_Store() )->get( $closure['id'] ) );
+		foreach ( $orders as $order ) {
+			$id = $order->get_id();
+			$this->assertSame( array(), $this->late_sales( $id ) );
+			$this->assertArrayHasKey( strtolower( 'late_sale:' . $this->sales( $id )[0]['source_id'] ), $this->parked( $id ) );
+		}
+		foreach ( $orders as $order ) {
+			$id = $order->get_id();
+			Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+			$this->assertCount( 1, $this->late_sales( $id ) );
+		}
+	}
+
+	/** Only the sale tried again gets an attempt time on a repeated refusal. */
+	public function test_repeated_close_does_not_stamp_a_sale_it_did_not_try(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$orders  = $this->recorded_sales( $session, 2 );
+		$fields  = $this->closure_fields( $this->start_count( $session ) );
+		$fields['breakdowns']['counted_sales'] = array();
+		$store = new Closure_Store();
+		$close = static fn() => $store->create( $fields );
+		$this->with_late_sales_refused( $close );
+		$keys = array();
+		foreach ( $orders as $order ) {
+			$id          = $order->get_id();
+			$keys[ $id ] = strtolower( 'late_sale:' . $this->sales( $id )[0]['source_id'] );
+			$parked      = $this->parked( $id );
+			$this->assertSame( array(), $this->late_sales( $id ) );
+			$this->assertArrayHasKey( $keys[ $id ], $parked );
+			$this->assertArrayNotHasKey( 'attempted_at', $parked[ $keys[ $id ] ] );
+		}
+
+		// Act.
+		$this->with_late_sales_refused( $close );
+
+		// Assert.
+		$older  = $orders[0]->get_id();
+		$newest = $orders[1]->get_id();
+		$this->assertSame( array(), $this->late_sales( $newest ) );
+		$this->assertSame( array(), $this->late_sales( $older ) );
+		$this->assertArrayHasKey( 'attempted_at', $this->parked( $newest )[ $keys[ $newest ] ] );
+		$this->assertArrayNotHasKey( 'attempted_at', $this->parked( $older )[ $keys[ $older ] ] );
+		$close();
+		foreach ( $orders as $order ) {
+			$this->assertCount( 1, $this->late_sales( $order->get_id() ) );
+			$this->assertSame( array(), $this->parked( $order->get_id() ) );
+		}
+	}
+
+	/**
+	 * A repeated close finds the sale missed when the first request died after commit.
+	 *
+	 * @dataProvider provide_repeated_closes
+	 * @param string $path How the repeated close reaches the stored row.
+	 */
+	public function test_repeated_close_writes_the_correction_a_dead_request_missed( string $path ): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$id      = $this->recorded_sales( $session )[0]->get_id();
+		$fields  = $this->closure_fields( $this->start_count( $session ) );
+		$fields['breakdowns']['counted_sales'] = array();
+		$store  = new Closure_Store();
+		$stored = null;
+		$dead   = function () use ( $store, $fields, $id, &$stored ): void {
+			$committed = false;
+			$threw     = false;
+			$fail      = static function ( $sql ) use ( $fields, &$committed, &$threw ) {
+				if ( 'COMMIT' === $sql ) {
+					$committed = true;
+				} elseif ( $committed && ! $threw && false !== strpos( $sql, "type = 'sale'" ) && false !== strpos( $sql, "session_id = '{$fields['session_id']}'" ) ) {
+					$threw = true;
+					throw new \Error( 'Request died after commit.' );
+				}
+				return $sql;
+			};
+			add_filter( 'query', $fail );
+			try {
+				$stored = $store->create( $fields );
+			} finally {
+				remove_filter( 'query', $fail );
+			}
+			$this->assertTrue( $threw );
+			$this->assertIsArray( $stored );
+			$this->assertSame( $stored, $store->get( $fields['id'] ) );
+			$this->assertSame( array(), $this->late_sales( $id ) );
+			$this->assertSame( array(), $this->parked( $id ) );
+			Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+			$this->assertSame( array(), $this->late_sales( $id ) );
+		};
+		if ( 'under the lock' !== $path ) {
+			$dead();
+		}
+		$nested = false;
+		$race   = static function ( $sql ) use ( $dead, &$nested ) {
+			if ( ! $nested && false !== strpos( $sql, "GET_LOCK( 'wcpos_register_" ) ) {
+				$nested = true;
+				$dead();
+			}
+			return $sql;
+		};
+
+		// Act.
+		$repeat = function () use ( $path, $fields, $store ) {
+			if ( 'rest' === $path || 'rest id only' === $path ) {
+				$response = $this->rest_close( 'rest' === $path ? $fields : array( 'id' => $fields['id'] ) );
+				$this->assertSame( 200, $response->get_status() );
+				return $response->get_data();
+			}
+			$created = true;
+			$row     = $store->create( $fields, $created );
+			$this->assertFalse( $created );
+			return $row;
+		};
+		if ( 'under the lock' === $path ) {
+			add_filter( 'query', $race );
+			try {
+				$answer = $repeat();
+			} finally {
+				remove_filter( 'query', $race );
+			}
+			$this->assertTrue( $nested );
+		} else {
+			$answer = $repeat();
+		}
+
+		// Assert.
+		$this->assertSame( $stored, $answer );
+		$this->assertSame( $stored, $store->get( $fields['id'] ) );
+		$late = $this->late_sales( $id );
+		$this->assertCount( 1, $late );
+		$this->assertSame( array( $this->tea_facts() ), $this->facts_on( $id, $fields['id'] ) );
+		$this->assertSame( $stored, $repeat() );
+		$this->assertSame( $late, $this->late_sales( $id ) );
+		$this->assertSame( $stored, $store->get( $fields['id'] ) );
+	}
+
+	/** Ways a repeated close can find the committed row. */
+	public static function provide_repeated_closes(): array {
+		return array(
+			'rest'           => array( 'rest' ),
+			'rest id only'   => array( 'rest id only' ),
+			'store'          => array( 'store' ),
+			'under the lock' => array( 'under the lock' ),
+		);
+	}
+
+	/** The REST response stays the same when the close also writes a correction. */
+	public function test_rest_close_answers_the_same_with_and_without_an_unlisted_sale(): void {
+		// Arrange.
+		$first    = $this->closure_session( null, 'open' );
+		$second   = $this->closure_session( null, 'open' );
+		$listed   = $this->recorded_sales( $first )[0];
+		$unlisted = $this->recorded_sales( $second )[0];
+		$a        = $this->closure_fields( $this->start_count( $first ) );
+		$b        = $this->closure_fields( $this->start_count( $second ) );
+		$a['breakdowns']['counted_sales'] = array( $this->counted( $listed, 1 ) );
+		$b['breakdowns']['counted_sales'] = array();
+
+		// Act.
+		$listed_answer   = $this->rest_close( $a );
+		$unlisted_answer = $this->rest_close( $b );
+
+		// Assert.
+		$this->assertSame( 201, $listed_answer->get_status() );
+		$this->assertSame( 201, $unlisted_answer->get_status() );
+		$this->assertSame( array_keys( $listed_answer->get_data() ), array_keys( $unlisted_answer->get_data() ) );
+		$store = new Closure_Store();
+		$this->assertSame( $store->get( $a['id'] ), $listed_answer->get_data() );
+		$this->assertSame( $store->get( $b['id'] ), $unlisted_answer->get_data() );
+		$this->assertSame( array(), $this->late_sales( $listed->get_id() ) );
+		$this->assertCount( 1, $this->late_sales( $unlisted->get_id() ) );
+		$bodies = array();
+		foreach ( array( $listed_answer, $unlisted_answer ) as $response ) {
+			$body = $response->get_data();
+			unset( $body['id'], $body['session_id'], $body['register_id'], $body['received_at_gmt'] );
+			unset( $body['first_receipt_id'], $body['last_receipt_id'] );
+			unset( $body['breakdowns']['labels']['register_name'], $body['breakdowns']['counted_sales'] );
+			$bodies[] = $body;
+		}
+		$this->assertSame( $bodies[0], $bodies[1] );
+	}
+
+	/**
+	 * Two completions leave only the figures missing from the till's count.
+	 *
+	 * @dataProvider provide_counts_of_two_completions
+	 * @param int        $listed   Completions counted by the till.
+	 * @param array|null $expected Teas and transactions owed, or null for no correction.
+	 */
+	public function test_sale_completed_twice_in_a_session_is_corrected_for_what_the_list_left_out( int $listed, ?array $expected ): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$order   = $this->add_tea( $this->recorded_sales( $session )[0] );
+		$id      = $order->get_id();
+		$this->cash_in( $order, $session, '1.09' );
+		$this->assertCount( 2, $this->sales( $id ) );
+		$list  = 0 === $listed ? array() : array( $this->counted( $order, $listed ) );
+		$facts = null === $expected ? array() : array( $this->tea_facts_times( ...$expected ) );
+
+		// Act.
+		$closure = $this->close_counting( $this->start_count( $session ), $list );
+
+		// Assert.
+		$late = $this->late_sales( $id );
+		$this->assertCount( count( $facts ), $late );
+		$this->assertSame( $facts, $this->facts_on( $id, $closure['id'] ) );
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
+		$this->assertSame( $late, $this->late_sales( $id ) );
+	}
+
+	/** A later completion elsewhere leaves the first session with no sale to add. */
+	public function test_unlisted_sale_completed_again_in_a_later_session_owes_the_first_nothing(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$order   = $this->recorded_sales( $session )[0];
+		$id      = $order->get_id();
+		$later   = $this->closure_session( null, 'open' );
+		$this->complete_in( $order, $later );
+		$this->assertSame( array( $session['id'], $later['id'] ), array_column( $this->sales( $id ), 'session_id' ) );
+
+		// Act.
+		$this->close_counting( $this->start_count( $session ), array() );
+
+		// Assert.
+		$this->assertSame( array(), $this->late_sales( $id ) );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** Completing the sale again just before the order lock still counts it once. */
+	public function test_unlisted_sale_completed_again_before_the_lock_is_counted_once(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$order   = $this->recorded_sales( $session )[0];
+		$id      = $order->get_id();
+		$fields  = $this->closure_fields( $this->start_count( $session ) );
+		$fields['breakdowns']['counted_sales'] = array();
+		$store     = new Closure_Store();
+		$committed = false;
+		$ran       = false;
+		$lock      = "GET_LOCK('wcpos_order_{$id}_" . get_current_blog_id() . "', 5)";
+		$complete  = function ( $sql ) use ( $session, $order, $lock, &$committed, &$ran ) {
+			if ( 'COMMIT' === $sql ) {
+				$committed = true;
+			} elseif ( $committed && ! $ran && false !== strpos( $sql, $lock ) ) {
+				$ran = true;
+				$this->complete_in( $order, $session );
+			}
+			return $sql;
+		};
+
+		// Act.
+		add_filter( 'query', $complete );
+		try {
+			$closure = $store->create( $fields );
+		} finally {
+			remove_filter( 'query', $complete );
+		}
+
+		// Assert.
+		$this->assertTrue( $ran );
+		$this->assertCount( 2, $this->sales( $id ) );
+		$total = $this->facts_together( $this->facts_on( $id, $closure['id'] ) );
+		$this->assertSame( 1, $total['transaction_count'] );
+		$this->assertSame( '1.0000', $total['items_sold'] );
+		$late = $this->late_sales( $id );
+		$this->assertSame( $closure, $store->create( $fields ) );
+		$this->assertSame( $late, $this->late_sales( $id ) );
+	}
+
+	/** The sweep and a repeated close finish the two oldest sales beyond the cap. */
+	public function test_unlisted_sales_beyond_the_cap_are_parked_and_add_up_once_finished(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$orders  = $this->recorded_sales( $session, 27 );
+		$before  = $this->session_facts( $session );
+		$fields  = $this->closure_fields( $this->start_count( $session ) );
+		$fields['breakdowns']['counted_sales'] = array();
+		$store = new Closure_Store();
+
+		// Act.
+		$closure = $store->create( $fields );
+
+		// Assert.
+		foreach ( $orders as $index => $order ) {
+			$id = $order->get_id();
+			if ( $index < 2 ) {
+				$this->assertSame( array(), $this->late_sales( $id ) );
+				$this->assertArrayHasKey( strtolower( 'late_sale:' . $this->sales( $id )[0]['source_id'] ), $this->parked( $id ) );
+			} else {
+				$this->assertCount( 1, $this->late_sales( $id ) );
+				$this->assertSame( array(), $this->parked( $id ) );
+			}
+		}
+
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $orders[0]->get_id() ) );
+		$this->assertCount( 1, $this->late_sales( $orders[0]->get_id() ) );
+		$this->assertSame( array(), $this->late_sales( $orders[1]->get_id() ) );
+		$this->assertSame( $closure, $store->create( $fields ) );
+		$corrections = array();
+		foreach ( $orders as $order ) {
+			$id = $order->get_id();
+			$this->assertCount( 1, $this->late_sales( $id ) );
+			$this->assertSame( array(), $this->parked( $id ) );
+			$corrections[] = $this->facts_on( $id, $closure['id'] )[0];
+		}
+		$this->assertSame( $this->facts_together( array( $before ) ), $this->facts_together( $corrections ) );
+	}
+
+	/** The close reaches a sale on the second page of records. */
+	public function test_unlisted_sale_on_the_second_page_of_sale_records_is_corrected(): void {
+		// Arrange.
+		global $wpdb;
+		$session = $this->closure_session( null, 'open' );
+		$id      = $this->recorded_sales( $session )[0]->get_id();
+		$sale    = $this->sales( $id )[0];
+		$table   = ( new Fiscal_Record_Store() )->table_name();
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned fiscal table with a prepared ID.
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE id = %d", $sale['id'] ), ARRAY_A );
+		// These copies name no completion and only fill the first page.
+		unset( $row['id'] );
+		$row['source_id'] = null;
+		for ( $i = 0; $i < 200; ++$i ) {
+			$row['number'] = 900001 + $i;
+			$this->assertSame( 1, $wpdb->insert( $table, $row ) );
+		}
+
+		// Act.
+		$this->close_counting( $this->start_count( $session ), array() );
+
+		// Assert.
+		$late = $this->late_sales( $id );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $sale['id'], $late[0]['corrects_record_id'] );
+	}
+
+	/**
+	 * A sale without a usable completion leaves the older sale eligible for correction.
+	 *
+	 * @dataProvider provide_unusable_sale_records
+	 * @param string $case What the newer record is missing.
+	 */
+	public function test_sale_record_that_names_nothing_usable_is_left_alone( string $case ): void {
+		// Arrange.
+		global $wpdb;
+		$session = $this->closure_session( null, 'open' );
+		$orders  = $this->recorded_sales( $session, 2 );
+		$id      = $orders[1]->get_id();
+		$sale    = $this->sales( $id )[0];
+		if ( 'deleted order' === $case ) {
+			wc_get_order( $id )->delete( true );
+		} else {
+			$table  = ( new Fiscal_Record_Store() )->table_name();
+			$source = 'legacy row' === $case ? null : wp_generate_uuid4();
+			$this->assertSame( 1, $wpdb->update( $table, array( 'source_id' => $source ), array( 'id' => $sale['id'] ) ) );
+		}
+		$counting = $this->start_count( $session );
+		$messages = array();
+		$observe  = static function ( $write, $message ) use ( &$messages ) {
+			$messages[] = $message;
+			return $write;
+		};
+
+		// Act.
+		add_filter( 'wcpos_logging', $observe, 10, 2 );
+		try {
+			$closure = $this->close_counting( $counting, array() );
+		} finally {
+			remove_filter( 'wcpos_logging', $observe, 10 );
+		}
+
+		// Assert.
+		$this->assertSame( array(), array_values( preg_grep( '/Fiscal correction for sale/', $messages ) ) );
+		$this->assertSame( $closure, ( new Closure_Store() )->get( $closure['id'] ) );
+		$this->assertSame( array(), $this->late_sales( $id ) );
+		$this->assertCount( 1, $this->late_sales( $orders[0]->get_id() ) );
+	}
+
+	/** Sale records that cannot lead to a completion. */
+	public static function provide_unusable_sale_records(): array {
+		return array(
+			'legacy row'         => array( 'legacy row' ),
+			'missing completion' => array( 'missing completion' ),
+			'deleted order'      => array( 'deleted order' ),
+		);
+	}
+
+	/** A missing or malformed list avoids even a lookup of the recorded sales. */
+	public function test_closure_without_a_usable_list_runs_no_query(): void {
+		// Arrange.
+		global $wpdb;
+		$session = $this->closure_session( null, 'open' );
+		$id      = $this->recorded_sales( $session )[0]->get_id();
+		$fields  = $this->closure_fields( $this->start_count( $session ) );
+		$closure = ( new Closure_Store() )->create( $fields );
+		$writers = Fiscal_Record_Writers::instance();
+		$map     = array(
+			'order_uuid' => 'x',
+			'count'      => 1,
+		);
+		foreach ( array(
+			array(),
+			array( 'counted_sales' => null ),
+			array( 'counted_sales' => 'x' ),
+			array( 'counted_sales' => $map ),
+		) as $breakdowns ) {
+			$closure['breakdowns'] = $breakdowns;
+			$before                = $wpdb->num_queries;
+
+			// Act.
+			$writers->correct_unlisted_sales( $closure );
+
+			// Assert.
+			$this->assertSame( $before, $wpdb->num_queries );
+			$this->assertSame( array(), $this->late_sales( $id ) );
+			$this->assertSame( array(), $this->parked( $id ) );
+		}
+	}
+
+	/** The listed basket and both corrections add up to all the session's sale figures. */
+	public function test_unlisted_sales_with_every_kind_of_line_add_up_to_the_session(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$first   = $this->basket_sale( $session, 2 );
+		$this->cash_in( $first, $session, $first->get_total() );
+		$this->assertCount( 1, $this->sales( $first->get_id() ) );
+		$listed = $this->session_facts( $session );
+		$second = $this->basket_sale( $session, 3 );
+		$this->cash_in( $second, $session, $second->get_total() );
+		$this->assertCount( 1, $this->sales( $second->get_id() ) );
+		$tea   = $this->recorded_sales( $session )[0];
+		$total = $this->session_facts( $session );
+
+		// Act.
+		$closure = $this->close_counting( $this->start_count( $session ), array( $this->counted( $first, 1 ) ) );
+
+		// Assert.
+		$this->assertSame( array(), $this->late_sales( $first->get_id() ) );
+		$basket = $this->facts_on( $second->get_id(), $closure['id'] );
+		$single = $this->facts_on( $tea->get_id(), $closure['id'] );
+		$this->assertCount( 1, $basket );
+		$this->assertCount( 1, $single );
+		$this->assertSame( '10.0000', $basket[0]['tax_rates'][1]['net'] );
+		$this->assertSame( '2.0000', $basket[0]['tax_rates'][1]['tax'] );
+		$this->assertSame( '0.6250', $basket[0]['discounts']['amount'] );
+		$this->assertSame( $this->facts_together( array( $total ) ), $this->facts_together( array( $single[0], $basket[0], $listed ) ) );
+	}
+
+	/** Reopening keeps the sale in the first session until another session completes it. */
+	public function test_unlisted_reopened_sale_is_corrected_and_taken_back_when_completed_elsewhere(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$order   = $this->reopen( $this->recorded_sales( $session )[0] );
+		$id      = $order->get_id();
+
+		// Act.
+		$closure = $this->close_counting( $this->start_count( $session ), array() );
+
+		// Assert.
+		$this->assertCount( 1, $this->late_sales( $id ) );
+		$this->assertSame( array( $this->tea_facts() ), $this->facts_on( $id, $closure['id'] ) );
+		$this->complete_in( $order, $this->closure_session( null, 'open' ) );
+		$this->assertSame( array( $this->tea_facts(), $this->tea_facts_times( -1, 0 ) ), $this->facts_on( $id, $closure['id'] ) );
+	}
+
+	/** A close with many sales must not keep every order in memory. */
+	public function test_unlisted_sales_check_leaves_no_order_in_the_caches(): void {
+		// Arrange.
+		$session = $this->closure_session( null, 'open' );
+		$orders  = $this->recorded_sales( $session, 3 );
+		$closure = $this->close_counting( $this->start_count( $session ), array( $this->counted( $orders[0], 1 ) ) );
+		foreach ( $orders as $order ) {
+			Order_Meta_Store::forget( $order->get_id() );
+		}
+
+		// Act.
+		Fiscal_Record_Writers::instance()->correct_unlisted_sales( $closure );
+
+		// Assert.
+		foreach ( $orders as $order ) {
+			$id = $order->get_id();
+			$this->assertFalse( wp_cache_get( \WC_Order::generate_meta_cache_key( $id, 'orders' ), 'orders' ), "Order {$id} still has cached order meta." );
+			$this->assertFalse( wp_cache_get( $id, 'posts' ), "Order {$id} is still in the posts cache." );
+			$this->assertFalse( wp_cache_get( $id, 'post_meta' ), "Order {$id} still has cached post meta." );
+		}
+		$this->assertCount( 0, $this->late_sales( $orders[0]->get_id() ) );
+		$this->assertCount( 1, $this->late_sales( $orders[1]->get_id() ) );
+		$this->assertCount( 1, $this->late_sales( $orders[2]->get_id() ) );
 	}
 
 	/**
@@ -2511,7 +3607,7 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array(), $this->parked( $id ) );
 	}
 
-	/** Closing reports that give no count for this sale. */
+	/** Closing reports without a usable list of counted sales. */
 	public static function provide_lists_that_do_not_cover_a_sale(): array {
 		return array(
 			'absent'          => array( false ),
@@ -2523,6 +3619,39 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 					'count' => 1,
 				),
 			),
+		);
+	}
+
+	/**
+	 * The close adds the omitted sale and the next till takes it back.
+	 *
+	 * @dataProvider provide_lists_without_the_sale
+	 * @param array $list Counted sales.
+	 */
+	public function test_reopened_sale_a_usable_list_left_out_is_corrected_then_taken_back( array $list ): void {
+		// Arrange.
+		$a     = $this->closure_session();
+		$order = $this->sale_for_facts( $a );
+		$id    = $order->get_id();
+		$this->cash_in( $order, $a, '1.09' );
+		$closure = $this->close_counting( $a, $list );
+		$this->assertSame( array( $this->tea_facts() ), $this->facts_on( $id, $closure['id'] ) );
+
+		// Act.
+		$this->complete_in( $order, $this->closure_session() );
+
+		// Assert.
+		$this->assertSame( array( $this->tea_facts(), $this->tea_facts_times( -1, 0 ) ), $this->facts_on( $id, $closure['id'] ) );
+		$late = $this->late_sales( $id );
+		$this->assertSame( 2, count( $late ) );
+		$this->assertSame( '0.0000', $late[0]['payload']['expected_delta']['cash'] );
+		$this->assertSame( '0.0000', $late[1]['payload']['expected_delta']['cash'] );
+		$this->assertSame( array(), $this->parked( $id ) );
+	}
+
+	/** Usable lists that leave out this sale. */
+	public static function provide_lists_without_the_sale(): array {
+		return array(
 			'empty'           => array( array() ),
 			'other order'     => array(
 				array(
@@ -2824,16 +3953,24 @@ class Test_Fiscal_Record_Writers extends WCPOS_REST_Unit_Test_Case {
 		$this->cash_in( $order, $a, '1.09' );
 
 		// Assert.
-		$late = $this->late_sales( $id );
-		$this->assertSame( 1, count( $late ) );
+		$late           = $this->late_sales( $id );
+		$expected_count = 0 === $count ? 2 : 1;
+		$this->assertSame( $expected_count, count( $late ) );
 		$this->assertSame( '1.0900', $late[0]['payload']['expected_delta']['cash'] );
 		$this->assertSame( $this->sales( $id )[1]['id'], $late[0]['corrects_record_id'] );
-		$facts = null === $expected ? array() : array( $this->tea_facts_times( ...$expected ) );
-		$this->assertSame( $facts, $this->facts_on( $id, $closure_a['id'] ) );
+		if ( 0 === $count ) {
+			$sets = $this->facts_on( $id, $closure_a['id'] );
+			$this->assertSame( array( $this->tea_facts(), $this->tea_facts_times( 1, 1 ) ), $sets );
+			// The close and the later completion each add one sale.
+			$this->assertSame( $this->facts_together( array( $this->tea_facts_times( 2, 2 ) ) ), $this->facts_together( $sets ) );
+		} else {
+			$facts = null === $expected ? array() : array( $this->tea_facts_times( ...$expected ) );
+			$this->assertSame( $facts, $this->facts_on( $id, $closure_a['id'] ) );
+		}
 		$history = Completion_History::of( wc_get_order( $id ) )->entries();
 		Fiscal_Record_Writers::instance()->record_sale( wc_get_order( $id ), $history[1] );
 		Fiscal_Record_Writers::instance()->retry( wc_get_order( $id ) );
-		$this->assertSame( 1, count( $this->late_sales( $id ) ) );
+		$this->assertSame( $expected_count, count( $this->late_sales( $id ) ) );
 	}
 
 	/** The till may have counted neither, one or both completions. */
