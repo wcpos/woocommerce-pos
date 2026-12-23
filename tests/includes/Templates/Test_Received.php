@@ -507,6 +507,60 @@ class Test_Received extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * PHP refuses to assign a property whose name starts with NUL; line meta written straight
+	 * into the database can hold an object with one, and the page still renders.
+	 *
+	 * @testWith [true]
+	 *           [false]
+	 *
+	 * @param bool $recorded Whether the order has a recorded cashier.
+	 */
+	public function test_received_snapshot_object_meta_with_nul_key_renders_the_page( bool $recorded ): void {
+		global $wpdb;
+		try {
+			// Arrange.
+			$reply = new class() {
+				/**
+				 * A property the array cast names with NUL bytes.
+				 *
+				 * @var string
+				 */
+				protected $id = 'reply-1';
+
+				/**
+				 * A property the page keeps.
+				 *
+				 * @var string
+				 */
+				public $label = 'kept';
+			};
+			$order = $this->costed_order( $recorded ? $this->cost_cashier() : 0, array( '_vendor_reply' => 'placeholder' ) );
+			$value = serialize( (object) (array) $reply );
+			$this->assertSame( 1, $wpdb->update( "{$wpdb->prefix}woocommerce_order_itemmeta", array( 'meta_value' => $value ), array( 'meta_key' => '_vendor_reply' ) ) );
+			wp_cache_flush();
+			$items  = wc_get_order( $order->get_id() )->get_items();
+			$stored = end( $items )->get_meta( '_vendor_reply' );
+			$this->assertInstanceOf( \stdClass::class, $stored );
+			$this->assertNotEmpty( preg_grep( '/^\0/', array_keys( (array) $stored ) ) );
+			wp_set_current_user( 0 );
+
+			// Act.
+			$output = $this->render_received( $order );
+
+			// Assert.
+			$this->assertSame( 1, preg_match( '/var order = (.+);/', $output, $matches ) );
+			$posted = json_decode( $matches[1], true );
+			$this->assertIsArray( $posted );
+			$this->assert_no_cost( $posted, 'received page' );
+			$line_meta = array_merge( ...array_column( $posted['line_items'], 'meta_data' ) );
+			$this->assertSame( array( 'label' => 'kept' ), array_column( $line_meta, 'value', 'key' )['_vendor_reply'] ?? null );
+		} finally {
+			wp_set_current_user( 0 );
+			$this->restore_withheld_state();
+		}
+	}
+
+	/**
 	 * A store that turned Cost of Goods Sold off still has the cost in its line meta; it stays
 	 * out of the page even when the viewer is the order's own cashier, who may see it.
 	 */

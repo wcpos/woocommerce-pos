@@ -334,10 +334,9 @@ final class Withheld_Fields {
 		if ( ! \is_array( $data ) && ! $data instanceof stdClass ) {
 			return $data;
 		}
-		$is_object = $data instanceof stdClass;
-		$out       = $is_object ? new stdClass() : array();
-		$nodes     = (array) $data;
-		$customer  = isset( $withheld[ self::CUSTOMER_EMAIL ] ) && array_key_exists( 'billing', $nodes );
+		$out      = array();
+		$nodes    = (array) $data;
+		$customer = isset( $withheld[ self::CUSTOMER_EMAIL ] ) && array_key_exists( 'billing', $nodes );
 		foreach ( $nodes as $key => $value ) {
 			if ( \is_string( $key ) && isset( $withheld[ $key ] ) ) {
 				$removed = true;
@@ -351,14 +350,10 @@ final class Withheld_Fields {
 			if ( 'meta_data' === $key && \is_array( $value ) ) {
 				$value = self::remove_meta( $value, $withheld, $removed );
 			}
-			$value = self::remove( $value, $withheld, $removed, $empty_only, (string) $key );
-			if ( $is_object ) {
-				$out->$key = $value;
-			} else {
-				$out[ $key ] = $value;
-			}
+			$out[ $key ] = self::remove( $value, $withheld, $removed, $empty_only, (string) $key );
 		}
-		return $out;
+		// A cast accepts a key starting with NUL; assigning it as a property throws.
+		return $data instanceof stdClass ? (object) $out : $out;
 	}
 
 	/**
