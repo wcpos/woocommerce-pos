@@ -53,7 +53,13 @@ final class Refused_Coupon {
 
 	/** What makes a re-pushed claim an exact repeat of a recorded row: code, line uuid and discount; '' when not one. */
 	public static function repeat_key( string $code, $uuid, $discount ): string {
-		return '' !== trim( $code ) && Pos_Uuid::is_uuid( $uuid ) && self::is_amount( $discount ) ? Quick_Discount::set_key( $code, null ) . '|' . $uuid . '|' . Money::minor( $discount ) : '';
+		$minor = self::is_amount( $discount ) ? self::minor( $discount ) : null;
+		return '' !== trim( $code ) && Pos_Uuid::is_uuid( $uuid ) && null !== $minor ? Quick_Discount::set_key( $code, null ) . '|' . $uuid . '|' . $minor : '';
+	}
+
+	/** Minor units, or null when the amount cannot be scaled without wrapping: Money::minor() past the integer range wraps, and a wrapped amount could match. */
+	private static function minor( $amount ): ?int {
+		return is_finite( (float) $amount ) && abs( (float) $amount ) * 10 ** wc_get_price_decimals() < PHP_INT_MAX ? Money::minor( $amount ) : null;
 	}
 
 	/** A plain non-negative decimal of bounded size, as the coupon setters store it: no sign, exponent or locale. */
@@ -99,8 +105,8 @@ final class Refused_Coupon {
 		}
 		$claimed = array_sum( array_map( fn( $record ) => (float) $record[2]['discount'], $records ) );
 		$tax     = array_sum( array_map( fn( $record ) => (float) ( $record[2]['discount_tax'] ?? 0 ), $records ) );
-		// Sized before scaling: Money::minor() past the integer range wraps, and a wrapped amount could match.
-		if ( max( $claimed, $tax, abs( $spread ), abs( $taxed ) ) * 10 ** wc_get_price_decimals() >= PHP_INT_MAX || abs( Money::minor( $claimed ) - Money::minor( $spread ) ) > max( 1, count( $lines ) ) || abs( Money::minor( $tax ) - Money::minor( $taxed ) ) > max( 1, count( $lines ) ) ) {
+		$minor = array_map( array( self::class, 'minor' ), array( $claimed, $spread, $tax, $taxed ) );
+		if ( in_array( null, $minor, true ) || abs( $minor[0] - $minor[1] ) > max( 1, count( $lines ) ) || abs( $minor[2] - $minor[3] ) > max( 1, count( $lines ) ) ) {
 			return;
 		}
 		$this->records = $records;
@@ -113,6 +119,7 @@ final class Refused_Coupon {
 			return;
 		}
 		$taken = array_map( 'wc_strtolower', $order->get_coupon_codes() );
+		$notes = array();
 		foreach ( $this->records as list( $refused, $reason, $line ) ) {
 			for ( $code = 'pos-discount', $n = 2; in_array( $code, $taken, true ) || wc_get_coupon_id_by_code( $code ); $n++ ) {
 				$code = 'pos-discount-' . $n;
@@ -127,9 +134,12 @@ final class Refused_Coupon {
 			$item->add_meta_data( Pos_Uuid::META_KEY, self::uuid( $line ) );
 			$order->add_item( $item );
 			/* translators: 1: refused coupon code, 2: WooCommerce's reason, 3: discount amount, 4: currency. */
-			$order->add_order_note( sprintf( __( 'WCPOS: the store refused coupon "%1$s" (%2$s); the till\'s discount of %3$s %4$s, taken offline, is recorded as a manual discount.', 'woocommerce-pos' ), $refused, $reason, Money::normalize( $line['discount'] ), $order->get_currency() ) );
+			$notes[] = sprintf( __( 'WCPOS: the store refused coupon "%1$s" (%2$s); the till\'s discount of %3$s %4$s, taken offline, is recorded as a manual discount.', 'woocommerce-pos' ), $refused, $reason, Money::normalize( $line['discount'] ), $order->get_currency() );
 		}
 		$order->save();
+		foreach ( $notes as $note ) { // Only once the rows are saved: a note must never claim a row that is not there.
+			$order->add_order_note( $note );
+		}
 	}
 
 	public function clear(): void {

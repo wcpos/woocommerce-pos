@@ -553,6 +553,50 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '1.60', wc_format_decimal( $item->get_discount(), 2 ) );
 	}
 
+	/** At 8 price decimals 184467440738.09551616 wraps to 0.99999744 in minor units: that changed claim is not the recorded row. */
+	public function test_oversized_claim_that_wraps_to_a_recorded_amount_is_not_mapped_to_the_row(): void {
+		update_option( 'woocommerce_price_num_decimals', 8 );
+		$this->expired( 'offline10' );
+		$product = $this->product( '16' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '16', '16' ) ) );
+		$payload = array(
+			'line_items'   => array( $this->line( $product, '16', '15.00000256', $line_ids[0] ) ),
+			'coupon_lines' => array( $this->claimed( 'offline10', '0.99999744' ) ),
+		);
+		$first   = $this->push( $payload, $id );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+
+		$payload['coupon_lines'] = array( $this->claimed( 'offline10', '184467440738.09551616' ) );
+		$again                   = $this->push( $payload, $id );
+		update_option( 'woocommerce_price_num_decimals', 2 );
+
+		$this->assertSame( 400, $again->get_status(), wp_json_encode( $again->get_data() ) );
+		$item = $this->single_coupon( $id );
+		$this->assertSame( 'pos-discount', $item->get_code() );
+		$this->assertSame( '0.99999744', wc_format_decimal( $item->get_discount(), 8 ) );
+	}
+
+	/** The note naming the refused code is written only once the row it describes is saved. */
+	public function test_note_is_written_after_the_row_is_saved(): void {
+		$this->expired( 'offline10' );
+		$rows_at_note = array();
+		$spy          = static function ( $data, $args ) use ( &$rows_at_note ) {
+			if ( false !== strpos( (string) ( $data['comment_content'] ?? '' ), 'offline10' ) ) {
+				$rows_at_note[] = count( wc_get_order( $args['order_id'] )->get_coupons() );
+			}
+			return $data;
+		};
+		add_filter( 'woocommerce_new_order_note_data', $spy, 10, 2 );
+		try {
+			list( , , $response ) = $this->offline_sale( $this->claimed( 'offline10', '1.6' ) );
+		} finally {
+			remove_filter( 'woocommerce_new_order_note_data', $spy, 10 );
+		}
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array( 1 ), $rows_at_note );
+	}
+
 	/** Admin recalculate, completion and a partial refund keep the recorded discount and total. */
 	public function test_recorded_discount_survives_recalculate_completion_and_refund(): void {
 		$this->rates( 'no', array( '' => '10.0000' ) );
