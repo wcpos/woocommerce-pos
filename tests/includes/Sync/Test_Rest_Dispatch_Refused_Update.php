@@ -849,4 +849,90 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 
 		$this->assertCount( 1, $this->journal->page( array( 'customer' ), $head, 10 )['rows'] );
 	}
+
+	/** An invalidation announced during an update whose commit fails is published after the rollback. */
+	public function test_an_invalidation_survives_a_failed_commit(): void {
+		$order_id = $this->open_sale( array() );
+		$head     = $this->journal->head_sequence();
+		$once     = false;
+		$inside   = function () use ( &$once ) {
+			if ( ! $once ) {
+				$once = true;
+				do_action( 'wcpos_invalidate', 'product', $this->product->get_id() );
+			}
+		};
+		add_action( 'woocommerce_update_order', $inside );
+		$response = null;
+
+		try {
+			$this->with_statements(
+				array(
+					'SAVEPOINT wcpos_order_update'             => 'SAVEPOINT wcpos_order_update',
+					'RELEASE SAVEPOINT wcpos_order_update'     => 'SELECT wcpos_no_such_column FROM wcpos_no_such_table',
+					'ROLLBACK TO SAVEPOINT wcpos_order_update' => 'ROLLBACK TO SAVEPOINT wcpos_order_update',
+				),
+				function () use ( $order_id, &$response ) {
+					$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'added-ok' ) ), $this->order_revision( $order_id ) );
+				}
+			);
+		} finally {
+			remove_action( 'woocommerce_update_order', $inside );
+		}
+
+		$this->assertSame( 503, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertCount( 1, $this->product_rows( $head ) );
+	}
+
+	/**
+	 * A re-bound line gives its old product its stock back inside the update; a reader that cached that
+	 * product before the commit must not keep serving the old stock.
+	 */
+	public function test_the_product_a_line_was_rebound_from_is_not_served_stale(): void {
+		global $wp_object_cache;
+		$order_id = $this->completed_sale( '' );
+		$other    = ProductHelper::create_simple_product(
+			array(
+				'regular_price'  => 10,
+				'price'          => 10,
+				'manage_stock'   => true,
+				'stock_quantity' => 10,
+			)
+		);
+		$reopened = $this->push( 'update', array( 'status' => 'pos-open' ), $this->order_revision( $order_id ) );
+		$this->assertSame( 200, $reopened->get_status(), wp_json_encode( $reopened->get_data() ) );
+		$this->assertSame( 8, $this->stock() );
+		$stale   = array_diff_key( $wp_object_cache->cache, array_flip( array( 'options', 'site-options', 'transient', 'site-transient' ) ) );
+		$reprime = static function ( $sql ) use ( $stale ) {
+			if ( 'RELEASE SAVEPOINT wcpos_order_update' === $sql ) {
+				foreach ( $stale as $group => $keys ) {
+					foreach ( $keys as $key => $value ) {
+						wp_cache_set( $key, $value, $group );
+					}
+				}
+			}
+			return $sql;
+		};
+		add_filter( 'query', $reprime );
+
+		try {
+			$response = $this->push(
+				'update',
+				array(
+					'line_items' => array(
+						array(
+							'id'         => $this->line_id( $order_id ),
+							'product_id' => $other->get_id(),
+							'quantity'   => 2,
+						),
+					),
+				),
+				$this->order_revision( $order_id )
+			);
+		} finally {
+			remove_filter( 'query', $reprime );
+		}
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 10, $this->stock() );
+	}
 }

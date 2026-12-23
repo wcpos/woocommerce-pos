@@ -64,21 +64,35 @@ final class Sync_Journal {
 	/** Sequences of released rows, by hold key, so a dedup marker can still remove its row. */
 	private static array $released = array();
 
+	/** Invalidations inserted before a commit that has not been confirmed: republished if it rolls back. */
+	private static array $unconfirmed = array();
+
 	/** Hold the rows written from now until release(); see $held. */
 	public static function hold(): void {
-		self::$held = array();
+		self::$held        = array();
+		self::$unconfirmed = array();
+	}
+
+	/** The commit the held rows were inserted for went through. */
+	public static function confirm(): void {
+		self::$unconfirmed = array();
 	}
 
 	/**
-	 * Insert the held rows (before a commit) or only the invalidations among them (after a rollback).
+	 * Insert the held rows (before a commit) or only the invalidations among them (after a rollback,
+	 * including those a failed commit took back with it).
 	 *
 	 * @param bool $commit Whether the transaction they were written in commits.
 	 */
 	public static function release( bool $commit ): void {
 		global $wpdb;
-		$rows       = (array) self::$held;
-		self::$held = null;
+		$rows              = $commit ? (array) self::$held : self::$unconfirmed + (array) self::$held;
+		self::$held        = null;
+		self::$unconfirmed = array();
 		foreach ( $rows as $key => list( $table, $row ) ) {
+			if ( $commit && 'invalidate' === $row['origin'] ) {
+				self::$unconfirmed[ $key ] = array( $table, $row );
+			}
 			if ( ( $commit || 'invalidate' === $row['origin'] ) && false !== $wpdb->insert( $table, $row, array( '%s', '%d', '%d', '%s', '%s', '%s', '%s' ) ) ) {
 				self::$released[ $key ] = (int) $wpdb->insert_id;
 			}

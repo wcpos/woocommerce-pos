@@ -220,6 +220,7 @@ class Order_Writer extends Null_Writer {
 		}
 		return self::undone_when_refused(
 			(int) $declared['id'],
+			array_merge( array_column( $declared['bindings'] ?? array(), 0 ), array_column( $declared['bindings'] ?? array(), 1 ) ),
 			static function () use ( $declared, $write ) {
 				// D5: written before the status moves, and undone with the update when it is refused.
 				$order   = empty( $declared['reopens'] ) ? null : wc_get_order( $declared['id'] );
@@ -247,11 +248,12 @@ class Order_Writer extends Null_Writer {
 	 * what a reader may have cached from before its commit; a refused one flushes the object cache, which
 	 * holds what the refused write cached.
 	 *
-	 * @param int      $id    Order id.
-	 * @param callable $write The update.
+	 * @param int      $id       Order id.
+	 * @param int[]    $products Products its lines were bound to before it (a re-bound line's stock moves back).
+	 * @param callable $write    The update.
 	 * @return mixed The update's response.
 	 */
-	private static function undone_when_refused( int $id, callable $write ) {
+	private static function undone_when_refused( int $id, array $products, callable $write ) {
 		global $wpdb;
 		$nested = '0' === (string) $wpdb->get_var( 'SELECT @@SESSION.autocommit' );
 		list( $begin, $commit, $rollback ) = $nested
@@ -288,7 +290,8 @@ class Order_Writer extends Null_Writer {
 		} finally {
 			remove_filter( 'query', $watch, PHP_INT_MAX );
 			if ( $written ) {
-				self::forget_cached( $id );
+				Sync_Journal::confirm();
+				self::forget_cached( $id, $products );
 			} else {
 				( new Sync_Journal() )->flush_pending_order_updates();
 				if ( false === $wpdb->query( $rollback ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
@@ -303,11 +306,13 @@ class Order_Writer extends Null_Writer {
 
 	/**
 	 * Drop what a reader may have cached of the order between WooCommerce's own invalidation, inside the
-	 * transaction, and its commit: the order, its lines, their products and its coupons.
+	 * transaction, and its commit: the order, its lines, their products (and the products re-bound lines
+	 * left) and its coupons.
 	 *
-	 * @param int $id Order id.
+	 * @param int   $id       Order id.
+	 * @param int[] $products Products the lines were bound to before the update.
 	 */
-	private static function forget_cached( int $id ): void {
+	private static function forget_cached( int $id, array $products ): void {
 		global $wpdb;
 		clean_post_cache( $id );
 		wp_cache_delete( 'order-items-' . $id, 'orders' );
@@ -318,17 +323,16 @@ class Order_Writer extends Null_Writer {
 		foreach ( $items as $item ) {
 			wp_cache_delete( 'item-' . $item->order_item_id, 'order-items' );
 			wp_cache_delete( (int) $item->order_item_id, 'order_item_meta' );
-			foreach ( array( '_product_id', '_variation_id' ) as $key ) {
-				$product_id = (int) wc_get_order_item_meta( (int) $item->order_item_id, $key );
-				if ( $product_id > 0 ) {
-					clean_post_cache( $product_id );
-					\WC_Cache_Helper::invalidate_cache_group( 'product_' . $product_id );
-				}
-			}
-			$coupon_id = 'coupon' === $item->order_item_type ? wc_get_coupon_id_by_code( $item->order_item_name ) : 0;
+			$products[] = (int) wc_get_order_item_meta( (int) $item->order_item_id, '_product_id' );
+			$products[] = (int) wc_get_order_item_meta( (int) $item->order_item_id, '_variation_id' );
+			$coupon_id  = 'coupon' === $item->order_item_type ? wc_get_coupon_id_by_code( $item->order_item_name ) : 0;
 			if ( $coupon_id > 0 ) {
 				clean_post_cache( $coupon_id );
 			}
+		}
+		foreach ( array_unique( array_filter( array_map( 'intval', $products ) ) ) as $product_id ) {
+			clean_post_cache( $product_id );
+			\WC_Cache_Helper::invalidate_cache_group( 'product_' . $product_id );
 		}
 	}
 
