@@ -29,6 +29,7 @@ use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
 use WCPOS\WooCommercePOS\Sync\Order_Serializer;
 use WCPOS\WooCommercePOS\Sync\Order_Write_Payload;
 use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
+use WCPOS\WooCommercePOS\Sync\Sync_Journal;
 use WP_Error;
 use WP_REST_Response;
 use const WCPOS\WooCommercePOS\VERSION;
@@ -186,12 +187,63 @@ class Order_Writer extends Null_Writer {
 		$payload = $prepared['payload'];
 		$declared['requested_status'] = isset( $payload['status'] ) ? (string) $payload['status'] : '';
 		$prepared['context']          = $declared;
-		return Order_Write_Intent::open(
-			$declared,
-			function () use ( $prepared, $forward ) {
-				return $this->forward_with_reserved_stock( $prepared, $forward );
+		$write                        = function () use ( $declared, $prepared, $forward ) {
+			return Order_Write_Intent::open(
+				$declared,
+				function () use ( $prepared, $forward ) {
+					return $this->forward_with_reserved_stock( $prepared, $forward );
+				}
+			);
+		};
+		if ( 'update' !== $declared['operation'] ) {
+			return $write();
+		}
+		return self::undone_when_refused(
+			static function () use ( $declared, $write ) {
+				// D5: written before the status moves, and undone with the update when it is refused.
+				$order   = empty( $declared['reopens'] ) ? null : wc_get_order( $declared['id'] );
+				$adopted = $order instanceof \WC_Order ? self::adopt_original_tender( $order ) : null;
+				return $adopted ?? $write();
 			}
 		);
+	}
+
+	/**
+	 * Run an update so a refusal leaves the order exactly as it was (ruled 2026-12-23).
+	 *
+	 * wc/v3 saves a line posted with its id while it prepares the order and saves the order again when it
+	 * recalculates the totals; only then does it check the coupons (and, after the first line, the customer
+	 * and the lines after it). The update runs in one transaction, committed when it is written and rolled back
+	 * when it is refused. With autocommit off a transaction is already open (the test framework's), so the
+	 * update nests in it as a savepoint instead of committing it. WooCommerce's compatibility sync opens no
+	 * transaction of its own inside one: it sets the isolation level first, which the database refuses while a
+	 * transaction is in progress. On a refusal the order journal row the save owed is written before the
+	 * rollback, so it is rolled back with it, and the object cache, which still holds what the refused write
+	 * cached, is flushed.
+	 *
+	 * @param callable $write The update.
+	 * @return mixed The update's response.
+	 */
+	private static function undone_when_refused( callable $write ) {
+		global $wpdb;
+		list( $begin, $commit, $rollback ) = '0' === (string) $wpdb->get_var( 'SELECT @@SESSION.autocommit' )
+			? array( 'SAVEPOINT wcpos_order_update', 'RELEASE SAVEPOINT wcpos_order_update', 'ROLLBACK TO SAVEPOINT wcpos_order_update' )
+			: array( 'START TRANSACTION', 'COMMIT', 'ROLLBACK' );
+		$wpdb->query( $begin ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+		$written = false;
+		try {
+			$response = $write();
+			$written  = ! is_wp_error( $response ) && ! ( $response instanceof WP_REST_Response && $response->is_error() );
+			return $response;
+		} finally {
+			if ( $written ) {
+				$wpdb->query( $commit ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+			} else {
+				( new Sync_Journal() )->flush_pending_order_updates();
+				$wpdb->query( $rollback ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+				wp_cache_flush();
+			}
+		}
 	}
 
 	/**
@@ -798,9 +850,6 @@ class Order_Writer extends Null_Writer {
 		$reopens       = $state && $state->reopens( (string) ( $forward['status'] ?? '' ) );
 		$context['reopens'] = $reopens;
 		$refusal       = $state ? $this->money_gate( $order, $state, $forward, $lines_changed ) : null;
-		if ( null === $refusal && $reopens ) {
-			$refusal = self::adopt_original_tender( $order );
-		}
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
