@@ -2951,8 +2951,8 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * Ruled 2026-12-23: a discount recorded for a coupon the store refused prints the code the till applied, like that
-	 * coupon's own row ("Discount (save10)"); an ordinary quick discount and a real coupon keep their rows.
+	 * Ruled 2026-12-23: a discount recorded for a coupon the store refused reads "Discount (save10)", a discount naming the code,
+	 * printed alone as a store-built row: never the coupon's own row. An ordinary quick discount and a real coupon keep their rows.
 	 */
 	public function test_build_names_the_refused_coupon_on_its_recorded_discount_row(): void {
 		$product = new \WC_Product_Simple();
@@ -2992,7 +2992,7 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 
 		$this->assertSame(
 			array(
-				array( 'save10', 'save10', 'fixed_cart', '' ),
+				array( 'Discount (save10)', 'pos-discount', 'fixed_cart', 'Discount (save10)' ),
 				array( 'Discount', 'pos-discount-2', 'fixed_cart', '' ),
 				array( 'Staff', 'pos-discount-3', 'fixed_cart', 'Staff' ),
 				array( 'valid5', 'valid5', 'fixed_cart', '' ),
