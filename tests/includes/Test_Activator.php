@@ -2273,8 +2273,48 @@ class Test_Activator extends WP_UnitTestCase {
 		};
 		try {
 			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
-			$store->install();
-			$wpdb->query( "ALTER TABLE {$table} DROP KEY joined_session, DROP COLUMN joined_session_id" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			// The table as WCPOS 2.0.9 created it.
+			// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+			$created = $wpdb->query(
+				"CREATE TABLE {$table} (
+					id CHAR(36) NOT NULL,
+					register_id CHAR(36) NOT NULL,
+					store_id BIGINT NULL,
+					status VARCHAR(16) NOT NULL,
+					opened_at_gmt DATETIME NOT NULL,
+					business_day CHAR(10) NULL,
+					opened_by BIGINT NOT NULL,
+					expected_float DECIMAL(19,4) NULL,
+					counted_float DECIMAL(19,4) NOT NULL,
+					opening_variance DECIMAL(19,4) NULL,
+					counting_started_at_gmt DATETIME NULL,
+					counting_by BIGINT NULL,
+					float_source VARCHAR(16) NULL,
+					carried_from_closure_id CHAR(36) NULL,
+					closed_at_gmt DATETIME NULL,
+					closed_by BIGINT NULL,
+					approved_by BIGINT NULL,
+					approved_counted LONGTEXT NULL,
+					approved_expected LONGTEXT NULL,
+					counted LONGTEXT NULL,
+					closure_id CHAR(36) NULL,
+					created_at_gmt DATETIME NOT NULL,
+					number BIGINT NULL,
+					printed_number BIGINT NULL,
+					print_count INT NOT NULL DEFAULT 0,
+					last_printed_at_gmt DATETIME NULL,
+					closure LONGTEXT NULL,
+					movements LONGTEXT NULL,
+					PRIMARY KEY  (id),
+					KEY register_status (register_id, status),
+					KEY store_status (store_id, status),
+					UNIQUE KEY register_number (register_id, number),
+					UNIQUE KEY closure_id (closure_id),
+					KEY store_closed (store_id, closed_at_gmt)
+				) {$wpdb->get_charset_collate()}"
+			);
+			// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$this->assertTrue( $created );
 			$base = array(
 				'register_id' => wp_generate_uuid4(),
 				'opened_at_gmt' => '2026-09-11 08:00:00',
@@ -2282,24 +2322,32 @@ class Test_Activator extends WP_UnitTestCase {
 				'opened_by' => 7,
 				'counted_float' => '100',
 			);
+			$closed_id = wp_generate_uuid4();
+			$closure_id = wp_generate_uuid4();
 			$this->assertSame(
 				1,
 				$wpdb->insert(
 					$table,
 					$base + array(
-						'id' => wp_generate_uuid4(),
+						'id' => $closed_id,
 						'status' => 'closed',
 						'closed_at_gmt' => '2026-09-11 12:00:00',
 						'closed_by' => 7,
 						'number' => 1,
-						'closure_id' => wp_generate_uuid4(),
+						'closure_id' => $closure_id,
 						'closure' => wp_json_encode( array( 'expected' => array( 'cash' => '100.0000' ) ) ),
 					)
 				)
 			);
-			$base['id'] = wp_generate_uuid4();
-			$base['status'] = 'open';
-			$this->assertSame( 1, $wpdb->insert( $table, $base ) );
+			foreach ( array( 'open', 'counting' ) as $status ) {
+				$row = array(
+					'id' => wp_generate_uuid4(),
+					'register_id' => wp_generate_uuid4(),
+					'status' => $status,
+				);
+				$row['counting_started_at_gmt'] = 'counting' === $status ? '2026-09-11 11:00:00' : null;
+				$this->assertSame( 1, $wpdb->insert( $table, $row + $base ) );
+			}
 			$before = $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
 			update_option( $latch, '14' );
 			$activator = new Activator();
@@ -2311,7 +2359,7 @@ class Test_Activator extends WP_UnitTestCase {
 			$key = $wpdb->get_row( "SHOW INDEX FROM {$table} WHERE Key_name = 'joined_session'", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
 			$this->assertSame( 'joined_session_id', $key['Column_name'] );
 			$after = $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
-			$this->assertCount( 2, $after );
+			$this->assertCount( 3, $after );
 			foreach ( $after as $i => $row ) {
 				$this->assertNull( $row['joined_session_id'] );
 				unset( $row['joined_session_id'] );
@@ -2321,6 +2369,21 @@ class Test_Activator extends WP_UnitTestCase {
 			add_filter( 'query', $observe );
 			$activator->install_sync_schema();
 			$this->assertSame( 0, $alterations );
+
+			// An upgrade cut off after the ALTER leaves the old latch beside the new column.
+			update_option( $latch, '14' );
+			$activator->install_sync_schema();
+			$this->assertSame( 0, $alterations );
+			$this->assertSame( '15', get_option( $latch ) );
+			$this->assertSame( $after, $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id", ARRAY_A ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.
+
+			$listed = array_column( $store->list( array() ), 'status', 'id' );
+			$expected = array_column( $before, 'status', 'id' );
+			ksort( $listed );
+			$this->assertSame( $expected, $listed );
+			$closure = ( new \WCPOS\WooCommercePOS\Services\Closure_Store() )->for_session( $closed_id );
+			$this->assertSame( $closure_id, $closure['id'] );
+			$this->assertSame( array( 'cash' => '100.0000' ), $closure['expected'] );
 		} finally {
 			remove_filter( 'query', $observe );
 			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Test-owned table.

@@ -7,6 +7,8 @@
 
 namespace WCPOS\WooCommercePOS\Tests\Services;
 
+use WCPOS\WooCommercePOS\Payments\Contract\Completion_History;
+use WCPOS\WooCommercePOS\Payments\Contract\Completion_Stamp;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Services\Cash_Movement_Store;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
@@ -15,7 +17,9 @@ use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
 use WCPOS\WooCommercePOS\Services\Register_Session_Store;
 use WCPOS\WooCommercePOS\Services\Session_Carry;
 use WCPOS\WooCommercePOS\Services\Session_Figures;
+use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
+use WCPOS\WooCommercePOS\Tests\Helpers\Ledger_Seed;
 use WCPOS\WooCommercePOS\Tests\Helpers\Register_Sale;
 
 /** Exercise the register, ledger, closure and correction writers together. */
@@ -590,5 +594,448 @@ class Test_Joined_Sessions extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 'tender_correction', $late[0]['payload']['kind'] );
 		$this->assertSame( '1.0900', $late[0]['payload']['expected_delta']['cash'] );
 		$this->assertSame( '-1.0900', $late[0]['payload']['expected_delta']['card'] );
+	}
+
+	/** Open an unpaid order for one tea at 1.09. */
+	private function tea_order(): \WC_Order {
+		$order = wc_create_order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->set_status( 'pos-open' );
+		$order->update_meta_data( Pos_Uuid::META_KEY, wp_generate_uuid4() );
+		$order->save();
+		return $this->add_tea( $order );
+	}
+
+	/** Reopen the order and add one more tea at 1.09.
+	 *
+	 * @param \WC_Order $order Order.
+	 */
+	private function add_tea( \WC_Order $order ): \WC_Order {
+		$order = $this->reopen( $order );
+		$item = new \WC_Order_Item_Product();
+		$item->set_name( 'Tea' );
+		$item->set_quantity( 1 );
+		$item->set_subtotal( '0.99' );
+		$item->set_total( '0.99' );
+		$item->set_taxes(
+			array(
+				'total' => array( 7 => '0.10' ),
+				'subtotal' => array( 7 => '0.10' ),
+			)
+		);
+		$order->add_item( $item );
+		$teas = count( $order->get_items() );
+		$order->remove_order_items( 'tax' );
+		$tax = new \WC_Order_Item_Tax();
+		$tax->set_rate_id( 7 );
+		$tax->set_label( 'VAT 10%' );
+		$tax->set_rate_percent( '10' );
+		$tax->set_tax_total( $teas * 0.10 );
+		$order->add_item( $tax );
+		$order->set_cart_tax( $teas * 0.10 );
+		$order->set_total( $teas * 1.09 );
+		$order->save();
+		return wc_get_order( $order->get_id() );
+	}
+
+	/** Reopen a completed order.
+	 *
+	 * @param \WC_Order $order Order.
+	 */
+	private function reopen( \WC_Order $order ): \WC_Order {
+		$order = wc_get_order( $order->get_id() );
+		$order->set_status( 'pos-open' );
+		$order->save();
+		return wc_get_order( $order->get_id() );
+	}
+
+	/** Take cash at a till, which completes the order once it is covered.
+	 *
+	 * @param \WC_Order $order   Order.
+	 * @param array     $session Session taking the money.
+	 * @param string    $amount  Cash amount.
+	 */
+	private function pay( \WC_Order $order, array $session, string $amount = '1.09' ): void {
+		$origin = array(
+			'register_id' => $session['register_id'],
+			'session_id' => $session['id'],
+		);
+		$row = Register_Sale::cash(
+			$order,
+			$origin + array(
+				'method_id' => 'pos_cash',
+				'amount' => $amount,
+			),
+			$origin
+		);
+		$this->assertIsArray( $row );
+	}
+
+	/** Reopen a paid order and complete it at a till with nothing left to pay.
+	 *
+	 * @param \WC_Order $order   Order.
+	 * @param array     $session Completing session.
+	 */
+	private function complete_again( \WC_Order $order, array $session ): void {
+		Register_Sale::complete(
+			$this->reopen( $order ),
+			array(
+				'register_id' => $session['register_id'],
+				'session_id' => $session['id'],
+			)
+		);
+	}
+
+	/** One entry of the app's list of counted sales.
+	 *
+	 * @param \WC_Order  $order Order.
+	 * @param int        $count Completions counted.
+	 * @param array|null $facts Figures the app held, or null when it sends none.
+	 */
+	private function listed( \WC_Order $order, int $count, ?array $facts = null ): array {
+		$entry = array(
+			'order_uuid' => $order->get_meta( Pos_Uuid::META_KEY ),
+			'count' => $count,
+		);
+		return null === $facts ? $entry : $entry + array( 'counted_facts' => $facts );
+	}
+
+	/** Count the drawer and build a closure that lists the sales the app counted.
+	 *
+	 * @param array $open   Session on the register.
+	 * @param array $listed Counted sales.
+	 */
+	private function listing_fields( array $open, array $listed ): array {
+		$counting = ( new Register_Session_Store() )->transition(
+			$open,
+			array(
+				'status' => 'counting',
+				'counting_started_at_gmt' => '2026-09-11 11:00:00',
+			)
+		);
+		$fields = $this->closure_fields( $counting );
+		$fields['breakdowns']['counted_sales'] = $listed;
+		return $fields;
+	}
+
+	/** Refuse late sales while the sale records still land.
+	 *
+	 * @param callable $work Work to run.
+	 */
+	private function with_late_sales_refused( callable $work ): void {
+		$stuck = static fn( $value, $old ) => $old;
+		add_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck, 10, 2 );
+		try {
+			$work();
+		} finally {
+			remove_filter( 'pre_update_option_wcpos_fiscal_sequence_late_sale', $stuck, 10 );
+		}
+	}
+
+	/** Sale figures for a signed number of teas and sales.
+	 *
+	 * @param int $teas  Teas.
+	 * @param int $sales Sales.
+	 */
+	private function tea_facts( int $teas, int $sales ): array {
+		return array(
+			'transaction_count' => $sales,
+			'items_sold' => (string) $teas,
+			'discounts' => array(
+				'count' => 0,
+				'amount' => '0.0000',
+			),
+			'tax_rates' => array(
+				7 => array(
+					'rate' => 7,
+					'name' => 'VAT 10%',
+					'net' => wc_format_decimal( $teas * 0.99, 4 ),
+					'tax' => wc_format_decimal( $teas * 0.10, 4 ),
+					'gross' => wc_format_decimal( $teas * 1.09, 4 ),
+				),
+			),
+		);
+	}
+
+	/** The order's late sales, oldest first.
+	 *
+	 * @param \WC_Order $order Order.
+	 */
+	private function late_sales( \WC_Order $order ): array {
+		return array_reverse(
+			( new Fiscal_Record_Store() )->list(
+				array(
+					'type' => 'late_sale',
+					'order_id' => $order->get_id(),
+				)
+			)
+		);
+	}
+
+	/** The sale figures of the order's late sales, oldest first.
+	 *
+	 * @param \WC_Order $order Order.
+	 */
+	private function late_facts( \WC_Order $order ): array {
+		return array_column( array_column( $this->late_sales( $order ), 'payload' ), 'sale_facts' );
+	}
+
+	/** Which of the two tills sharing a drawer completes the order first. */
+	public static function provide_completion_orders(): array {
+		return array(
+			'joined till first' => array( true ),
+			'open till first' => array( false ),
+		);
+	}
+
+	/** Each completion is a sale, but the drawer holds the order's items once.
+	 *
+	 * @dataProvider provide_completion_orders
+	 * @param bool $joined_first Whether the joined till completes the order first.
+	 */
+	public function test_sale_completed_in_both_sessions_counts_twice_with_its_items_once( bool $joined_first ): void {
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		list( $first, $second ) = $joined_first ? array( $joined, $open ) : array( $open, $joined );
+		$order = $this->tea_order();
+		$this->pay( $order, $first );
+		$this->complete_again( $order, $second );
+
+		$figures = Session_Figures::for_session( $open );
+		$this->assertSame( array( $first['id'], $second['id'] ), array_column( Completion_History::of( wc_get_order( $order->get_id() ) )->entries(), 'session' ) );
+		$this->assertSame( 2, $figures->sales_count() );
+		$this->assertSame( array( $order->get_id() ), $figures->sale_order_ids() );
+		$this->assertSame( '1', $figures->items_sold() );
+		$this->assertSame( $this->tea_facts( 1, 2 )['tax_rates'], $figures->tax_rates() );
+		$this->assertSame( '101.0900', $figures->expected()['cash'] );
+	}
+
+	/** A completion that names no till takes the sale from none. */
+	public function test_completion_without_a_session_leaves_the_joined_sale_in_the_drawer(): void {
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		$order = $this->tea_order();
+		$this->pay( $order, $joined );
+		$this->complete_again( $order, $joined );
+		$order = wc_get_order( $order->get_id() );
+		$history = json_decode( (string) $order->get_meta( Completion_Stamp::META_KEY ), true );
+		$this->assertCount( 2, $history );
+		$history[1]['session'] = null;
+		$order->update_meta_data( Completion_Stamp::META_KEY, wp_json_encode( $history ) );
+		$order->save();
+
+		$figures = Session_Figures::for_session( $open );
+		$this->assertSame( 1, $figures->sales_count() );
+		$this->assertSame( array( $order->get_id() ), $figures->sale_order_ids() );
+		$this->assertSame( '1', $figures->items_sold() );
+		$this->assertSame( '101.0900', $figures->expected()['cash'] );
+	}
+
+	/** Without history the last payment decides: the drawer has the sale when a joined till took it. */
+	public function test_order_without_history_paid_last_in_the_joined_session_counts(): void {
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		$elsewhere = $this->closure_session( null, 'open' );
+		$paid = function ( array $first, array $last ): \WC_Order {
+			$order = $this->tea_order();
+			$rows = array();
+			foreach ( array(
+				'2026-09-11T09:00:00Z' => array( $first['id'], '0.50' ),
+				'2026-09-11T10:00:00Z' => array( $last['id'], '0.59' ),
+			) as $time => list( $session_id, $amount ) ) {
+				$rows[] = array(
+					'id' => wp_generate_uuid4(),
+					'method_id' => 'pos_cash',
+					'kind' => 'cash',
+					'status' => 'captured',
+					'session_id' => $session_id,
+					'amount' => $amount,
+					'created_at_gmt' => $time,
+				);
+			}
+			Ledger_Seed::rows( $order, $rows, false );
+			remove_action( 'woocommerce_order_status_changed', array( Completion_Stamp::class, 'on_status_changed' ), 5 );
+			try {
+				$order->set_status( 'completed' );
+				$order->save();
+			} finally {
+				add_action( 'woocommerce_order_status_changed', array( Completion_Stamp::class, 'on_status_changed' ), 5, 4 );
+			}
+			$saved = wc_get_order( $order->get_id() );
+			$this->assertTrue( Completion_History::of( $saved )->is_empty() );
+			return $saved;
+		};
+
+		$here = $paid( $elsewhere, $joined );
+		$figures = Session_Figures::for_session( $open );
+		$this->assertSame( 1, $figures->sales_count() );
+		$this->assertSame( array( $here->get_id() ), $figures->sale_order_ids() );
+		$this->assertSame( '1', $figures->items_sold() );
+		$this->assertSame( '100.5900', $figures->expected()['cash'] );
+
+		$paid( $joined, $elsewhere );
+		$figures = Session_Figures::for_session( $open );
+		$this->assertSame( 1, $figures->sales_count() );
+		$this->assertSame( array( $here->get_id() ), $figures->sale_order_ids() );
+		$this->assertSame( '1', $figures->items_sold() );
+		$this->assertSame( '101.0900', $figures->expected()['cash'] );
+	}
+
+	/** The app at the open till may never have seen the joined till's sale. */
+	public function test_unlisted_joined_sale_is_corrected_once_after_the_close(): void {
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		$order = $this->tea_order();
+		$this->pay( $order, $joined );
+		$fields = $this->listing_fields( $open, array() );
+		$closure = ( new Closure_Store() )->create( $fields );
+		$this->assertSame( '101.0900', $closure['expected']['cash'] );
+
+		$late = $this->late_sales( $order );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
+		$this->assertSame( $joined['id'], $late[0]['session_id'] );
+		$this->assertSame( array(), $late[0]['payload']['tender_rows'] );
+		$this->assertSame( $this->tea_facts( 1, 1 ), $late[0]['payload']['sale_facts'] );
+
+		$this->assertSame( $closure['id'], ( new Closure_Store() )->create( $fields )['id'] );
+		Fiscal_Record_Writers::instance()->correct_unlisted_sales( $closure );
+		$this->assertSame( $late, $this->late_sales( $order ) );
+	}
+
+	/** A sale the app counted needs nothing more. */
+	public function test_listed_joined_sale_gets_no_correction(): void {
+		$open = $this->closure_session( null, 'open' );
+		$order = $this->tea_order();
+		$this->pay( $order, $this->join( $open ) );
+		$closure = ( new Closure_Store() )->create( $this->listing_fields( $open, array( $this->listed( $order, 1 ) ) ) );
+		$this->assertSame( '101.0900', $closure['expected']['cash'] );
+		$this->assertSame( array(), $this->late_sales( $order ) );
+	}
+
+	/** The second completion adds its payment, one sale and only the added tea.
+	 *
+	 * @dataProvider provide_completion_orders
+	 * @param bool $joined_first Whether the joined till completes the order first.
+	 */
+	public function test_reopened_joined_sale_after_the_close_writes_one_correction( bool $joined_first ): void {
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		list( $first, $second ) = $joined_first ? array( $joined, $open ) : array( $open, $joined );
+		$order = $this->tea_order();
+		$this->pay( $order, $first );
+		$closure = ( new Closure_Store() )->create( $this->listing_fields( $open, array( $this->listed( $order, 1 ) ) ) );
+		$this->pay( $this->add_tea( $order ), $second );
+
+		$late = $this->late_sales( $order );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
+		$this->assertSame( $second['id'], $late[0]['session_id'] );
+		$this->assertCount( 1, $late[0]['payload']['tender_rows'] );
+		$this->assertSame( array( 'cash' => '1.0900' ), $late[0]['payload']['expected_delta'] );
+		$this->assertSame( $this->tea_facts( 1, 1 ), $late[0]['payload']['sale_facts'] );
+
+		Fiscal_Record_Writers::instance()->correct_unlisted_sales( $closure );
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $order->get_id() ) );
+		$this->assertSame( $late, $this->late_sales( $order ) );
+	}
+
+	/** Two late completions are two sales of the same tea. */
+	public function test_two_late_completions_in_one_drawer_hold_the_items_once(): void {
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		$closure = ( new Closure_Store() )->create( $this->listing_fields( $open, array() ) );
+		$order = $this->tea_order();
+		$this->pay( $order, $joined );
+		$this->complete_again( $order, $open );
+
+		$late = $this->late_sales( $order );
+		$this->assertCount( 2, $late );
+		$this->assertSame( array( $closure['id'], $closure['id'] ), array_column( $late, 'closure_id' ) );
+		$this->assertCount( 2, array_unique( array_column( $late, 'corrects_record_id' ) ) );
+		$this->assertSame( array( '1.0900', '0.0000' ), array_column( array_column( array_column( $late, 'payload' ), 'expected_delta' ), 'cash' ) );
+		$this->assertSame( array( $this->tea_facts( 1, 1 ), $this->tea_facts( 0, 1 ) ), $this->late_facts( $order ) );
+	}
+
+	/** The tea leaves the closed drawer when another register sells it again. */
+	public function test_joined_sale_completed_again_on_another_register_gives_its_items_back(): void {
+		$open = $this->closure_session( null, 'open' );
+		$order = $this->tea_order();
+		$this->pay( $order, $this->join( $open ) );
+		$closure = ( new Closure_Store() )->create( $this->listing_fields( $open, array( $this->listed( $order, 1 ) ) ) );
+		$elsewhere = $this->closure_session( null, 'open' );
+		$this->complete_again( $order, $elsewhere );
+
+		$late = $this->late_sales( $order );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
+		$this->assertSame( array(), $late[0]['payload']['tender_rows'] );
+		$this->assertSame( array( $this->tea_facts( -1, 0 ) ), $this->late_facts( $order ) );
+		$figures = Session_Figures::for_session( $elsewhere );
+		$this->assertSame( 1, $figures->sales_count() );
+		$this->assertSame( '1', $figures->items_sold() );
+	}
+
+	/** Both tills' late payments reach the closed drawer when another register completes the sale. */
+	public function test_payments_from_both_sessions_share_one_correction(): void {
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		$closure = ( new Closure_Store() )->create( $this->listing_fields( $open, array() ) );
+		$order = $this->tea_order();
+		$this->pay( $order, $joined, '0.30' );
+		$this->pay( $order, $open, '0.20' );
+		$this->assertSame( array(), $this->late_sales( $order ) );
+		$this->pay( $order, $this->closure_session( null, 'open' ), '0.59' );
+
+		$late = $this->late_sales( $order );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
+		$this->assertSame( array( '0.30', '0.20' ), array_column( $late[0]['payload']['tender_rows'], 'amount' ) );
+		$this->assertSame( array( 'cash' => '0.5000' ), $late[0]['payload']['expected_delta'] );
+		$this->assertSame( array(), $this->late_facts( $order ) );
+	}
+
+	/** A refused correction waits for the sweep, which writes it once. */
+	public function test_parked_joined_late_sale_is_recovered_once(): void {
+		$open = $this->closure_session( null, 'open' );
+		$order = $this->tea_order();
+		$this->pay( $order, $this->join( $open ) );
+		$closure = null;
+		$this->with_late_sales_refused(
+			function () use ( $open, &$closure ): void {
+				$closure = ( new Closure_Store() )->create( $this->listing_fields( $open, array() ) );
+			}
+		);
+		$this->assertIsArray( $closure );
+		$this->assertSame( array(), $this->late_sales( $order ) );
+		$completion = Completion_History::of( wc_get_order( $order->get_id() ) )->latest();
+		$parked = json_decode( (string) wc_get_order( $order->get_id() )->get_meta( Fiscal_Record_Writers::PENDING_META_KEY ), true );
+		$this->assertSame( array( 'late_sale:' . $completion['id'] ), array_keys( $parked ) );
+
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $order->get_id() ) );
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $order->get_id() ) );
+		$late = $this->late_sales( $order );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
+		$this->assertSame( array( $this->tea_facts( 1, 1 ) ), $this->late_facts( $order ) );
+		$this->assertSame( '', (string) wc_get_order( $order->get_id() )->get_meta( Fiscal_Record_Writers::PENDING_META_KEY ) );
+	}
+
+	/** An older app at the open till lists only the completion it made itself. */
+	public function test_list_naming_one_of_two_completions_ends_with_two_sales_and_one_set_of_items(): void {
+		$open = $this->closure_session( null, 'open' );
+		$order = $this->tea_order();
+		$this->pay( $order, $this->join( $open ) );
+		$this->pay( $this->add_tea( $order ), $open );
+		$counted = $this->tea_facts( 2, 1 );
+		$closure = ( new Closure_Store() )->create( $this->listing_fields( $open, array( $this->listed( $order, 1, $counted ) ) ) );
+
+		// The app counted one sale of two teas, so the correction owes one more sale and no tea.
+		$this->assertSame( '102.1800', $closure['expected']['cash'] );
+		$late = $this->late_sales( $order );
+		$this->assertCount( 1, $late );
+		$this->assertSame( $closure['id'], $late[0]['closure_id'] );
+		$this->assertSame( array(), $late[0]['payload']['tender_rows'] );
+		$this->assertSame( array( $this->tea_facts( 0, 1 ) ), $this->late_facts( $order ) );
 	}
 }
