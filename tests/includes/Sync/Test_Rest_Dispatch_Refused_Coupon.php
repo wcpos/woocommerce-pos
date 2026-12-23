@@ -386,6 +386,7 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 			'negative line total'              => array( '16', '-1', '17' ),
 			'negative discount tax'            => array( '16', '14.4', '1.6', '-0.5' ),
 			'discount tax the lines do not owe' => array( '16', '14.4', '1.6', '0.5' ),
+			'exponent discount'                 => array( '16', '14.4', '1.6e0' ),
 		);
 	}
 

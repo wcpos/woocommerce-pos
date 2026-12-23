@@ -56,6 +56,11 @@ final class Refused_Coupon {
 		return '' !== trim( $code ) && Pos_Uuid::is_uuid( $uuid ) && is_numeric( $discount ) ? Quick_Discount::set_key( $code, null ) . '|' . $uuid . '|' . Money::minor( $discount ) : '';
 	}
 
+	/** A plain non-negative decimal, as the coupon setters store it: no sign, exponent or locale. */
+	private static function is_amount( $value ): bool {
+		return ( is_string( $value ) || is_int( $value ) || is_float( $value ) ) && (bool) preg_match( '/^(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/D', (string) $value );
+	}
+
 	private static function uuid( $line ): string {
 		return Pos_Uuid::read_valid_uuid_from_meta( is_array( $line ) && is_array( $line['meta_data'] ?? null ) ? $line['meta_data'] : array() );
 	}
@@ -66,32 +71,22 @@ final class Refused_Coupon {
 			return;
 		}
 		remove_action( 'woocommerce_order_after_calculate_totals', array( $this, 'judge' ), 10 );
-		$stored = array_map( fn( $item ) => Quick_Discount::set_key( $item->get_code(), Quick_Discount::intent_from_item( $item ) ), array_values( $order->get_coupons() ) );
-		$kept    = array();
+		// Refused claims only, on an order with no coupon: any other coupon's reduction is in the same lines, and the bound below could not tell it apart.
+		if ( array() !== $order->get_coupons() ) {
+			return;
+		}
 		$records = array();
 		$uuids   = array_count_values( array_filter( array_map( array( self::class, 'uuid' ), $this->posted ) ) );
 		foreach ( $this->posted as $line ) {
-			$code   = is_array( $line ) && is_string( $line['code'] ?? null ) ? wc_strtolower( wc_format_coupon_code( wc_clean( $line['code'] ) ) ) : '';
-			$intent = '' !== $code ? Quick_Discount::intent_from_line( $line ) : null;
-			if ( '' === $code || is_wp_error( $intent ) ) {
-				return;
-			}
-			$key   = Quick_Discount::set_key( $code, $intent );
-			$valid = ! self::is_claim( $line ) || in_array( $key, $stored, true ) ? true : ( new \WC_Discounts( $order ) )->is_coupon_valid( new \WC_Coupon( $code ) );
-			if ( ! is_wp_error( $valid ) ) {
-				$kept[] = $key;
-				continue;
-			}
-			if ( ! is_numeric( $line['discount'] ?? null ) || (float) $line['discount'] <= 0 || ! is_numeric( $line['discount_tax'] ?? 0 ) || (float) ( $line['discount_tax'] ?? 0 ) < 0
+			$code  = is_array( $line ) && is_string( $line['code'] ?? null ) ? wc_strtolower( wc_format_coupon_code( wc_clean( $line['code'] ) ) ) : '';
+			$valid = '' !== $code && self::is_claim( $line ) ? ( new \WC_Discounts( $order ) )->is_coupon_valid( new \WC_Coupon( $code ) ) : true;
+			if ( ! is_wp_error( $valid ) || ! self::is_amount( $line['discount'] ?? null ) || (float) $line['discount'] <= 0 || ! self::is_amount( $line['discount_tax'] ?? '0' )
 				|| 1 !== ( $uuids[ self::uuid( $line ) ] ?? 0 ) ) { // The row's identity: one uuid per claim, so a re-push finds it.
 				return;
 			}
 			$records[] = array( $code, html_entity_decode( wp_strip_all_tags( $valid->get_error_message() ), ENT_QUOTES, 'UTF-8' ), $line );
 		}
-		sort( $kept );
-		sort( $stored );
-		// Only refused claims change the coupon set; coupon_lines then leave the request, so the lines keep the till's totals.
-		if ( array() === $records || $kept !== $stored || count( $records ) !== count( array_unique( array_column( $records, 0 ) ) ) ) {
+		if ( count( $records ) !== count( array_unique( array_column( $records, 0 ) ) ) ) {
 			return;
 		}
 		// Bounds, not a replay: each line within its own price, and the claims carry exactly the lines' discount and its tax.
