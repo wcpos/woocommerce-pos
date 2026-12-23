@@ -579,12 +579,13 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 			'unchanged re-push'             => array( 'unchanged' ),
 			're-push among other coupons'   => array( 'among others' ),
 			'unacked claim beside a coupon' => array( 'unacked claim' ),
+			'wcpos/v1 coupon-set edit'      => array( 'v1 edit' ),
 		);
 	}
 
 	/**
 	 * A later push that changes the coupon set re-applies it (wc/v3 removes every coupon item and adds new ones by code):
-	 * the recorded row keeps the store's name and its uuid, never a name the till posts.
+	 * the recorded row keeps the store's name and its uuid, never a name the till posts. The legacy wcpos/v1 update does the same.
 	 *
 	 * @dataProvider coupon_set_changes
 	 */
@@ -596,7 +597,13 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 
 		$payload['coupon_lines'] = 'unacked claim' === $change ? array( $this->claimed( 'offline10', '1.6' ), array( 'code' => 'valid5' ) )
 			: array_merge( array( $this->recorded_echo( $first ) ), 'unchanged' === $change ? array() : array( array( 'code' => 'valid5' ) ) );
-		$again                   = $this->push( $payload, $id );
+		if ( 'v1 edit' === $change ) {
+			$request = $this->wp_rest_patch_request( '/wcpos/v1/orders/' . $id );
+			$request->set_body_params( array( 'coupon_lines' => $payload['coupon_lines'] ) );
+			$again = $this->server->dispatch( $request );
+		} else {
+			$again = $this->push( $payload, $id, 'wcpos/v2' );
+		}
 		$this->assertSame( 200, $again->get_status(), wp_json_encode( $again->get_data() ) );
 		if ( in_array( $change, array( 'removed', 'among others' ), true ) ) {
 			$payload['coupon_lines'] = $again->get_data()['document']['coupon_lines'];
@@ -610,24 +617,6 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$codes = wc_get_order( $id )->get_coupon_codes();
 		sort( $codes );
 		$this->assertSame( in_array( $change, array( 'removed', 'unchanged' ), true ) ? array( 'pos-discount' ) : array( 'pos-discount', 'valid5' ), $codes );
-		$this->assert_named( $id );
-	}
-
-	/** The legacy wcpos/v1 lane re-applies a changed coupon set the same way: the recorded row keeps its name and uuid. */
-	public function test_recorded_row_keeps_its_name_and_uuid_across_a_v1_coupon_set_edit(): void {
-		$this->expired( 'offline10' );
-		$this->coupon( 'valid5', array( 'amount' => 5 ) );
-		list( $id, , $first ) = $this->offline_sale( $this->claimed( 'offline10', '1.6' ) );
-		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
-
-		$request = $this->wp_rest_patch_request( '/wcpos/v1/orders/' . $id );
-		$request->set_body_params( array( 'coupon_lines' => array( $this->recorded_echo( $first ), array( 'code' => 'valid5' ) ) ) );
-		$updated = $this->server->dispatch( $request );
-
-		$this->assertSame( 200, $updated->get_status(), wp_json_encode( $updated->get_data() ) );
-		$codes = wc_get_order( $id )->get_coupon_codes();
-		sort( $codes );
-		$this->assertSame( array( 'pos-discount', 'valid5' ), $codes );
 		$this->assert_named( $id );
 	}
 
