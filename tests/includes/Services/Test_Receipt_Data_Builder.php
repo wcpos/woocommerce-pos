@@ -2985,8 +2985,11 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 		$order->apply_coupon( 'valid5' );
 		$order->save();
 
+		$payload = $this->builder->build( $order, 'live' );
+		$this->assertIsArray( $payload['cashier'] ); // The rows never overwrite the order's cashier.
+		$this->assertArrayHasKey( 'id', $payload['cashier'] );
 		$rows = array();
-		foreach ( $this->builder->build( $order, 'live' )['discounts'] as $row ) {
+		foreach ( $payload['discounts'] as $row ) {
 			$rows[] = array( $row['label'], $row['code'], $row['discount_type'], $row['cashier_label'] );
 		}
 
