@@ -139,9 +139,13 @@ trait Session_Expected_Tests {
 						'id' => wp_generate_uuid4(),
 						'session_id' => wp_generate_uuid4(),
 						'amount' => '999',
+						// Another session's earlier payment, so this session took the last one.
+						'created_at_gmt' => '2026-09-11T09:00:00Z',
 					)
 				);
 				Ledger_Seed::rows( $order, $rows, false );
+				$order->set_date_paid( time() );
+				$order->save();
 			}
 			$this->assertSame(
 				array(
@@ -151,6 +155,7 @@ trait Session_Expected_Tests {
 				Session_Figures::for_session( $session )->expected()
 			);
 			$this->assertSame( 2, Session_Figures::for_session( $session )->sales_count() );
+			wp_get_current_user()->add_cap( 'view_woocommerce_pos_expected_cash' );
 			$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/sessions/' . $session['id'] ) );
 			$this->assertSame( 200, $response->get_status() );
 			$this->assertSame( Session_Figures::for_session( $session )->expected(), $response->get_data()['expected'] );

@@ -27,6 +27,8 @@ class Declared_Fields {
 	public static function for_gateway( WC_Payment_Gateway $gateway ): ?array {
 		/**
 		 * Filters the POS payment method's declared host components.
+		 * A checkbox may carry scope: 'reader', honoured only on a server-mode leg by readers whose capture.hardware.readers[].fields lists its id.
+		 * Reader-scoped components are stripped from a method with a gateway mode or no server mode.
 		 *
 		 * @since 2.0.0
 		 * @hook wcpos_payment_method_fields
@@ -55,6 +57,11 @@ class Declared_Fields {
 					'component' => 'note',
 					'text' => $text( $component['text'] ),
 				);
+				continue;
+			}
+			$scope = $component['scope'] ?? 'payment';
+			if ( 'reader' === $scope && 'checkbox' !== $type ) {
+				Logger::log( sprintf( 'Skipped invalid WCPOS field component for gateway "%s".', $gateway->id ) );
 				continue;
 			}
 			$options = array();
@@ -91,6 +98,10 @@ class Declared_Fields {
 				}
 			} else {
 				$item['prefill'] = in_array( $component['prefill'] ?? null, self::PREFILLS, true ) ? $component['prefill'] : null;
+			}
+			if ( 'reader' === $scope ) {
+				$item['prefill'] = null;
+				$item['scope'] = 'reader';
 			}
 			$seen[ $id ] = true;
 			$components[] = $item;

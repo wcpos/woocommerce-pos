@@ -90,7 +90,7 @@ class Test_Receipt_Data_Schema extends WP_UnitTestCase {
 		$schema = Receipt_Data_Schema::get_json_schema();
 		$tree   = Receipt_Data_Schema::get_field_tree();
 		$mock   = ( new Preview_Receipt_Builder() )->sample();
-		$this->assertSame( '1.4.0', $schema['x-schema-version'] );
+		$this->assertSame( '1.5.0', $schema['x-schema-version'] );
 		$this->assertSame( 'COPY', Receipt_I18n_Labels::get_labels()['copy'] );
 		foreach ( array(
 			'software' => array( 'name', 'plugin_version', 'app_version', 'app_build', 'platform' ),
@@ -338,6 +338,17 @@ class Test_Receipt_Data_Schema extends WP_UnitTestCase {
 		$json_fields = Receipt_Data_Schema::get_json_schema()['properties']['discounts']['items']['properties'];
 		$this->assertArrayHasKey( 'discount_type', $json_fields );
 		$this->assertSame( 'string', $json_fields['discount_type']['type'] );
+	}
+
+	public function test_discount_rows_expose_cashier_label(): void {
+		$discount_fields = Receipt_Data_Schema::get_field_tree()['discounts']['fields'];
+		$json_fields     = Receipt_Data_Schema::get_json_schema()['properties']['discounts']['items']['properties'];
+
+		$this->assertTrue( version_compare( Receipt_Data_Schema::SCHEMA_VERSION, '1.5.0', '>=' ) );
+		$this->assertArrayHasKey( 'cashier_label', $discount_fields );
+		$this->assertSame( 'string', $discount_fields['cashier_label']['type'] );
+		$this->assertArrayHasKey( 'cashier_label', $json_fields );
+		$this->assertSame( 'string', $json_fields['cashier_label']['type'] );
 	}
 
 	/**

@@ -10,6 +10,7 @@ namespace WCPOS\WooCommercePOS\API\V1\Traits;
 use WC_Data;
 use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Services\Barcode_Field;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Settings;
@@ -70,6 +71,14 @@ trait WCPOS_REST_API {
 				);
 			}
 			if ( null === $key || ! array_key_exists( 'value', $meta ) ) {
+				continue;
+			}
+			// This strip covers wcpos/v1 writes keyed by the cashier PIN record, in any letter case
+			// (MySQL matches meta keys case-insensitively). WooCommerce 11.3.1+ also refuses
+			// protected keys itself. On older WooCommerce a user who can already edit the customer
+			// could remove or invalidate the record through other paths, but never forge a working
+			// PIN, because the record's mac is bound to the user id.
+			if ( 0 === strcasecmp( $key, Cashier_Pin::META_KEY ) ) {
 				continue;
 			}
 			$sanitized[] = $meta;

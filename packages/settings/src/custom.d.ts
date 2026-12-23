@@ -4,6 +4,7 @@
 
 declare global {
 	interface WcposSettings {
+		access?: import('./screens/access/rows').AccessTable;
 		currencySymbol?: string;
 		currencyDecimals?: number;
 		getComponent?: (key: string) => import('react').ComponentType | undefined;

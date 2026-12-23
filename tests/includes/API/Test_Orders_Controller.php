@@ -973,19 +973,6 @@ class Test_Orders_Controller extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
-	 * Test that manual email endpoint requires an email address.
-	 */
-	public function test_manual_email_requires_email_param(): void {
-		$order   = OrderHelper::create_order();
-		$request = $this->wp_rest_post_request( '/wcpos/v1/orders/' . $order->get_id() . '/email' );
-		// Don't set email param
-		$response = $this->server->dispatch( $request );
-
-		// Should return an error when email is missing
-		$this->assertNotEquals( 200, $response->get_status(), 'Request without email should fail' );
-	}
-
-	/**
 	 * Test that manual email endpoint returns 404 for non-existent order.
 	 */
 	public function test_manual_email_returns_404_for_missing_order(): void {

@@ -420,7 +420,8 @@ class Write_Controller extends WP_REST_Controller {
 		if ( is_wp_error( $stamped ) ) {
 			return $stamped;
 		}
-		return $this->envelope_document( $this->document_for( $meta, $new_id ), $m['recordId'], $meta, $new_id, $response->get_status(), $writer );
+		$refused = $prepared['context']['selling_refused'] ?? array();
+		return $this->envelope_document( $this->document_for( $meta, $new_id ), $m['recordId'], $meta, $new_id, $response->get_status(), $writer, $refused );
 	}
 
 	/**
@@ -480,10 +481,11 @@ class Write_Controller extends WP_REST_Controller {
 		// The writer's lock spans the current read, the compare, the pre-read and the write, so
 		// nothing it serialises against can land between the compare and the write.
 		$status  = 0;
+		$refused = array();
 		$failure = $writer->with_write_lock(
 			$id,
 			$m['payload'],
-			function () use ( $meta, $id, $m, $writer, $prepared, &$status ) {
+			function () use ( $meta, $id, $m, $writer, $prepared, &$status, &$refused ) {
 				$current = $this->document_for( $meta, $id );
 				if ( ! ( $current instanceof WP_REST_Response ) || $current->get_status() >= 400 ) {
 					return $current;
@@ -512,8 +514,9 @@ class Write_Controller extends WP_REST_Controller {
 				if ( $response->get_status() >= 400 ) {
 					return new WP_REST_Response( $response->get_data(), $response->get_status() );
 				}
-				$data   = $response->get_data();
-				$status = $response->get_status();
+				$data    = $response->get_data();
+				$status  = $response->get_status();
+				$refused = $prepared['context']['selling_refused'] ?? array();
 				$writer->after_update( $id, $m['payload'], $current_bare, is_array( $data ) ? $data : array(), $prepared['context'] );
 				return null;
 			}
@@ -527,7 +530,7 @@ class Write_Controller extends WP_REST_Controller {
 		if ( is_wp_error( $finalized ) ) {
 			return $finalized;
 		}
-		return $this->envelope_document( $this->document_for( $meta, $id ), $m['recordId'], $meta, $id, null, $writer );
+		return $this->envelope_document( $this->document_for( $meta, $id ), $m['recordId'], $meta, $id, null, $writer, $refused );
 	}
 
 	private function apply_delete( string $collection, array $meta, array $m ) {
@@ -763,8 +766,8 @@ class Write_Controller extends WP_REST_Controller {
 		return Pos_Uuid::ensure_in_payload( $bare, $record_id );
 	}
 
-	/** Wrap a collection document in the unchanged mutation response envelope. */
-	private function respond( array $bare, string $record_id, int $status, array $meta, int $id, $writer ) {
+	/** Wrap a collection document in the mutation response envelope; a non-empty `refused` (never persisted) is added after currentRevision. */
+	private function respond( array $bare, string $record_id, int $status, array $meta, int $id, $writer, array $refused = array() ) {
 		$current_revision = $this->revision_for( $meta, $id, $bare );
 		$document = $writer->build_response_document(
 			$bare,
@@ -773,13 +776,14 @@ class Write_Controller extends WP_REST_Controller {
 			$id,
 			\Closure::fromCallable( array( $this, 'default_response_document' ) )
 		);
-		return new WP_REST_Response(
-			array(
-				'document' => $document,
-				'currentRevision' => $current_revision,
-			),
-			$status
+		$envelope = array(
+			'document' => $document,
+			'currentRevision' => $current_revision,
 		);
+		if ( array() !== $refused ) {
+			$envelope['refused'] = $refused;
+		}
+		return new WP_REST_Response( $envelope, $status );
 	}
 
 	/**
@@ -795,16 +799,17 @@ class Write_Controller extends WP_REST_Controller {
 	 * @param int         $id        Record id.
 	 * @param int|null    $status    Status to report, or null to use the document's.
 	 * @param object|null $writer    Writer for the collection, resolved from $meta when null.
+	 * @param array       $refused   Selling_Guard refusals for this push, named in the ack when non-empty.
 	 *
 	 * @return mixed
 	 */
-	private function envelope_document( $document, string $record_id, array $meta, int $id, ?int $status = null, $writer = null ) {
+	private function envelope_document( $document, string $record_id, array $meta, int $id, ?int $status = null, $writer = null, array $refused = array() ) {
 		if ( ! ( $document instanceof WP_REST_Response ) || $document->get_status() >= 400 ) {
 			return $document;
 		}
 		$writer = $writer ?? $this->writer( $meta );
 		$bare = $document->get_data();
-		return $this->respond( is_array( $bare ) ? $bare : array(), $record_id, $status ?? $document->get_status(), $meta, $id, $writer );
+		return $this->respond( is_array( $bare ) ? $bare : array(), $record_id, $status ?? $document->get_status(), $meta, $id, $writer, $refused );
 	}
 
 	/**

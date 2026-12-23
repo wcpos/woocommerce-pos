@@ -75,6 +75,22 @@ final class Test_Order_Notes extends WP_UnitTestCase {
 		$this->assertSame( 'Note Actor', $note->added_by );
 	}
 
+	/** Test the kept-without-permission note names the reason and the cashier. */
+	public function test_unpermitted_change_note_names_the_reason_and_the_cashier(): void {
+		$user_id = self::factory()->user->create( array( 'display_name' => 'Till Cashier' ) );
+		$order   = OrderHelper::create_order();
+
+		Order_Notes::add_unpermitted_change_note( $order, 'You are not allowed to give discounts.', $user_id );
+
+		$note = $this->find_note( $order->get_id(), 'Kept without permission' );
+
+		$this->assertSame(
+			'Kept without permission because the sale already carries a payment: You are not allowed to give discounts. (by Till Cashier)',
+			wp_strip_all_tags( $note->content )
+		);
+		$this->assertFalse( $note->customer_note );
+	}
+
 	/**
 	 * Return the single order note whose content starts with the given prefix.
 	 *

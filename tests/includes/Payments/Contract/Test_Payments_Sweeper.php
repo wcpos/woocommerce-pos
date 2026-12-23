@@ -23,6 +23,7 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 		Sweep_Test_Handler::$calls = array();
 		Sweep_Test_Handler::$on_status = null;
 		Sweep_Test_Handler::$intents = array();
+		Sweep_Test_Handler::$intent_rows = array();
 		Sweep_Test_Handler::$intent_patch = array( 'provider_refs' => array( 'reader' => 'sn-1', 'action' => 'action-1' ) );
 		Sweep_Test_Handler::$voids = array();
 		Sweep_Test_Handler::$preserve_authorized = false;
@@ -494,6 +495,14 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 		// Assert.
 		$this->assertContains( $later_id, Sweep_Test_Handler::$calls );
 		$this->assertNotEmpty( array_filter( $logs, static fn( $line ) => false !== strpos( (string) $line, $voided_id ) && false !== strpos( (string) $line, 'late check' ) ) );
+	}
+
+	public function test_sweeper_dispatch_passes_the_stored_field_values(): void {
+		$this->leg( 600, array( 'provider_refs' => array( 'reader' => 'sn-1' ), 'field_values' => array( 'moto' => true ) ) );
+
+		( new Payments_Sweeper() )->run();
+
+		$this->assertSame( array( 'moto' => true ), Sweep_Test_Handler::$intent_rows[0]['field_values'] );
 	}
 
 	public function test_sweeper_actionless_pending_is_dispatched_then_polled(): void {
@@ -1146,9 +1155,11 @@ class Test_Payments_Sweeper extends \WP_UnitTestCase {
 
 class Sweep_Test_Handler extends Manual_Handler {
 	public static $intents = array();
+	public static $intent_rows = array();
 	public static $intent_patch = array();
 	public function intent( array $row, array $context ) {
 		self::$intents[] = array( $row['id'], $context );
+		self::$intent_rows[] = $row;
 		return self::$intent_patch;
 	}
 	public static $calls = array();
