@@ -406,6 +406,47 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
 	}
 
+	/** A zero claim records nothing: a 0 fixed_cart intent is one the write path itself refuses. */
+	public function test_zero_claim_keeps_todays_refusal(): void {
+		$this->expired( 'offline10' );
+		$product = $this->product( '16' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '16', '16' ) ) );
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $product, '16', '16', $line_ids[0] ) ),
+				'coupon_lines' => array( $this->claimed( 'offline10', '0' ) ),
+			),
+			$id
+		);
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
+	}
+
+	/** Two refused claims posted with one uuid: both are recorded, the shared uuid on neither row. */
+	public function test_uuid_shared_by_two_claims_is_kept_on_neither(): void {
+		$this->expired( 'offline-a' );
+		$this->expired( 'offline-b' );
+		$product = $this->product( '20' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '20', '20' ) ) );
+
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $product, '20', '17', $line_ids[0] ) ),
+				'coupon_lines' => array( $this->claimed( 'offline-a', '1' ), $this->claimed( 'offline-b', '2' ) ),
+			),
+			$id
+		);
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$items = array_values( wc_get_order( $id )->get_coupons() );
+		$this->assertCount( 2, $items );
+		foreach ( $items as $item ) {
+			$this->assertNotSame( self::UUID, $item->get_meta( '_woocommerce_pos_uuid', true ) );
+		}
+		$this->assertSame( '17.00', wc_format_decimal( wc_get_order( $id )->get_total(), 2 ) );
+	}
+
 	/** A refused claim beside another coupon change is not recorded in this slice. */
 	public function test_refused_claim_beside_a_new_valid_coupon_keeps_todays_refusal(): void {
 		$this->expired( 'offline10' );

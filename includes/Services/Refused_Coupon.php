@@ -72,7 +72,7 @@ final class Refused_Coupon {
 				$kept[] = $key;
 				continue;
 			}
-			if ( ! is_numeric( $line['discount'] ?? null ) || (float) $line['discount'] < 0 || ! is_numeric( $line['discount_tax'] ?? 0 ) ) {
+			if ( ! is_numeric( $line['discount'] ?? null ) || (float) $line['discount'] <= 0 || ! is_numeric( $line['discount_tax'] ?? 0 ) ) {
 				return;
 			}
 			$records[] = array( $code, html_entity_decode( wp_strip_all_tags( $valid->get_error_message() ), ENT_QUOTES, 'UTF-8' ), $line );
@@ -103,6 +103,8 @@ final class Refused_Coupon {
 			return;
 		}
 		$taken = array_map( 'wc_strtolower', $order->get_coupon_codes() );
+		$uuids = array_map( fn( $line ) => Pos_Uuid::read_valid_uuid_from_meta( is_array( $line['meta_data'] ?? null ) ? $line['meta_data'] : array() ), $this->posted );
+		$count = array_count_values( array_filter( $uuids ) ); // A uuid posted on two lines would make two rows look like one: kept on neither.
 		foreach ( $this->records as list( $refused, $reason, $line ) ) {
 			for ( $code = 'pos-discount', $n = 2; in_array( $code, $taken, true ) || wc_get_coupon_id_by_code( $code ); $n++ ) {
 				$code = 'pos-discount-' . $n;
@@ -115,7 +117,7 @@ final class Refused_Coupon {
 			$item->add_meta_data( Quick_Discount::META_KEY, array( 'discount_type' => 'fixed_cart', 'amount' => wc_format_decimal( $amount ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
 			$item->add_meta_data( self::META_KEY, array( 'code' => $refused, 'reason' => $reason ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
 			$uuid = Pos_Uuid::read_valid_uuid_from_meta( is_array( $line['meta_data'] ?? null ) ? $line['meta_data'] : array() );
-			if ( '' !== $uuid ) {
+			if ( '' !== $uuid && 1 === $count[ $uuid ] ) {
 				$item->add_meta_data( Pos_Uuid::META_KEY, $uuid );
 			}
 			$order->add_item( $item );
