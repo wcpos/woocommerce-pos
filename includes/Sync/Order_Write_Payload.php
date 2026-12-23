@@ -11,6 +11,7 @@ use WC_Order_Item_Product;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
+use WCPOS\WooCommercePOS\Services\Refused_Coupon;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Reader;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Writer;
 use WP_Error;
@@ -66,8 +67,8 @@ final class Order_Write_Payload {
 	/** Plain item meta the stock helper reads as its baseline (wc_maybe_adjust_line_item_product_stock). */
 	private const STOCK_BASELINE_ITEM_META = array( '_reduced_stock', '_restock_refunded_items' );
 
-	/** Item meta only the server writes: the Tip fee's row mark (ADR 0040 rule 2). */
-	private const SERVER_ITEM_META = array( Ledger::TIP_FEE_META_KEY );
+	/** Item meta only the server writes: the Tip fee's row mark (ADR 0040 rule 2), a refused coupon's name. */
+	private const SERVER_ITEM_META = array( Ledger::TIP_FEE_META_KEY, Refused_Coupon::META_KEY );
 
 	/**
 	 * Shape a CREATE payload for the wc/v3 forward.
@@ -337,6 +338,7 @@ final class Order_Write_Payload {
 			$order = false;
 		}
 		$payload = $this->reconcile_order_item_ids( $order, $payload );
+		$payload = $this->without_internal_item_meta( $order, $payload );
 		$payload = $this->hydrate_line_identity_from_stored( $order, $payload );
 		$payload = $this->sanitize_order_wc_payload( $payload );
 		// Runs last for the same load-bearing reason as for_update: inspect the forwarded identity.
@@ -971,17 +973,25 @@ final class Order_Write_Payload {
 		// keyless value that differ: an edit, not a drop), is left to fail as before; a real
 		// store coupon lends nothing; an item the payload deletes lends nothing.
 		$stored_intents = array();
+		$recorded       = array();
 		foreach ( $order->get_coupons() as $coupon ) {
 			if ( isset( $deleted_coupon_ids[ $coupon->get_id() ] ) ) {
 				continue;
 			}
+			$recorded[ Quick_Discount::set_key( (string) ( $coupon->get_meta( Refused_Coupon::META_KEY, true )['code'] ?? '' ), null ) ] = $coupon->get_code();
 			$intent = Quick_Discount::intent_from_item( $coupon );
 			if ( null !== $intent ) {
 				$stored_intents[ Quick_Discount::set_key( $coupon->get_code(), null ) ] = $intent;
 			}
 		}
+		unset( $recorded[ Quick_Discount::set_key( '', null ) ] ); // A coupon that names no refused code.
 		foreach ( $payload['coupon_lines'] as $i => $line ) {
-			$code   = is_array( $line ) ? ( $line['code'] ?? null ) : null;
+			$code = is_array( $line ) ? ( $line['code'] ?? null ) : null;
+			// A re-pushed offline claim the store recorded (Refused_Coupon) names the refused code: it is that item.
+			if ( is_string( $code ) && Refused_Coupon::is_claim( $line ) && isset( $recorded[ Quick_Discount::set_key( $code, null ) ] ) ) {
+				$code = $recorded[ Quick_Discount::set_key( $code, null ) ];
+				$payload['coupon_lines'][ $i ]['code'] = $code;
+			}
 			$intent = is_string( $code ) ? ( $stored_intents[ Quick_Discount::set_key( $code, null ) ] ?? null ) : null;
 			if ( null === $intent || ! is_array( $line['meta_data'] ?? array() ) || null !== Quick_Discount::intent_from_line( $line )
 				|| ( isset( $line['discount_type'] ) && $intent['discount_type'] !== $line['discount_type'] )
