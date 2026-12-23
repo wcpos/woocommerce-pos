@@ -117,6 +117,46 @@ class Test_Withheld_Fields_Walk extends Sync_REST_Store_Test_Case {
 		$this->assertSame( $data, Withheld_Fields::filter_response( $data, $server, $request ) );
 	}
 
+	/** Invalid UTF-8 makes WordPress rebuild the data, which prints a protected property under its plain name. */
+	public function test_callback_filter_serves_no_cost_from_an_object_with_a_nul_key(): void {
+		// Arrange.
+		$reply    = new class() {
+			/**
+			 * A property the array cast names with NUL bytes.
+			 *
+			 * @var array
+			 */
+			protected $cost_of_goods_sold = array( 'value' => 1.9175 );
+
+			/**
+			 * A property the response keeps.
+			 *
+			 * @var string
+			 */
+			public $label = 'kept';
+		};
+		$response = new \WP_REST_Response(
+			array(
+				'reply' => (object) (array) $reply,
+				'odd'   => array( "\0*\0id" => 1 ),
+				'note'  => "bad \xB1\x31",
+			)
+		);
+		$request  = new WP_REST_Request( 'GET', '/wcpos/v2/orders/pull' );
+		$this->sign_in_with_cookie( $this->restricted_cashier() );
+		// Act.
+		$result = Withheld_Fields::filter_callback_response( $response, array(), $request );
+		$result = Withheld_Fields::filter_response( $result->get_data(), rest_get_server(), $request );
+		$json   = wp_json_encode( $result );
+		// Assert.
+		$this->assertIsString( $json );
+		$this->assertNotSame( '', $json );
+		$decoded = json_decode( $json, true );
+		$this->assertIsArray( $decoded );
+		$this->assert_no_cost( $decoded, 'callback response' );
+		$this->assertSame( array( 'label' => 'kept' ), $decoded['reply'] );
+	}
+
 	/** The admin sees cost in the product, variation, order, order line and refund. */
 	public function test_admin_control_sees_cost_everywhere_it_is_stored(): void {
 		// Arrange.
