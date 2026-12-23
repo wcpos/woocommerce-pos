@@ -387,6 +387,12 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 			'negative discount tax'            => array( '16', '14.4', '1.6', '-0.5' ),
 			'discount tax the lines do not owe' => array( '16', '14.4', '1.6', '0.5' ),
 			'exponent discount'                 => array( '16', '14.4', '1.6e0' ),
+			'exponent discount tax'             => array( '16', '14.4', '1.6', '0e0' ),
+			'20-digit integer discount'         => array( '16', '14.4', '12345678901234567890' ),
+			'20-digit integer discount tax'     => array( '16', '14.4', '1.6', '12345678901234567890' ),
+			'2^62 discount, scaled to 0'        => array( '16', '16', '4611686018427387904' ),
+			'2^62 discount tax, scaled to 0'    => array( '16', '14.4', '1.6', '4611686018427387904' ),
+			'400-digit discount'                => array( '16', '14.4', '1' . str_repeat( '0', 399 ) ),
 			'oversized discount tax'            => array( '16', '14.4', '1.6', '1' . str_repeat( '0', 399 ) ),
 		);
 	}
@@ -456,6 +462,26 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 			),
 			$id
 		);
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
+	}
+
+	/** An amount within the digit bound but past the integer range once scaled to minor units is refused before scaling. */
+	public function test_claim_that_overflows_minor_units_keeps_todays_refusal(): void {
+		update_option( 'woocommerce_price_num_decimals', 8 );
+		$this->expired( 'offline10' );
+		$product = $this->product( '16' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '16', '16' ) ) );
+
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $product, '16', '16', $line_ids[0] ) ),
+				'coupon_lines' => array( $this->claimed( 'offline10', '0.00000001', '999999999999.99999999' ) ),
+			),
+			$id
+		);
+		update_option( 'woocommerce_price_num_decimals', 2 );
 
 		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
 		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );

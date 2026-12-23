@@ -53,12 +53,12 @@ final class Refused_Coupon {
 
 	/** What makes a re-pushed claim an exact repeat of a recorded row: code, line uuid and discount; '' when not one. */
 	public static function repeat_key( string $code, $uuid, $discount ): string {
-		return '' !== trim( $code ) && Pos_Uuid::is_uuid( $uuid ) && is_numeric( $discount ) ? Quick_Discount::set_key( $code, null ) . '|' . $uuid . '|' . Money::minor( $discount ) : '';
+		return '' !== trim( $code ) && Pos_Uuid::is_uuid( $uuid ) && self::is_amount( $discount ) ? Quick_Discount::set_key( $code, null ) . '|' . $uuid . '|' . Money::minor( $discount ) : '';
 	}
 
 	/** A plain non-negative decimal of bounded size, as the coupon setters store it: no sign, exponent or locale. */
 	private static function is_amount( $value ): bool {
-		return ( is_string( $value ) || is_int( $value ) || is_float( $value ) ) && (bool) preg_match( '/^(?:[0-9]{1,12}\.?[0-9]{0,8}|\.[0-9]{1,8})$/D', (string) $value );
+		return ( is_string( $value ) || is_int( $value ) || is_float( $value ) ) && (bool) preg_match( '/^(?:[0-9]{1,12}(?:\.[0-9]{0,8})?|\.[0-9]{1,8})$/D', (string) $value );
 	}
 
 	private static function uuid( $line ): string {
@@ -99,7 +99,8 @@ final class Refused_Coupon {
 		}
 		$claimed = array_sum( array_map( fn( $record ) => (float) $record[2]['discount'], $records ) );
 		$tax     = array_sum( array_map( fn( $record ) => (float) ( $record[2]['discount_tax'] ?? 0 ), $records ) );
-		if ( is_infinite( $spread ) || abs( Money::minor( $claimed ) - Money::minor( $spread ) ) > max( 1, count( $lines ) ) || abs( Money::minor( $tax ) - Money::minor( $taxed ) ) > max( 1, count( $lines ) ) ) {
+		// Sized before scaling: Money::minor() past the integer range wraps, and a wrapped amount could match.
+		if ( max( $claimed, $tax, abs( $spread ), abs( $taxed ) ) * 10 ** wc_get_price_decimals() >= PHP_INT_MAX || abs( Money::minor( $claimed ) - Money::minor( $spread ) ) > max( 1, count( $lines ) ) || abs( Money::minor( $tax ) - Money::minor( $taxed ) ) > max( 1, count( $lines ) ) ) {
 			return;
 		}
 		$this->records = $records;
