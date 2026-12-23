@@ -2966,10 +2966,17 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 
 		$order = wc_create_order();
 		$order->add_product( $product, 1 );
-		foreach ( array( 'pos-discount' => array( 'code' => 'save10', 'reason' => 'Coupon "save10" has expired.' ), 'pos-discount-2' => null ) as $code => $refused ) { // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$named = array( 'code' => 'save10', 'reason' => 'Coupon "save10" has expired.' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$rows  = array(
+			'pos-discount'   => array( $named, array() ),
+			'pos-discount-2' => array( null, array() ),
+			// A cashier label the till set on the row is printed alone, as for any labelled discount.
+			'pos-discount-3' => array( $named, array( 'label' => 'Staff' ) ),
+		);
+		foreach ( $rows as $code => list( $refused, $label ) ) {
 			$item = new \WC_Order_Item_Coupon();
 			$item->set_props( array( 'code' => $code, 'discount' => '1.6' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
-			$item->add_meta_data( '_wcpos_quick_discount', array( 'discount_type' => 'fixed_cart', 'amount' => '1.6' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+			$item->add_meta_data( '_wcpos_quick_discount', array( 'discount_type' => 'fixed_cart', 'amount' => '1.6' ) + $label ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
 			if ( $refused ) {
 				$item->add_meta_data( '_wcpos_refused_coupon', $refused );
 			}
@@ -2987,6 +2994,7 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 			array(
 				array( 'save10', 'save10', 'fixed_cart', '' ),
 				array( 'Discount', 'pos-discount-2', 'fixed_cart', '' ),
+				array( 'Staff', 'pos-discount-3', 'fixed_cart', 'Staff' ),
 				array( 'valid5', 'valid5', 'fixed_cart', '' ),
 			),
 			$rows
