@@ -242,7 +242,8 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
 	}
 
-	public function test_claim_on_create_is_ignored_and_keeps_the_draft(): void {
+	/** The create keeps today's refusal; the draft wc/v3 left is removed (ruled 2026-12-22, #3120). */
+	public function test_claim_on_create_is_ignored_and_keeps_todays_refusal(): void {
 		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
 		$product = $this->product( '16' );
 
@@ -256,9 +257,7 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
-		$draft = wc_get_order( $response->get_data()['data']['new_draft_order_id'] );
-		$this->assertSame( 'checkout-draft', $draft->get_status() );
-		$this->assertCount( 0, $draft->get_coupons() );
+		$this->assertFalse( wc_get_order( (int) $response->get_data()['data']['new_draft_order_id'] ) );
 	}
 
 	public function test_claimed_valid_coupon_applies_as_the_real_coupon(): void {
@@ -326,20 +325,7 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 	 * @dataProvider expired_or_deleted
 	 */
 	public function test_tax_inclusive_store_keeps_the_tills_total( bool $deleted ): void {
-		update_option( 'woocommerce_calc_taxes', 'yes' );
-		update_option( 'woocommerce_prices_include_tax', 'yes' );
-		update_option( 'woocommerce_tax_based_on', 'base' );
-		update_option( 'woocommerce_default_country', 'GB' );
-		TaxHelper::create_tax_rate(
-			array(
-				'country'  => 'GB',
-				'rate'     => '20.0000',
-				'name'     => 'VAT',
-				'priority' => 1,
-				'compound' => false,
-				'shipping' => true,
-			)
-		);
+		$this->inclusive_vat();
 		$coupon = $this->coupon(
 			'offline12',
 			array(
@@ -366,6 +352,134 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
 		$this->assert_named_discount( $id, 'offline12', 'fixed_cart', '12', '10.00', '108.00' );
 		$this->assertSame( '18.00', wc_format_decimal( wc_get_order( $id )->get_total_tax(), 2 ) );
+	}
+
+	/** One 20% rate on a tax-inclusive GB store. */
+	private function inclusive_vat(): void {
+		update_option( 'woocommerce_calc_taxes', 'yes' );
+		update_option( 'woocommerce_prices_include_tax', 'yes' );
+		update_option( 'woocommerce_tax_based_on', 'base' );
+		update_option( 'woocommerce_default_country', 'GB' );
+		TaxHelper::create_tax_rate(
+			array(
+				'country'  => 'GB',
+				'rate'     => '20.0000',
+				'name'     => 'VAT',
+				'priority' => 1,
+				'compound' => false,
+				'shipping' => true,
+			)
+		);
+	}
+
+	/**
+	 * A $110 minimum on a tax-inclusive store: the till's line is 100.00 net, 120.00 gross, and carries no
+	 * subtotal_tax. The coupon is valid on what wc/v3 writes, so it applies as the real coupon.
+	 */
+	public function test_valid_coupon_on_a_tax_inclusive_store_applies_as_the_real_coupon(): void {
+		$this->inclusive_vat();
+		$this->coupon(
+			'min110',
+			array(
+				'discount_type'  => 'fixed_cart',
+				'amount'         => 12,
+				'minimum_amount' => 110,
+			)
+		);
+		$product = $this->product( '120' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '100', '100' ) ) );
+
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $product, '100', '90', $line_ids[0] ) ),
+				'coupon_lines' => array( $this->claimed( 'min110', '10', '2' ) ),
+			),
+			$id
+		);
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$item = $this->single_coupon( $id );
+		$this->assertSame( 'min110', $item->get_code() );
+		$this->assertSame( '', $item->get_meta( '_wcpos_refused_coupon', true ) );
+		$this->assertSame( '108.00', wc_format_decimal( wc_get_order( $id )->get_total(), 2 ) );
+	}
+
+	/**
+	 * A $10 line kept by id without its subtotal: wc/v3 prices it from storage, so 10% of the till's pushed
+	 * $16 says nothing about the $26 the coupon would apply to. The claim keeps today's refusal.
+	 */
+	public function test_line_kept_without_its_subtotal_keeps_todays_refusal(): void {
+		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+		$product = $this->product( '16' );
+		$other   = $this->product( '10' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '16', '16' ), $this->line( $other, '10', '10' ) ) );
+
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $product, '16', '14.4', $line_ids[0] ), array( 'id' => $line_ids[1] ) ),
+				'coupon_lines' => array( $this->claimed( 'offline10', '1.6' ) ),
+			),
+			$id
+		);
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
+	}
+
+	/** One refused code claimed twice: the second claim is not converted again, so the push 400s as today. */
+	public function test_second_claim_of_one_code_keeps_todays_refusal(): void {
+		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+
+		list( $id, , $response ) = $this->offline_sale( array( $this->claimed( 'offline10', '1.6' ), $this->claimed( 'offline10', '1.6' ) ) );
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
+	}
+
+	/** One POS uuid posted on two converted lines would make them look like one line: neither keeps it. */
+	public function test_one_uuid_on_two_converted_lines_is_kept_on_neither(): void {
+		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+		$this->coupon( 'gone1' )->delete( true );
+		$uuid = array(
+			'key'   => '_woocommerce_pos_uuid',
+			'value' => '7c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5',
+		);
+		$lines                 = array( $this->claimed( 'offline10', '1.6' ), $this->claimed( 'gone1', '1' ) );
+		$lines[0]['meta_data'][] = $uuid;
+		$lines[1]['meta_data'][] = $uuid;
+
+		list( $id, , $response ) = $this->offline_sale( $lines );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$coupons = wc_get_order( $id )->get_coupons();
+		$this->assertCount( 2, $coupons );
+		foreach ( $coupons as $item ) {
+			$this->assertNotSame( $uuid['value'], $item->get_meta( '_woocommerce_pos_uuid', true ) );
+		}
+	}
+
+	/** The till removes the named discount and claims the coupon again, valid by now: the real coupon applies. */
+	public function test_removed_named_discount_is_not_restored_for_a_new_claim(): void {
+		$coupon = $this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+		list( $id, $payload, $first ) = $this->offline_sale( array( $this->claimed( 'offline10', '1.6' ) ) );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+		$coupon->set_props( array( 'date_expires' => time() + DAY_IN_SECONDS ) );
+		$coupon->save();
+
+		$payload['coupon_lines'] = array(
+			array(
+				'id'   => $this->single_coupon( $id )->get_id(),
+				'code' => null,
+			),
+			$this->claimed( 'offline10', '1.6' ),
+		);
+		$again                   = $this->push( $payload, $id );
+
+		$this->assertSame( 200, $again->get_status(), wp_json_encode( $again->get_data() ) );
+		$this->assertSame( 'offline10', $this->single_coupon( $id )->get_code() );
+		$this->assertSame( '14.40', wc_format_decimal( wc_get_order( $id )->get_total(), 2 ) );
 	}
 
 	public static function price_modes(): array {
@@ -623,7 +737,7 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 					'date_expires' => time() - DAY_IN_SECONDS,
 				),
 			),
-			're-enabled'     => array( array( 'date_expires' => null ) ),
+			're-enabled'     => array( array( 'date_expires' => time() + DAY_IN_SECONDS ) ),
 		);
 	}
 

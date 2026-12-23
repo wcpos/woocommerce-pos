@@ -459,6 +459,56 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 		$this->assert_unscoped();
 	}
 
+	/** A refused coupon's name (Refused_Coupon::META_KEY) is the store's: a v1 update cannot post one. */
+	public function test_v1_update_does_not_store_a_posted_refusal_name(): void {
+		$order                 = $this->created_order( 'v1', $this->payload( array() ) );
+		$line                  = $this->quick_line();
+		$line['meta_data'][]   = array(
+			'key' => '_wcpos_refused_coupon',
+			'value' => array(
+				'code' => 'forged',
+				'reason' => 'Not the store.',
+			),
+		);
+		$response = $this->write_order( 'v1', array( 'coupon_lines' => array( $line ) ), $order->get_id() );
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( '', $this->single_coupon( wc_get_order( $order->get_id() ) )->get_meta( '_wcpos_refused_coupon', true ) );
+	}
+
+	/** A v1 edit that re-applies the coupon set keeps the name the store gave a converted discount. */
+	public function test_v1_coupon_set_edit_keeps_the_stored_refusal_name(): void {
+		update_option( 'woocommerce_prices_include_tax', 'no' );
+		$real = new WC_Coupon();
+		$real->set_code( 'real-five' );
+		$real->set_discount_type( 'percent' );
+		$real->set_amount( '5' );
+		$real->save();
+		$order = $this->created_order( 'v1', $this->payload( array( $this->quick_line() ), '100' ) );
+		$named = array(
+			'code' => 'offline10',
+			'reason' => 'This coupon has expired.',
+		);
+		$item = $this->single_coupon( $order );
+		$item->update_meta_data( '_wcpos_refused_coupon', $named );
+		$item->save();
+
+		$response = $this->write_order( 'v1', array( 'coupon_lines' => array( $this->quick_line(), array( 'code' => 'real-five' ) ) ), $order->get_id() );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$kept = array();
+		foreach ( wc_get_order( $order->get_id() )->get_coupons() as $coupon ) {
+			$kept[ $coupon->get_code() ] = $coupon->get_meta( '_wcpos_refused_coupon', true );
+		}
+		ksort( $kept );
+		$this->assertSame(
+			array(
+				'pos-discount' => $named,
+				'real-five' => '',
+			),
+			$kept
+		);
+	}
+
 	/** @dataProvider lanes */
 	public function test_later_store_coupon_with_same_code_does_not_rewrite_a_pos_order_on_recalculate( string $lane ): void {
 		$order = $this->created_order( $lane, $this->payload( array( $this->quick_line( 'percent', '8.333333' ) ) ) );

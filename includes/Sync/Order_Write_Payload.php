@@ -341,6 +341,7 @@ final class Order_Write_Payload {
 		}
 		$payload = $this->reconcile_order_item_ids( $order, $payload );
 		$payload = $this->hydrate_line_identity_from_stored( $order, $payload );
+		$payload = $order ? Refused_Coupon::keep_names( $order, $payload ) : $payload;
 		$payload = $this->sanitize_order_wc_payload( $payload );
 		// Runs last for the same load-bearing reason as for_update: inspect the forwarded identity.
 		return $this->drop_unchanged_line_identity( $order, $payload );

@@ -9,6 +9,7 @@ namespace WCPOS\WooCommercePOS\Services;
 
 use WCPOS\WooCommercePOS\Sync\Meta_Entry;
 use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
+use WCPOS\WooCommercePOS\Sync\Order_Write_Payload;
 use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 
 /**
@@ -34,17 +35,19 @@ final class Refused_Coupon {
 	 * @return array The payload, unchanged unless a claimed line was refused.
 	 */
 	public static function convert_claims( \WC_Order $order, array $payload ): array {
+		$payload = self::keep_names( $order, $payload );
+
 		$lines  = isset( $payload['coupon_lines'] ) && is_array( $payload['coupon_lines'] ) ? $payload['coupon_lines'] : array();
 		$stored = array();
-		$kept   = array();
 		$named  = array();
+		// A named discount the push deletes lends a new claim nothing: that claim is judged afresh.
+		$deleted = array_map( 'intval', array_column( array_filter( $lines, array( Order_Write_Payload::class, 'is_coupon_deletion_marker' ) ), 'id' ) );
 		foreach ( $order->get_coupons() as $item ) {
 			$code            = Quick_Discount::normalize_code( $item->get_code() );
 			$stored[ $code ] = true;
 			$refused         = $item->get_meta( self::META_KEY, true );
 			$intent          = Quick_Discount::intent_from_item( $item );
-			if ( is_array( $refused ) && is_string( $refused['code'] ?? null ) && null !== $intent ) {
-				$kept[ $code ] = $refused;
+			if ( is_array( $refused ) && is_string( $refused['code'] ?? null ) && null !== $intent && ! in_array( $item->get_id(), $deleted, true ) ) {
 				$named[ Quick_Discount::normalize_code( $refused['code'] ) ] = array( $item->get_code(), $intent, $refused );
 			}
 		}
@@ -63,26 +66,26 @@ final class Refused_Coupon {
 				return is_array( $line ) && is_numeric( $line['subtotal'] ?? null );
 			}
 		);
+		// A line kept by id without its subtotal (not a deletion marker) is priced from storage: the basket cannot be judged.
+		$unpriced = array_filter(
+			is_array( $payload['line_items'] ?? null ) ? $payload['line_items'] : array(),
+			static function ( $line ) {
+				return is_array( $line ) && ! is_numeric( $line['subtotal'] ?? null ) && ! ( array_key_exists( 'product_id', $line ) && null === $line['product_id'] );
+			}
+		);
 		$subtotal  = $posted ? array_sum( array_map( 'floatval', array_column( $posted, 'subtotal' ) ) ) : (float) $order->get_subtotal();
 		$discounts = null;
-		// Spend limits judge the till's lines, as wc/v3 will after the write (gross on a tax-inclusive store).
-		$spend = $subtotal + ( $order->get_prices_include_tax() ? array_sum( array_map( 'floatval', array_column( $posted, 'subtotal_tax' ) ) ) : 0 );
+		// Spend limits judge the till's lines as wc/v3 will after the write, gross on a tax-inclusive store: there only if each line carries its subtotal_tax, else wc/v3 judges spend.
+		$taxes = array_filter( array_column( $posted, 'subtotal_tax' ), 'is_numeric' );
+		$spend = $order->get_prices_include_tax() ? ( count( $taxes ) === count( $posted ) ? $subtotal + array_sum( array_map( 'floatval', $taxes ) ) : null ) : $subtotal;
 		$below = static function ( $below, $coupon ) use ( $posted, $spend ) {
-			return $posted ? $coupon->get_minimum_amount() > $spend : $below;
+			return $posted ? null !== $spend && $coupon->get_minimum_amount() > $spend : $below;
 		};
 		$above = static function ( $above, $coupon ) use ( $posted, $spend ) {
-			return $posted ? $coupon->get_maximum_amount() < $spend : $above;
+			return $posted ? null !== $spend && $coupon->get_maximum_amount() < $spend : $above;
 		};
 		foreach ( $lines as $i => $line ) {
 			$code = is_array( $line ) && is_string( $line['code'] ?? null ) ? Quick_Discount::normalize_code( $line['code'] ) : '';
-			// A kept named discount carries its stored name: the till's echo of it is stripped as server meta.
-			if ( isset( $kept[ $code ] ) && is_array( $line['meta_data'] ?? array() ) ) {
-				$payload['coupon_lines'][ $i ]['meta_data'][] = array(
-					'key'   => self::META_KEY,
-					'value' => $kept[ $code ],
-				);
-				continue;
-			}
 			// A code already on the order is not re-validated by wc/v3: it stays the real coupon.
 			if ( '' === $code || ! self::is_claimed( $line ) || isset( $stored[ $code ] ) || null !== Quick_Discount::intent_from_line( $line ) ) {
 				continue;
@@ -90,6 +93,9 @@ final class Refused_Coupon {
 			// A claim converted before maps to its stored discount, whatever the coupon has become since.
 			if ( isset( $named[ $code ] ) ) {
 				$payload['coupon_lines'][ $i ] = self::named_line( $line, ...$named[ $code ] );
+				continue;
+			}
+			if ( $unpriced ) {
 				continue;
 			}
 			$discounts = $discounts ?? new \WC_Discounts( $order );
@@ -119,6 +125,8 @@ final class Refused_Coupon {
 			}
 			$minted           = self::mint( $taken );
 			$taken[ $minted ] = true;
+			// One refused code converts once a push: a second claim of it reaches wc/v3 as the coupon.
+			$stored[ $code ] = true;
 			$intent           = array(
 				'discount_type' => $percent ? 'percent' : 'fixed_cart',
 				'amount'        => $percent ? wc_format_decimal( $coupon->get_amount() ) : wc_format_decimal( $amount, wc_get_price_decimals() ),
@@ -128,6 +136,42 @@ final class Refused_Coupon {
 				'reason' => wp_strip_all_tags( html_entity_decode( $valid->get_error_message(), ENT_QUOTES ) ),
 			);
 			$payload['coupon_lines'][ $i ] = self::named_line( $line, $minted, $intent, $refusal );
+		}
+		return $payload;
+	}
+
+	/**
+	 * Only the store names a refused coupon: a posted name is dropped, a line naming a stored named discount gets its stored one.
+	 *
+	 * @param \WC_Abstract_Order $order   The stored order.
+	 * @param array              $payload Update payload about to be forwarded.
+	 */
+	public static function keep_names( \WC_Abstract_Order $order, array $payload ): array {
+		$kept = array();
+		foreach ( $order->get_coupons() as $item ) {
+			$refused = $item->get_meta( self::META_KEY, true );
+			if ( is_array( $refused ) && is_string( $refused['code'] ?? null ) && null !== Quick_Discount::intent_from_item( $item ) ) {
+				$kept[ Quick_Discount::normalize_code( $item->get_code() ) ] = $refused;
+			}
+		}
+		foreach ( is_array( $payload['coupon_lines'] ?? null ) ? $payload['coupon_lines'] : array() as $i => $line ) {
+			$code = is_array( $line ) && is_string( $line['code'] ?? null ) ? Quick_Discount::normalize_code( $line['code'] ) : '';
+			if ( '' === $code || ! is_array( $line['meta_data'] ?? array() ) || ! ( isset( $line['meta_data'] ) || isset( $kept[ $code ] ) ) ) {
+				continue;
+			}
+			$meta = array_filter(
+				$line['meta_data'] ?? array(),
+				static function ( $entry ) {
+					return self::META_KEY !== Meta_Entry::key( $entry );
+				}
+			);
+			if ( isset( $kept[ $code ] ) ) {
+				$meta[] = array(
+					'key'   => self::META_KEY,
+					'value' => $kept[ $code ],
+				);
+			}
+			$payload['coupon_lines'][ $i ]['meta_data'] = array_values( $meta );
 		}
 		return $payload;
 	}

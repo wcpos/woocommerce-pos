@@ -8,7 +8,6 @@
 namespace WCPOS\WooCommercePOS\Services;
 
 use WCPOS\WooCommercePOS\Sync\Meta_Entry;
-use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 
 /**
  * Makes cashier intent available to WooCommerce only during a POS order write.
@@ -33,9 +32,9 @@ final class Quick_Discount {
 	private $intents = array();
 
 	/**
-	 * Refused-coupon names (Refused_Coupon::META_KEY) and the line's POS uuid, indexed by normalized code.
+	 * Refused-coupon names (Refused_Coupon::META_KEY), indexed by normalized code.
 	 *
-	 * @var array<string, array{0: array, 1: string}>
+	 * @var array<string, array>
 	 */
 	private $refused = array();
 
@@ -140,7 +139,7 @@ final class Quick_Discount {
 			$this->intents[ $code ] = $intent;
 			foreach ( $line['meta_data'] ?? array() as $entry ) {
 				if ( Refused_Coupon::META_KEY === Meta_Entry::key( $entry ) && is_array( Meta_Entry::value( $entry ) ) ) {
-					$this->refused[ $code ] = array( Meta_Entry::value( $entry ), Pos_Uuid::read_valid_uuid_from_meta( $line['meta_data'] ) );
+					$this->refused[ $code ] = Meta_Entry::value( $entry );
 				}
 			}
 		}
@@ -233,12 +232,7 @@ final class Quick_Discount {
 				$item->update_meta_data( 'coupon_info', $coupon->get_short_info() );
 				$item->update_meta_data( self::META_KEY, $this->intents[ $code ] );
 				if ( isset( $this->refused[ $code ] ) ) {
-					list( $refused, $uuid ) = $this->refused[ $code ];
-					$item->update_meta_data( Refused_Coupon::META_KEY, $refused );
-					// The till pairs coupon lines by uuid: the discount keeps the claimed line's.
-					if ( '' !== $uuid ) {
-						$item->update_meta_data( Pos_Uuid::META_KEY, $uuid );
-					}
+					$item->update_meta_data( Refused_Coupon::META_KEY, $this->refused[ $code ] );
 				}
 				$item->save();
 			}
