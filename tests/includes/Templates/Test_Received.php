@@ -508,24 +508,38 @@ class Test_Received extends WCPOS_REST_Unit_Test_Case {
 
 	/**
 	 * PHP refuses to assign a property whose name starts with NUL; line meta written straight
-	 * into the database can hold an object with one, and the page still renders.
+	 * into the database can hold an object with one, and the page still renders without cost,
+	 * also when invalid UTF-8 makes WordPress rebuild the data before it encodes it.
 	 *
-	 * @testWith [true]
-	 *           [false]
+	 * @testWith [true, false]
+	 *           [false, false]
+	 *           [true, true]
 	 *
-	 * @param bool $recorded Whether the order has a recorded cashier.
+	 * @param bool $recorded     Whether the order has a recorded cashier.
+	 * @param bool $invalid_utf8 Whether the order response holds invalid UTF-8.
 	 */
-	public function test_received_snapshot_object_meta_with_nul_key_renders_the_page( bool $recorded ): void {
+	public function test_received_snapshot_object_meta_with_nul_key_renders_the_page( bool $recorded, bool $invalid_utf8 ): void {
 		global $wpdb;
+		$add_invalid = static function ( $response ) {
+			$response->data['vendor_note'] = "bad \xB1\x31";
+			return $response;
+		};
 		try {
 			// Arrange.
 			$reply = new class() {
 				/**
 				 * A property the array cast names with NUL bytes.
 				 *
-				 * @var string
+				 * @var array
 				 */
-				protected $id = 'reply-1';
+				protected $cost_of_goods_sold = array( 'value' => 1.9175 );
+
+				/**
+				 * A cost the page withholds.
+				 *
+				 * @var float
+				 */
+				public $_cogs_value = 1.9175;
 
 				/**
 				 * A property the page keeps.
@@ -543,6 +557,9 @@ class Test_Received extends WCPOS_REST_Unit_Test_Case {
 			$this->assertInstanceOf( \stdClass::class, $stored );
 			$this->assertNotEmpty( preg_grep( '/^\0/', array_keys( (array) $stored ) ) );
 			wp_set_current_user( 0 );
+			if ( $invalid_utf8 ) {
+				add_filter( 'woocommerce_rest_prepare_shop_order_object', $add_invalid );
+			}
 
 			// Act.
 			$output = $this->render_received( $order );
@@ -551,10 +568,12 @@ class Test_Received extends WCPOS_REST_Unit_Test_Case {
 			$this->assertSame( 1, preg_match( '/var order = (.+);/', $output, $matches ) );
 			$posted = json_decode( $matches[1], true );
 			$this->assertIsArray( $posted );
+			$this->assertSame( $invalid_utf8, isset( $posted['vendor_note'] ), 'Only the invalid UTF-8 case runs the filter.' );
 			$this->assert_no_cost( $posted, 'received page' );
 			$line_meta = array_merge( ...array_column( $posted['line_items'], 'meta_data' ) );
 			$this->assertSame( array( 'label' => 'kept' ), array_column( $line_meta, 'value', 'key' )['_vendor_reply'] ?? null );
 		} finally {
+			remove_filter( 'woocommerce_rest_prepare_shop_order_object', $add_invalid );
 			wp_set_current_user( 0 );
 			$this->restore_withheld_state();
 		}
