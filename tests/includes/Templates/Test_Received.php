@@ -10,6 +10,7 @@ namespace WCPOS\WooCommercePOS\Tests\Templates;
 require_once __DIR__ . '/../../Helpers/Withheld_Fields_Walk.php';
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\OrderHelper;
+use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 use WCPOS\WooCommercePOS\Templates\Received;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WCPOS\WooCommercePOS\Tests\Helpers\Withheld_Fields_Walk;
@@ -400,29 +401,48 @@ class Test_Received extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * A cashier who holds both the customer-details and the cost permission.
+	 */
+	private function cost_cashier(): int {
+		$cashier = $this->cashier( true );
+		( new \WP_User( $cashier ) )->add_cap( 'view_woocommerce_pos_costs' );
+		$this->assertTrue( user_can( $cashier, 'view_woocommerce_pos_costs' ) );
+		return $cashier;
+	}
+
+	/**
+	 * A contact_order() with a costed product line, saved with Cost of Goods Sold on.
+	 *
+	 * @param int   $cashier_id Value stored in `_pos_user`.
+	 * @param array $line_meta  Meta for the costed line, by key.
+	 */
+	private function costed_order( int $cashier_id, array $line_meta = array() ): \WC_Order {
+		$this->enable_cogs();
+		$this->create_cost_products();
+		$order = $this->contact_order( $cashier_id );
+		$line  = $order->get_item( $order->add_product( wc_get_product( $this->ids['simple'] ), 1 ), false );
+		foreach ( $line_meta as $key => $value ) {
+			$line->update_meta_data( $key, $value );
+		}
+		$order->calculate_totals();
+		$order->save();
+		return $order;
+	}
+
+	/**
 	 * The order key is enough to read the page, so cost stays out of the snapshot even for a
 	 * cashier who may see it; their contact details still come back.
 	 */
 	public function test_received_snapshot_permitted_cashier_withholds_cost_and_carries_contact(): void {
 		try {
 			// Arrange.
-			$this->enable_cogs();
-			$this->create_cost_products();
-			$cashier = $this->cashier( true );
-			$user    = new \WP_User( $cashier );
-			$user->add_cap( 'view_woocommerce_pos_costs' );
-			$user->add_cap( 'read_private_shop_orders' ); // The orders route's own read check.
-			$this->assertTrue( user_can( $cashier, 'view_woocommerce_pos_costs' ) );
-			$order = $this->contact_order( $cashier );
-			$order->add_product( wc_get_product( $this->ids['simple'] ), 1 );
-			$order->calculate_totals();
-			$order->save();
+			$cashier = $this->cost_cashier();
+			$order   = $this->costed_order( $cashier );
+			Pos_Uuid::ensure_uuid( $order ); // The v2 pull stops at an order without one.
 
 			// The same cashier's own till is sent the cost, so there is one to withhold.
 			wp_set_current_user( $cashier );
-			list( $status, $body ) = $this->serve( $this->wp_rest_get_request( '/wcpos/v1/orders/' . $order->get_id() ) );
-			$paths                 = $this->cost_paths( $body );
-			$this->assertSame( 200, $status, (string) wp_json_encode( $body ) );
+			$paths = $this->cost_paths( $this->pulled_order( $order->get_id() )['payload'] );
 			$this->assertContains( '/cost_of_goods_sold', $paths );
 			$this->assertNotEmpty( preg_grep( '#^/line_items/\d+/cost_of_goods_sold$#', $paths ) );
 			wp_set_current_user( 0 );
@@ -443,6 +463,75 @@ class Test_Received extends WCPOS_REST_Unit_Test_Case {
 			foreach ( $contact as $key => $value ) {
 				$this->assertSame( $value, $posted['billing'][ $key ] ?? null, $key );
 			}
+			$this->assert_no_cost( $posted, 'received page' );
+		} finally {
+			wp_set_current_user( 0 );
+			$this->restore_withheld_state();
+		}
+	}
+
+	/**
+	 * An object cast to an array keeps NUL-prefixed keys for its protected properties, and PHP
+	 * refuses to decode those as objects; the page still carries no cost.
+	 */
+	public function test_received_snapshot_undecodable_line_meta_withholds_cost(): void {
+		try {
+			// Arrange.
+			$reply = new class() {
+				/**
+				 * A property the array cast names with NUL bytes.
+				 *
+				 * @var string
+				 */
+				protected $id = 'reply-1';
+			};
+			$order = $this->costed_order( $this->cost_cashier(), array( '_vendor_reply' => (array) $reply ) );
+			wp_cache_flush();
+			wp_set_current_user( 0 );
+
+			// Act.
+			$output = $this->render_received( $order );
+
+			// Assert.
+			$this->assertSame( 1, preg_match( '/var order = (.+);/', $output, $matches ) );
+			$this->assertNull( json_decode( $matches[1] ), 'The order JSON must not decode as objects.' );
+			$posted = json_decode( $matches[1], true );
+			$this->assertIsArray( $posted );
+			$this->assert_no_cost( $posted, 'received page' );
+			$line_meta = array_merge( ...array_column( $posted['line_items'], 'meta_data' ) );
+			$this->assertContains( '_vendor_reply', array_column( $line_meta, 'key' ) );
+		} finally {
+			wp_set_current_user( 0 );
+			$this->restore_withheld_state();
+		}
+	}
+
+	/**
+	 * A store that turned Cost of Goods Sold off still has the cost in its line meta; it stays
+	 * out of the page even when the viewer is the order's own cashier, who may see it.
+	 */
+	public function test_received_snapshot_cost_feature_off_after_use_withholds_cost_from_a_permitted_viewer(): void {
+		try {
+			// Arrange.
+			$cashier = $this->cost_cashier();
+			$order   = $this->costed_order( $cashier );
+			update_option( 'woocommerce_feature_cost_of_goods_sold_enabled', 'no' );
+			wp_cache_flush();
+			$stored = array();
+			foreach ( wc_get_order( $order->get_id() )->get_items() as $item ) {
+				$stored = array_merge( $stored, wp_list_pluck( $item->get_meta_data(), 'key' ) );
+			}
+			$this->assertContains( '_cogs_value', $stored );
+			wp_set_current_user( $cashier );
+
+			// Act.
+			$output = $this->render_received( $order );
+
+			// Assert.
+			$this->assertSame( $cashier, get_current_user_id() );
+			$this->assertSame( 1, preg_match( '/var order = (.+);/', $output, $matches ) );
+			$posted = json_decode( $matches[1], true );
+			$this->assertIsArray( $posted );
 			$this->assert_no_cost( $posted, 'received page' );
 		} finally {
 			wp_set_current_user( 0 );

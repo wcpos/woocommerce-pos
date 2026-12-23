@@ -124,7 +124,10 @@ final class Withheld_Fields {
 	 * @return mixed
 	 */
 	public static function without_costs( $data ) {
-		return self::strip( $data, self::MAP['view_woocommerce_pos_costs'] );
+		$removed = false;
+		// Works on the PHP data, not through strip(), which removes nothing when PHP cannot decode
+		// the JSON again (a key starting with NUL).
+		return self::remove( $data, array_flip( self::MAP['view_woocommerce_pos_costs'] ), $removed );
 	}
 
 	/**
