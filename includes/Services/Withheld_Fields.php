@@ -341,6 +341,7 @@ final class Withheld_Fields {
 		foreach ( $nodes as $key => $value ) {
 			// A protected or private property: PHP cannot assign its NUL-led name, and JSON leaves it out.
 			if ( $is_object && 0 === strpos( (string) $key, "\0" ) ) {
+				$removed = true;
 				continue;
 			}
 			if ( \is_string( $key ) && isset( $withheld[ $key ] ) ) {

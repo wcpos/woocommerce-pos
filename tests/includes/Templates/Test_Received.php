@@ -535,6 +535,13 @@ class Test_Received extends WCPOS_REST_Unit_Test_Case {
 				protected $cost_of_goods_sold = array( 'value' => 1.9175 );
 
 				/**
+				 * A private property; its NUL-led name holds the class name.
+				 *
+				 * @var float
+				 */
+				private $_cogs_total_value = 1.9175;
+
+				/**
 				 * A cost the page withholds.
 				 *
 				 * @var float
