@@ -109,14 +109,14 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		return Order_Serializer::canonical_revision( Order_Serializer::add_pos_links( $data, wc_get_order( $id ) ) );
 	}
 
-	private function push( array $payload, int $id = 0 ): WP_REST_Response {
+	private function push( array $payload, int $id = 0, string $lane = 'wcpos/v2' ): WP_REST_Response {
 		$payload['meta_data'] = array(
 			array(
 				'key'   => '_woocommerce_pos_uuid',
 				'value' => self::REC,
 			),
 		);
-		$request = $this->wp_rest_post_request( '/wcpos/v2/push/orders' );
+		$request = $this->wp_rest_post_request( '/' . $lane . '/push/orders' );
 		$request->set_header( 'Content-Type', 'application/json' );
 		$request->set_body(
 			(string) wp_json_encode(
@@ -491,8 +491,8 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '10.84', wc_format_decimal( wc_get_order( $id )->get_remaining_refund_amount(), 2 ) );
 	}
 
-	/** The store's name for a refused coupon is server meta: a till-posted one is not stored. */
-	public function test_posted_refusal_name_is_not_stored_on_the_v2_lane(): void {
+	/** The store's name for a refused coupon is server meta: a till-posted one is not stored, on either lane. */
+	public function test_posted_refusal_name_is_not_stored(): void {
 		$product = $this->product( '16' );
 		$forged  = array(
 			'key'   => '_wcpos_refused_coupon',
@@ -521,7 +521,9 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 				'status'       => 'pos-open',
 				'line_items'   => array( $line ),
 				'coupon_lines' => array( $quick ),
-			)
+			),
+			0,
+			'wcpos/v2'
 		);
 
 		$this->assertSame( 201, $response->get_status(), wp_json_encode( $response->get_data() ) );
@@ -530,17 +532,9 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 			$this->assertSame( '', $item->get_meta( '_wcpos_refused_coupon', true ), $item->get_type() );
 		}
 		$this->assertSame( 'till-discount', $this->single_coupon( $order->get_id() )->get_code() );
-	}
 
-	/** The v1 lane, create and update: a till-posted refusal name on a line is not stored. */
-	public function test_posted_refusal_name_is_not_stored_on_the_v1_lane(): void {
-		$product = $this->product( '16' );
-		$forged  = array(
-			array(
-				'key'   => '_wcpos_refused_coupon',
-				'value' => array( 'code' => 'forged' ),
-			),
-		);
+		// The legacy wcpos/v1 lane, create and update, strips it too.
+		$forged  = array( $forged );
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
