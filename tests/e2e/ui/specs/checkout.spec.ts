@@ -21,7 +21,7 @@ test.describe('Checkout Settings', () => {
 	});
 
 	test('Gateways table is visible', async ({ adminPage }) => {
-		const table = adminPage.locator('table');
+		const table = adminPage.locator('table').filter({ has: adminPage.getByTestId('gateways-th-gateway') });
 		await expect(table).toBeVisible({ timeout: 10000 });
 
 		// Verify the expected column headers. Match by stable testids on the
@@ -32,7 +32,7 @@ test.describe('Checkout Settings', () => {
 	});
 
 	test('Gateways table has at least one row', async ({ adminPage }) => {
-		const table = adminPage.locator('table');
+		const table = adminPage.locator('table').filter({ has: adminPage.getByTestId('gateways-th-gateway') });
 		await expect(table).toBeVisible({ timeout: 10000 });
 
 		// Should have at least one gateway row in the tbody

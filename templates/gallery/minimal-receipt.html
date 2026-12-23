@@ -93,7 +93,7 @@ Note: Logicless output passes through wp_kses_post, which strips
 		{{/shipping}}
 		{{#discounts}}
 		<div style="display: flex; justify-content: space-between; align-items: baseline; padding: 8px 0; border-bottom: 1px solid #f3f4f6; color: #15803d;">
-			<div><strong>{{i18n.discount}}</strong>{{#label}} · {{label}}{{/label}}</div>
+			<div>{{#cashier_label}}{{cashier_label}}{{/cashier_label}}{{^cashier_label}}<strong>{{i18n.discount}}</strong>{{#label}} · {{label}}{{/label}}{{/cashier_label}}</div>
 			<div style="font-variant-numeric: tabular-nums;">-{{total_display}}</div>
 		</div>
 		{{/discounts}}

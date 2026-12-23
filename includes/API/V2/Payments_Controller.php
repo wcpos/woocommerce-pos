@@ -22,6 +22,7 @@ use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
 use WCPOS\WooCommercePOS\Payments\Contract\Payment_Veto;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
 use WCPOS\WooCommercePOS\Services\Permission_Rules;
+use WCPOS\WooCommercePOS\Services\Sale_Action_Guard;
 use WCPOS\WooCommercePOS\Sync\Order_Serializer;
 use WP_Error;
 use WP_REST_Request;
@@ -397,13 +398,24 @@ class Payments_Controller extends WC_REST_Controller {
 	}
 
 	/**
-	 * Allocate a refund through its handler.
+	 * Allocate a refund through its handler, once the current user may refund (roadmap#626).
+	 *
+	 * This runs inside Command_Log::run(), after its conflict, replay and stale checks, and a
+	 * refusal stores no entry. So a replay of a refund already made answers its stored result
+	 * even after the capability is removed: that is the command contract, not a bypass.
 	 *
 	 * @param WP_REST_Request    $request Request object.
 	 * @param Money_Command|null $command The command.
 	 * @return \WP_REST_Response|WP_Error
 	 */
 	public function refund_item( $request, ?Money_Command $command = null ) {
+		$order = $this->get_order( (int) $request['id'] );
+		if ( ! is_wp_error( $order ) ) {
+			$refusal = Sale_Action_Guard::refund_refusal( $order );
+			if ( $refusal ) {
+				return $refusal;
+			}
+		}
 		return $this->provider_item( $request, 'refund', $command );
 	}
 

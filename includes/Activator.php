@@ -13,6 +13,7 @@ namespace WCPOS\WooCommercePOS;
 use WCPOS\WooCommercePOS\Admin\Consent;
 use WCPOS\WooCommercePOS\Services\Font_Pack_Loader;
 use WCPOS\WooCommercePOS\Services\Lifecycle_Events;
+use WCPOS\WooCommercePOS\Services\Permission_Registry;
 use WCPOS\WooCommercePOS\Services\Receipt_Snapshot_Cleanup;
 use WCPOS\WooCommercePOS\Sync\Api as Sync_Api;
 use WCPOS\WooCommercePOS\Sync\Health as Sync_Health;
@@ -27,6 +28,25 @@ use const DOING_AJAX;
  * Activator class.
  */
 class Activator {
+	/**
+	 * Pro store post type capabilities: granted to administrators, not POS permissions, so not in the registry.
+	 */
+	private const STORE_CAPABILITIES = array(
+		'edit_wcpos_store',
+		'read_wcpos_store',
+		'delete_wcpos_store',
+		'edit_wcpos_stores',
+		'edit_others_wcpos_stores',
+		'publish_wcpos_stores',
+		'read_private_wcpos_stores',
+		'delete_wcpos_stores',
+		'delete_private_wcpos_stores',
+		'delete_published_wcpos_stores',
+		'delete_others_wcpos_stores',
+		'edit_private_wcpos_stores',
+		'edit_published_wcpos_stores',
+	);
+
 	/**
 	 * Lock name used by WP_Upgrader::create_lock().
 	 */
@@ -158,6 +178,16 @@ class Activator {
 			}
 		}
 
+		if ( ! $full_role_sync ) {
+			foreach ( Permission_Registry::entries() as $entry ) {
+				if ( version_compare( $entry['introduced'], Permission_Registry::MARKER_BASELINE, '>=' ) ) {
+					foreach ( $granted as $slug => $capabilities ) {
+						$granted[ $slug ] = array_values( array_diff( $capabilities, array( $entry['capability'] ) ) );
+					}
+				}
+			}
+		}
+
 		// Reseed the default template terms on the next request: (re)activation
 		// is the repair a merchant reaches for after deleting a term by hand.
 		// This also runs once per upgrade (version_check re-activates to sync
@@ -186,6 +216,10 @@ class Activator {
 			)
 		);
 
+		$marker = \is_array( $synced ) && isset( $synced['_introduced'] ) && \is_array( $synced['_introduced'] ) ? $synced['_introduced'] : array();
+		$marker_failed = false;
+		$marker        = $this->grant_introduced_capabilities( $marker, $marker_failed );
+
 		$stored_roles        = get_option( wp_roles()->role_key, array() );
 		$roles_are_persisted = is_array( $stored_roles );
 		if ( $roles_are_persisted ) {
@@ -207,8 +241,11 @@ class Activator {
 		if ( $roles_are_persisted && empty( $stored_roles['cashier']['capabilities'][ $obsolete_customer_create_cap ] ) ) {
 			// Snapshot first: a fingerprint that advanced past a failed snapshot
 			// write would never retry it.
-			update_option( 'woocommerce_pos_role_caps_synced', $capability_names, true );
-			update_option( 'woocommerce_pos_role_caps_fingerprint', $this->role_caps_fingerprint(), true );
+			update_option( 'woocommerce_pos_role_caps_synced', $capability_names + array( '_introduced' => $marker ), true );
+			// A failed marker write leaves the fingerprint stale so version_check() retries the grant.
+			if ( ! $marker_failed ) {
+				update_option( 'woocommerce_pos_role_caps_fingerprint', $this->role_caps_fingerprint(), true );
+			}
 		}
 
 		// Flag the consent pop-up for the next admin page load, and open the
@@ -422,6 +459,10 @@ class Activator {
 		}
 
 		if ( ! $this->acquire_db_upgrade_lock() ) {
+			// The holder grants on init, after a migration that may run for the lock's TTL: show the grant now.
+			if ( $role_caps_need_sync ) {
+				self::overlay_pending_grants();
+			}
 			return;
 		}
 
@@ -597,70 +638,12 @@ class Activator {
 	 * @return array<string, array<string, bool>|array<int, string>> Role capabilities keyed by role.
 	 */
 	public static function role_capability_definition(): array {
-		// WC 9.9 replaced promote_users with create_customers for customer creation.
-		$customer_create_cap = \defined( 'WC_VERSION' ) && version_compare( WC_VERSION, '9.9', '>=' ) // @phpstan-ignore-line
-			? 'create_customers'
-			: 'promote_users';
-
-		// Cashier role.
-		$cashier_capabilities = array(
-			'manage_woocommerce_pos_cash' => true,
-			'view_woocommerce_pos_reports' => true,
-			'read'                      => true,
-			'read_private_products'     => true,
-			'publish_products'          => true,
-			'edit_product'              => true,
-			'edit_products'             => true,
-			'edit_published_products'   => true,
-			'edit_private_products'     => true,
-			'edit_others_products'      => true,
-			'read_private_shop_orders'  => true,
-			'publish_shop_orders'       => true,
-			'edit_shop_orders'          => true,
-			'edit_others_shop_orders'   => true,
-			'list_users'                => true,
-			$customer_create_cap        => true,
-			'edit_users'                => true,
-			'read_private_shop_coupons' => true,
-			'publish_shop_coupons'      => true,
-			'edit_shop_coupons'         => true,
-			'edit_published_shop_coupons' => true,
-			'edit_private_shop_coupons' => true,
-			'edit_others_shop_coupons'  => true,
-			'manage_product_terms'      => true,
-		);
-
+		// The cashier access gate is still prepended by single_activate() and create_pos_roles().
+		$cashier = array_diff( Permission_Registry::defaults_for_role( 'cashier' ), array( 'access_woocommerce_pos' ) );
 		return array(
-			'cashier'       => $cashier_capabilities,
-			'administrator' => array(
-				'manage_woocommerce_pos',
-				'manage_woocommerce_pos_cash',
-				'view_woocommerce_pos_reports',
-				'manage_woocommerce_pos_closures',
-				'reassign_woocommerce_pos_sales',
-				'access_woocommerce_pos',
-				'edit_wcpos_store',
-				'read_wcpos_store',
-				'delete_wcpos_store',
-				'edit_wcpos_stores',
-				'edit_others_wcpos_stores',
-				'publish_wcpos_stores',
-				'read_private_wcpos_stores',
-				'delete_wcpos_stores',
-				'delete_private_wcpos_stores',
-				'delete_published_wcpos_stores',
-				'delete_others_wcpos_stores',
-				'edit_private_wcpos_stores',
-				'edit_published_wcpos_stores',
-			),
-			'shop_manager'  => array(
-				'manage_woocommerce_pos',
-				'access_woocommerce_pos',
-				'manage_woocommerce_pos_cash',
-				'view_woocommerce_pos_reports',
-				'manage_woocommerce_pos_closures',
-				'reassign_woocommerce_pos_sales',
-			),
+			'cashier'       => array_fill_keys( $cashier, true ),
+			'administrator' => array_merge( Permission_Registry::defaults_for_role( 'administrator' ), self::STORE_CAPABILITIES ),
+			'shop_manager'  => Permission_Registry::defaults_for_role( 'shop_manager' ),
 		);
 	}
 
@@ -668,7 +651,170 @@ class Activator {
 	 * Get the role-capabilities definition fingerprint.
 	 */
 	private function role_caps_fingerprint(): string {
-		return md5( wp_json_encode( self::role_capability_definition() ) );
+		$entries = array();
+		foreach ( Permission_Registry::entries() as $entry ) {
+			$entries[] = array_intersect_key( $entry, array_flip( array( 'capability', 'introduced', 'split_from', 'requires' ) ) );
+		}
+		return md5( wp_json_encode( array( self::role_capability_definition(), $entries ) ) );
+	}
+
+	/**
+	 * Grant each newly introduced capability once, preserving later owner removals.
+	 *
+	 * Each goes to every role holding its source (split_from, else access_woocommerce_pos) and requires,
+	 * and to every user of this site holding the source directly, not through a role. Marker first, so it
+	 * is granted once: a later removal from a role or a user, or a user-level denial, stays.
+	 *
+	 * @param array $marker        Capability names mapped to their introduced version.
+	 * @param bool  $marker_failed Set true when a marker write failed and its grant was skipped.
+	 * @return array Updated marker, including legacy capabilities recorded without grants.
+	 */
+	private function grant_introduced_capabilities( array $marker, bool &$marker_failed ): array {
+		$users = array();
+		foreach ( Permission_Registry::entries() as $entry ) {
+			$capability = $entry['capability'];
+			if ( isset( $marker[ $capability ] ) ) {
+				continue;
+			}
+			if ( version_compare( $entry['introduced'], Permission_Registry::MARKER_BASELINE, '>=' ) ) {
+				// Marker first: a grant whose marker failed to persist is skipped and retried,
+				// never repeated after the owner removes it.
+				if ( ! $this->persist_introduced_marker( $marker + array( $capability => $entry['introduced'] ), $capability ) ) {
+					$marker_failed = true;
+					continue;
+				}
+				foreach ( wp_roles()->role_objects as $role ) {
+					if ( self::role_takes_grant( $role, $entry ) ) {
+						$role->add_cap( $capability );
+					}
+				}
+				// One query per source, run only once something is being granted.
+				$source = $entry['split_from'] ?? 'access_woocommerce_pos';
+				if ( ! isset( $users[ $source ] ) ) {
+					$users[ $source ] = self::users_naming( $source );
+				}
+				foreach ( $users[ $source ] as $user ) {
+					if ( self::user_takes_grant( $user->caps, $user->get_role_caps(), $entry ) ) {
+						$user->add_cap( $capability );
+					}
+				}
+			}
+			$marker[ $capability ] = $entry['introduced'];
+		}
+		return $marker;
+	}
+
+	/**
+	 * Role rule: the role holds the source and every required capability, and has no key for the capability (a denial stays).
+	 *
+	 * @param \WP_Role $role  Role.
+	 * @param array    $entry Permission registry entry.
+	 */
+	private static function role_takes_grant( \WP_Role $role, array $entry ): bool {
+		$requires = $entry['requires'] ?? array();
+		return array_filter( $requires, array( $role, 'has_cap' ) ) === $requires
+			&& $role->has_cap( $entry['split_from'] ?? 'access_woocommerce_pos' )
+			&& ! array_key_exists( $entry['capability'], $role->capabilities );
+	}
+
+	/**
+	 * Direct rule: own caps hold the source, every required cap is held, and neither the user nor a
+	 * role has a key for the capability (a denial stays). Arrays only, so user_has_cap can call it.
+	 *
+	 * @param array $own     The user's own capabilities on this site (WP_User::$caps).
+	 * @param array $allcaps The user's capabilities from roles and their own.
+	 * @param array $entry   Permission registry entry.
+	 */
+	private static function user_takes_grant( array $own, array $allcaps, array $entry ): bool {
+		foreach ( $entry['requires'] ?? array() as $required ) {
+			if ( empty( $allcaps[ $required ] ) ) {
+				return false;
+			}
+		}
+		return ! empty( $own[ $entry['split_from'] ?? 'access_woocommerce_pos' ] )
+			&& ! array_key_exists( $entry['capability'], $allcaps );
+	}
+
+	/**
+	 * Users of this site whose own capabilities name a capability; the caller checks its value.
+	 *
+	 * @param string $capability Capability name.
+	 * @return \WP_User[]
+	 */
+	private static function users_naming( string $capability ): array {
+		global $wpdb;
+		return get_users(
+			array(
+				'blog_id'    => get_current_blog_id(),
+				'meta_query' => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Once per source capability, on an upgrade that grants.
+					array(
+						'key'     => $wpdb->get_blog_prefix() . 'capabilities',
+						'value'   => '"' . $capability . '"',
+						'compare' => 'LIKE',
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Show a request that lost the upgrade lock the pending grant, in memory only: each introduced
+	 * capability not in the marker as read now, given through user_has_cap by the same two rules as
+	 * grant_introduced_capabilities(). A marked capability, or one with any value set, is left alone.
+	 * Per site: another blog's capabilities pass through. While the marker write keeps failing, every
+	 * lock-losing request is shown the pending grants (in memory only).
+	 * A user built for another site without switching is not shown this site's pending grants.
+	 */
+	private static function overlay_pending_grants(): void {
+		$marker  = (array) ( ( (array) get_option( 'woocommerce_pos_role_caps_synced', array() ) )['_introduced'] ?? array() );
+		$pending = array();
+		foreach ( Permission_Registry::entries() as $entry ) {
+			if ( ! isset( $marker[ $entry['capability'] ] ) && version_compare( $entry['introduced'], Permission_Registry::MARKER_BASELINE, '>=' ) ) {
+				$pending[] = $entry;
+			}
+		}
+		$blog_id = get_current_blog_id();
+		add_filter(
+			'user_has_cap',
+			static function ( $allcaps, $caps, $args, $user ) use ( $pending, $blog_id ) {
+				if ( ! \is_array( $allcaps ) || ! $user instanceof \WP_User || get_current_blog_id() !== $blog_id || $user->get_site_id() !== $blog_id ) {
+					return $allcaps;
+				}
+				foreach ( $pending as $entry ) {
+					if ( array_key_exists( $entry['capability'], $allcaps ) ) {
+						continue;
+					}
+					$eligible = self::user_takes_grant( (array) $user->caps, $allcaps, $entry );
+					foreach ( (array) $user->roles as $slug ) {
+						$role     = wp_roles()->get_role( $slug );
+						$eligible = $eligible || ( $role && self::role_takes_grant( $role, $entry ) );
+					}
+					if ( $eligible ) {
+						$allcaps[ $entry['capability'] ] = true;
+					}
+				}
+				return $allcaps;
+			},
+			10,
+			4
+		);
+	}
+
+	/**
+	 * Merge the marker into the stored snapshot before a grant.
+	 *
+	 * @param array  $marker     Capability names mapped to their introduced version.
+	 * @param string $capability Capability about to be granted.
+	 * @return bool Whether the stored marker now records the capability.
+	 */
+	private function persist_introduced_marker( array $marker, string $capability ): bool {
+		$stored                = get_option( 'woocommerce_pos_role_caps_synced', array() );
+		$stored                = \is_array( $stored ) ? $stored : array();
+		$known                 = isset( $stored['_introduced'] ) && \is_array( $stored['_introduced'] ) ? $stored['_introduced'] : array();
+		$stored['_introduced'] = $marker + $known;
+		update_option( 'woocommerce_pos_role_caps_synced', $stored, true );
+		$after = get_option( 'woocommerce_pos_role_caps_synced' );
+		return \is_array( $after ) && isset( $after['_introduced'][ $capability ] );
 	}
 
 	/**

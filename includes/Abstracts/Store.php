@@ -76,6 +76,21 @@ class Store extends \WC_Data {
 		'register_sessions'           => false,
 		'variance_threshold'          => '',
 		'expected_close_time'         => '',
+		// Store-wide till settings and locks, auto-synced to every till (roadmap#629).
+		'auto_show_receipt'           => true,
+		'auto_print_receipt'          => false,
+		'quick_discounts'             => array( 5, 10, 15 ),
+		'till_locks'                  => array(
+			'auto_show_receipt'  => false,
+			'auto_print_receipt' => false,
+			'quick_discounts'    => false,
+			'default_customer'   => false,
+			'currency_format'    => false,
+			'tax_display'        => false,
+		),
+		// Cashier PINs and Lock the till (roadmap#634). Store-only, never in till_locks.
+		'cashier_pins'                => false,
+		'lock_after'                  => 'never',
 		// The merchant's consent to anonymous usage data + error reports. The POS
 		// client reads it from here so its own error reporting follows the same
 		// switch as the plugin's analytics (POS > Settings > General).
@@ -181,6 +196,13 @@ class Store extends \WC_Data {
 		$this->set_prop( 'expected_close_time', $general['expected_close_time'] ?? '' );
 		$this->set_prop( 'prevent_overselling', Settings::instance()->prevent_overselling_enabled() );
 		$this->set_prop( 'decimal_qty', Settings::instance()->decimal_qty_enabled() );
+		$till = Settings::instance()->till_settings();
+		$this->set_prop( 'auto_show_receipt', $till['till_auto_show_receipt'] );
+		$this->set_prop( 'auto_print_receipt', $till['till_auto_print_receipt'] );
+		$this->set_prop( 'quick_discounts', $till['till_quick_discounts'] );
+		$this->set_prop( 'till_locks', $till['till_locks'] );
+		$this->set_prop( 'cashier_pins', $till['till_cashier_pins'] );
+		$this->set_prop( 'lock_after', $till['till_lock_after'] );
 		// The POS client gates its OWN error reporting on this value, so it is a
 		// send gate one hop away: read the persisted answer, not the filtered view.
 		$this->set_prop( 'tracking_consent', Settings::instance()->raw_tracking_consent() );
@@ -203,6 +225,14 @@ class Store extends \WC_Data {
 		$data['receipt_i18n'] = Receipt_I18n_Labels::get_labels( (string) $this->get_locale() );
 
 		return $data;
+	}
+
+	/**
+	 * Get the props and meta as WC_Data holds them, without computed receipt_i18n labels.
+	 * This is what the permissions stamp hashes.
+	 */
+	public function get_settings_fingerprint_data(): array {
+		return parent::get_data();
 	}
 
 	/**
@@ -511,6 +541,65 @@ class Store extends \WC_Data {
 	 */
 	public function get_default_customer_is_cashier( $context = 'view' ) {
 		return $this->get_prop( 'default_customer_is_cashier', $context );
+	}
+
+	/**
+	 * Get Store automatically show receipt after checkout.
+	 *
+	 * @param  string $context What the value is for. Valid values are view and edit.
+	 * @return bool
+	 */
+	public function get_auto_show_receipt( $context = 'view' ) {
+		return $this->get_prop( 'auto_show_receipt', $context );
+	}
+
+	/**
+	 * Get Store automatically print receipt.
+	 *
+	 * @param  string $context What the value is for. Valid values are view and edit.
+	 * @return bool
+	 */
+	public function get_auto_print_receipt( $context = 'view' ) {
+		return $this->get_prop( 'auto_print_receipt', $context );
+	}
+
+	/**
+	 * Get Store quick discount keys (percentages).
+	 *
+	 * @param  string $context What the value is for. Valid values are view and edit.
+	 * @return array
+	 */
+	public function get_quick_discounts( $context = 'view' ) {
+		return $this->get_prop( 'quick_discounts', $context );
+	}
+
+	/**
+	 * Get Store till locks: six booleans, `true` means locked.
+	 *
+	 * @param  string $context What the value is for. Valid values are view and edit.
+	 * @return array<string,bool>
+	 */
+	public function get_till_locks( $context = 'view' ) {
+		return $this->get_prop( 'till_locks', $context );
+	}
+
+	/**
+	 * Whether cashiers unlock a shared till with a PIN (roadmap#634).
+	 *
+	 * @param  string $context What the value is for. Valid values are view and edit.
+	 */
+	public function get_cashier_pins( $context = 'view' ): bool {
+		return (bool) $this->get_prop( 'cashier_pins', $context );
+	}
+
+	/**
+	 * When the till locks: 'never', 'after_sale', or after '1', '5', '15' or
+	 * '30' idle minutes (roadmap#634).
+	 *
+	 * @param  string $context What the value is for. Valid values are view and edit.
+	 */
+	public function get_lock_after( $context = 'view' ): string {
+		return (string) $this->get_prop( 'lock_after', $context );
 	}
 
 	/**

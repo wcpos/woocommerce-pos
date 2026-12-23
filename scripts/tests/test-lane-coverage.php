@@ -124,6 +124,18 @@ class Test_Lane_Storefront_Fixture {
 		new \WP_REST_Request( 'GET', $route );
 		$this->get( '/wp/v2/product/42' );
 	}
+
+	public function test_live_v1_subtree_via_helper() {
+		$this->get( '/wcpos/v1/print-jobs/relay/register' );
+	}
+}
+
+class Test_Lane_Legacy_Controller_Fixture {
+	private $relay = '/wcpos/v1/print-jobs/relay/register';
+	private function get( $route ) { return new \WP_REST_Request( 'GET', $route ); }
+	public function test_legacy_v1_controller_beside_class_current_literal() {
+		$this->assertSame( 'orders', ( new \WCPOS\WooCommercePOS\API\V1\Orders_Controller() )->get_rest_base() );
+	}
 }
 PHP;
 
@@ -223,6 +235,10 @@ $expected = array(
 	'test_storefront_direct_store_api_dispatch' => array( array( 'storefront', 'unresolved' ), false, false ),
 	'test_storefront_unknown_namespace_stays_unresolved' => array( array( 'unresolved' ), false, true ),
 	'test_storefront_own_runtime_route_stays_unresolved' => array( array( 'unresolved', 'wp2' ), false, true ),
+	// A current-v1 literal is judged on its own lane; the class's runtime helper does not taint it.
+	'test_live_v1_subtree_via_helper'  => array( array( 'unresolved', 'v1' ), false, false ),
+	// No own route: an inline V1 controller beside a class-scope current literal stays unresolved.
+	'test_legacy_v1_controller_beside_class_current_literal' => array( array( 'unresolved', 'v1' ), false, true ),
 );
 
 foreach ( $expected as $method => $assertion ) {

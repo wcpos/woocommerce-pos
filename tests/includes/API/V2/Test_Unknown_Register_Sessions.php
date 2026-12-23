@@ -19,11 +19,12 @@ use WCPOS\WooCommercePOS\Tests\Services\Closure_Test_Fixture;
 class Test_Unknown_Register_Sessions extends WCPOS_REST_Unit_Test_Case {
 	use Closure_Test_Fixture;
 
-	/** Grant the cash and closure capabilities. */
+	/** Grant the cash, closure and expected cash capabilities. */
 	public function setUp(): void {
 		parent::setUp();
 		wp_get_current_user()->add_cap( 'manage_woocommerce_pos_cash' );
 		wp_get_current_user()->add_cap( 'manage_woocommerce_pos_closures' );
+		wp_get_current_user()->add_cap( 'view_woocommerce_pos_expected_cash' );
 	}
 
 	/**

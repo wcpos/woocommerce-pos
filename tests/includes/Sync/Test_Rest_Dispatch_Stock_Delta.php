@@ -38,6 +38,8 @@ class Test_Rest_Dispatch_Stock_Delta extends Sync_REST_Store_Test_Case {
 		parent::setUp();
 		update_option( 'woocommerce_manage_stock', 'yes' );
 		wp_set_current_user( $this->factory->user->create( array( 'role' => 'administrator' ) ) );
+		// Most tests here write stock through a POS lane, which needs the stock permission (roadmap#626).
+		wp_get_current_user()->add_cap( 'edit_woocommerce_pos_stock' );
 	}
 
 	/** Register the push controller with the fixture store. */
@@ -205,6 +207,20 @@ class Test_Rest_Dispatch_Stock_Delta extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 7, $this->stock( $id ) );
 	}
 
+	/** A stale quantity carried with a rename is a revision conflict, not a permission refusal. */
+	public function test_stock_permission_stale_push_without_capability_gets_409_not_403(): void {
+		$id   = $this->stocked( 'products' );
+		$base = $this->held_revision( 'products', $id );
+		$name = wc_get_product( $id )->get_name();
+		wc_update_product_stock( $id, 3, 'decrease' );
+		wp_get_current_user()->add_cap( 'edit_woocommerce_pos_stock', false );
+
+		$response = $this->push( 'products', $id, $base, array( 'stock_quantity' => 10, 'name' => 'Renamed by the till' ) );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 7, $this->stock( $id ) );
+		$this->assertSame( $name, wc_get_product( $id )->get_name() );
+	}
+
 	/** A price-only forward never reverses a sale. */
 	public function test_price_only_push_leaves_stock_alone(): void {
 		$id                = ProductHelper::create_simple_product( array( 'manage_stock' => true, 'stock_quantity' => 10, 'regular_price' => 10 ) )->get_id();
@@ -304,5 +320,121 @@ class Test_Rest_Dispatch_Stock_Delta extends Sync_REST_Store_Test_Case {
 		$retry = $this->push( 'products', $id, $base, $payload );
 		$this->assertSame( 409, $retry->get_status() );
 		$this->assertSame( 10, $retry->get_data()['current']['stock_quantity'] );
+	}
+
+	/** @return array<string, array{string, string}> Collection and a non-stock field it pushes. */
+	public function provide_stock_collections(): array {
+		return array(
+			'product'   => array( 'products', 'name' ),
+			'variation' => array( 'variations', 'description' ),
+		);
+	}
+
+	/**
+	 * Without the stock permission a push that changes the quantity saves nothing (roadmap#626).
+	 *
+	 * @dataProvider provide_stock_collections
+	 *
+	 * @param string $collection Collection name.
+	 * @param string $field      Non-stock field pushed alongside.
+	 */
+	public function test_stock_permission_push_changing_quantity_without_capability_is_refused( string $collection, string $field ): void {
+		// Arrange.
+		$id     = $this->stocked( $collection );
+		$base   = $this->held_revision( $collection, $id );
+		$before = wc_get_product( $id )->{'get_' . $field}();
+		wp_get_current_user()->add_cap( 'edit_woocommerce_pos_stock', false );
+
+		// Act.
+		$response = $this->push( $collection, $id, $base, array( 'stock_quantity' => 12, $field => 'Changed by the till' ) );
+
+		// Assert.
+		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( 'wcpos_cannot_edit_stock', $response->get_data()['code'] );
+		$this->assertSame( 10, $this->stock( $id ) );
+		$this->assertSame( $before, wc_get_product( $id )->{'get_' . $field}() );
+	}
+
+	/**
+	 * A forwarded stock field (manage_stock) is refused by the object seam inside the v2 lane.
+	 *
+	 * @dataProvider provide_stock_collections
+	 *
+	 * @param string $collection Collection name.
+	 */
+	public function test_stock_permission_push_turning_manage_stock_off_without_capability_is_refused( string $collection ): void {
+		// Arrange.
+		$id   = $this->stocked( $collection );
+		$base = $this->held_revision( $collection, $id );
+		wp_get_current_user()->add_cap( 'edit_woocommerce_pos_stock', false );
+
+		// Act.
+		$response = $this->push( $collection, $id, $base, array( 'manage_stock' => false ) );
+
+		// Assert.
+		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( 'wcpos_cannot_edit_stock', $response->get_data()['code'] );
+		$this->assertTrue( wc_get_product( $id )->get_manage_stock( 'edit' ) );
+		$this->assertSame( 10, $this->stock( $id ) );
+	}
+
+	/**
+	 * The stored quantity, carried as a string, is not a change: the rest of the push saves.
+	 *
+	 * @dataProvider provide_stock_collections
+	 *
+	 * @param string $collection Collection name.
+	 * @param string $field      Non-stock field pushed alongside.
+	 */
+	public function test_stock_permission_push_carrying_stored_quantity_without_capability_is_saved( string $collection, string $field ): void {
+		// Arrange.
+		$id   = $this->stocked( $collection );
+		$base = $this->held_revision( $collection, $id );
+		wp_get_current_user()->add_cap( 'edit_woocommerce_pos_stock', false );
+
+		// Act.
+		$response = $this->push( $collection, $id, $base, array( 'stock_quantity' => '10', $field => 'Changed by the till' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 10, $this->stock( $id ) );
+		$this->assertSame( 'Changed by the till', wc_get_product( $id )->{'get_' . $field}() );
+	}
+
+	/**
+	 * With the stock permission (granted in setUp) the pushed quantity is written.
+	 *
+	 * @dataProvider provide_stock_collections
+	 *
+	 * @param string $collection Collection name.
+	 */
+	public function test_stock_permission_push_with_capability_writes_the_quantity( string $collection ): void {
+		// Arrange.
+		$id   = $this->stocked( $collection );
+		$base = $this->held_revision( $collection, $id );
+
+		// Act.
+		$response = $this->push( $collection, $id, $base, array( 'stock_quantity' => 12 ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 12, $this->stock( $id ) );
+	}
+
+	/**
+	 * A product or variation that manages its own stock of 10.
+	 *
+	 * @param string $collection Collection name.
+	 */
+	private function stocked( string $collection ): int {
+		if ( 'products' === $collection ) {
+			return ProductHelper::create_simple_product( array( 'manage_stock' => true, 'stock_quantity' => 10, 'regular_price' => 10 ) )->get_id();
+		}
+		$id        = ProductHelper::create_variation_product()->get_children()[0];
+		$variation = wc_get_product( $id );
+		$variation->set_props( array( 'manage_stock' => true, 'stock_quantity' => 10 ) );
+		$variation->save();
+
+		return $id;
 	}
 }

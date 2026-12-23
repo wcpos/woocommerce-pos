@@ -13,6 +13,33 @@ use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 
 /** The field vocabulary is closed and markup-free. */
 class Test_Declared_Fields extends WCPOS_REST_Unit_Test_Case {
+	public function test_fields_reader_scope_on_a_non_checkbox_is_skipped(): void {
+		$component = array( 'component' => 'field', 'id' => 'moto', 'scope' => 'reader' );
+		add_filter( 'wcpos_payment_method_fields', static fn() => array( 'components' => array( $component ) ) );
+
+		$fields = Declared_Fields::for_gateway( Descriptor_Builder::instance()->gateway( 'pos_card' ) );
+
+		$this->assertSame( array(), $fields['components'] );
+	}
+
+	public function test_fields_reader_scoped_checkbox_carries_scope_and_null_prefill(): void {
+		$component = array( 'component' => 'checkbox', 'id' => 'moto', 'scope' => 'reader', 'prefill' => 'order.billing.email' );
+		add_filter( 'wcpos_payment_method_fields', static fn() => array( 'components' => array( $component ) ) );
+
+		$fields = Declared_Fields::for_gateway( Descriptor_Builder::instance()->gateway( 'pos_card' ) );
+
+		$this->assertSame( array( 'component' => 'checkbox', 'id' => 'moto', 'label' => '', 'default' => false, 'prefill' => null, 'scope' => 'reader' ), $fields['components'][0] );
+	}
+
+	public function test_fields_payment_scoped_output_is_unchanged(): void {
+		$component = array( 'component' => 'checkbox', 'id' => 'save', 'scope' => 'payment', 'prefill' => 'order.billing.email' );
+		add_filter( 'wcpos_payment_method_fields', static fn() => array( 'components' => array( $component ) ) );
+
+		$fields = Declared_Fields::for_gateway( Descriptor_Builder::instance()->gateway( 'pos_card' ) );
+
+		$this->assertSame( array( 'component' => 'checkbox', 'id' => 'save', 'label' => '', 'default' => false, 'prefill' => 'order.billing.email' ), $fields['components'][0] );
+	}
+
 	/** Unknown components are dropped and invalid vocabulary defaults. */
 	public function test_fields_invalid_vocabulary_is_normalized(): void {
 		// Arrange.

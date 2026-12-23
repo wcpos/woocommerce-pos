@@ -47,7 +47,7 @@ class Receipt_Data_Schema {
 	/**
 	 * Receipt data schema contract version.
 	 */
-	const SCHEMA_VERSION = '1.4.0';
+	const SCHEMA_VERSION = '1.5.0';
 
 	/**
 	 * Money keys that must be present in totals.
@@ -712,6 +712,10 @@ class Receipt_Data_Schema {
 					'discount_type' => array(
 						'type'  => 'string',
 						'label' => /* translators: Label for a receipt data field in the template editor. */ __( 'Coupon Type', 'woocommerce-pos' ),
+					),
+					'cashier_label' => array(
+						'type'  => 'string',
+						'label' => /* translators: Label for a receipt data field in the template editor. */ __( 'Cashier Label', 'woocommerce-pos' ),
 					),
 					'total'         => array(
 						'type'  => 'money',

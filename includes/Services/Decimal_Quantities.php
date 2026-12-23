@@ -37,6 +37,14 @@ class Decimal_Quantities {
 	}
 
 	/**
+	 * Whether this request's quantity schemas are relaxed to `number`: a POS request with decimal quantities enabled.
+	 * Selling_Guard::is_removal() reads it too, since only an `integer` quantity 0 makes wc/v3 remove a line.
+	 */
+	public static function relaxes_this_request(): bool {
+		return \wcpos_request() && Settings::instance()->decimal_qty_enabled();
+	}
+
+	/**
 	 * Retype integer quantity args to `number` on the wc/v3 order and product
 	 * endpoints for a decimal-enabled POS request.
 	 *
@@ -45,7 +53,7 @@ class Decimal_Quantities {
 	 * @return array The (possibly relaxed) endpoints.
 	 */
 	public function relax_quantity_schemas( array $endpoints ): array {
-		if ( ! \wcpos_request() || ! Settings::instance()->decimal_qty_enabled() ) {
+		if ( ! self::relaxes_this_request() ) {
 			return $endpoints;
 		}
 

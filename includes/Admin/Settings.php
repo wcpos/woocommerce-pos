@@ -14,6 +14,7 @@ use WCPOS\WooCommercePOS\API\V1\Logs;
 use WCPOS\WooCommercePOS\Services\Cloudflare_Detector;
 use WCPOS\WooCommercePOS\Services\Extensions as ExtensionsService;
 use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
+use WCPOS\WooCommercePOS\Services\Permission_Registry;
 use WCPOS\WooCommercePOS\Services\Settings as SettingsService;
 use const WCPOS\WooCommercePOS\PLUGIN_NAME;
 use const WCPOS\WooCommercePOS\PLUGIN_URL;
@@ -170,6 +171,7 @@ class Settings {
             currencySymbol: %s,
             currencyDecimals: %s,
             cloudPrintStoreOptions: %s,
+            access: %s,
             updateExtensionsCount: %s,
             unreadLogCounts: %s,
             currentUserId: %s,
@@ -193,6 +195,7 @@ class Settings {
 			wp_json_encode( html_entity_decode( get_woocommerce_currency_symbol(), ENT_QUOTES, 'UTF-8' ), $json_flags ),
 			wp_json_encode( function_exists( 'wc_get_price_decimals' ) ? wc_get_price_decimals() : 2, $json_flags ),
 			wp_json_encode( array_values( (array) $store_options ), $json_flags ),
+			wp_json_encode( Permission_Registry::access_screen(), $json_flags ),
 			wp_json_encode( $update_ext_count, $json_flags ),
 			wp_json_encode( $unread_logs, $json_flags ),
 			wp_json_encode( $current_user_id, $json_flags ),

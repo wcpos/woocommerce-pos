@@ -29,7 +29,7 @@ readme="${2:-readme.txt}"
 
 section=$(awk -v ver="$version" '
   BEGIN { esc = ver; gsub(/[.]/, "[.]", esc); pat = "^= " esc "( |$)" }
-  found && /^= / { exit }
+  found && /^=/ { exit }
   found { print; next }
   $0 ~ pat { found = 1 }
   END { if (!found) exit 3 }

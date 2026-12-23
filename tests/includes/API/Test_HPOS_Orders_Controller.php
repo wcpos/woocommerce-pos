@@ -1188,6 +1188,8 @@ class Test_HPOS_Orders_Controller extends WCPOS_REST_HPOS_Unit_Test_Case {
 		$user->add_cap( 'access_woocommerce_pos' );
 		$user->add_cap( 'read_private_shop_orders' );
 		$user->add_cap( 'edit_shop_orders' );
+		// The revision below is hashed from the admin's full record; a viewer without contact is served (and hashed) one without it (633-A).
+		$user->add_cap( 'view_woocommerce_pos_customer_details' );
 		$this->assertSame( '', $order->get_meta( '_pos_user' ), 'A web order is assigned to no cashier' );
 		$this->assertFalse( user_can( $user, 'edit_posts' ) );
 		$user->add_cap( 'edit_others_shop_orders', $can_edit_others );

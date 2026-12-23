@@ -3,6 +3,7 @@
 namespace WCPOS\WooCommercePOS\Tests\Abstracts;
 
 use WCPOS\WooCommercePOS\Abstracts\Store;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Settings;
 use WP_UnitTestCase;
 use const WCPOS\WooCommercePOS\TRANSLATION_VERSION;
@@ -80,6 +81,7 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 	}
 
 	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
 		if ( null === $this->original_tax_based_on ) {
 			delete_option( 'woocommerce_tax_based_on' );
 		} else {
@@ -129,6 +131,12 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 			'register_sessions',
 			'variance_threshold',
 			'expected_close_time',
+			'auto_show_receipt',
+			'auto_print_receipt',
+			'quick_discounts',
+			'till_locks',
+			'cashier_pins',
+			'lock_after',
 			'tracking_consent',
 			'store_address',
 			'store_address_2',
@@ -236,6 +244,136 @@ class Test_Store_Abstract extends WP_UnitTestCase {
 		try {
 			$store = new Store();
 			$this->assertTrue( $store->get_data()['prevent_overselling'] );
+		} finally {
+			if ( null === $original ) {
+				delete_option( 'woocommerce_pos_settings_checkout' );
+			} else {
+				update_option( 'woocommerce_pos_settings_checkout', $original );
+			}
+		}
+	}
+
+	/**
+	 * Store payloads carry the saved till settings, with every unsaved lock open.
+	 */
+	public function test_store_till_settings_saved_values_reach_store_record(): void {
+		$original = get_option( 'woocommerce_pos_settings_checkout', null );
+		Settings::instance()->save_settings(
+			'checkout',
+			array(
+				'till_auto_show_receipt' => false,
+				'till_auto_print_receipt' => true,
+				'till_quick_discounts'   => array( 7.5 ),
+				'till_locks'             => array( 'quick_discounts' => true ),
+			)
+		);
+
+		try {
+			$store = new Store();
+			$this->assertFalse( $store->get_auto_show_receipt() );
+			$this->assertTrue( $store->get_auto_print_receipt() );
+			$this->assertSame( array( 7.5 ), $store->get_quick_discounts() );
+			$this->assertSame(
+				array(
+					'auto_show_receipt'  => false,
+					'auto_print_receipt' => false,
+					'quick_discounts'    => true,
+					'default_customer'   => false,
+					'currency_format'    => false,
+					'tax_display'        => false,
+				),
+				$store->get_till_locks()
+			);
+			$this->assertSame( $store->get_till_locks(), $store->get_data()['till_locks'] );
+		} finally {
+			if ( null === $original ) {
+				delete_option( 'woocommerce_pos_settings_checkout' );
+			} else {
+				update_option( 'woocommerce_pos_settings_checkout', $original );
+			}
+		}
+	}
+
+	/**
+	 * The store record reads Cashier PINs and Lock the till from the Checkout
+	 * settings: off and `never` by default, the saved values once set.
+	 */
+	public function test_store_cashier_pins_and_lock_after_reach_store_record(): void {
+		Cashier_Pin::set_released_for_tests( true );
+		$original = get_option( 'woocommerce_pos_settings_checkout', null );
+		delete_option( 'woocommerce_pos_settings_checkout' );
+
+		try {
+			$store = new Store();
+			$this->assertFalse( $store->get_cashier_pins() );
+			$this->assertSame( 'never', $store->get_lock_after() );
+
+			Settings::instance()->save_settings(
+				'checkout',
+				array(
+					'till_cashier_pins' => true,
+					'till_lock_after'   => '15',
+				)
+			);
+			$store = new Store();
+			$this->assertTrue( $store->get_cashier_pins() );
+			$this->assertSame( '15', $store->get_lock_after() );
+			$this->assertTrue( $store->get_data()['cashier_pins'] );
+			$this->assertSame( '15', $store->get_data()['lock_after'] );
+		} finally {
+			if ( null === $original ) {
+				delete_option( 'woocommerce_pos_settings_checkout' );
+			} else {
+				update_option( 'woocommerce_pos_settings_checkout', $original );
+			}
+		}
+	}
+
+	/**
+	 * Cashier PINs gates /auth/pin, so a stored value that is not a real `true`
+	 * (WP-CLI writes the string "false", a DB edit an int) serves PINs off.
+	 */
+	public function test_store_cashier_pins_fails_closed_on_non_boolean_stored_values(): void {
+		Cashier_Pin::set_released_for_tests( true );
+		$original = get_option( 'woocommerce_pos_settings_checkout', null );
+		$settings = \is_array( $original ) ? $original : array();
+
+		try {
+			foreach ( array( 'false', 'no', 'off', 1, '1', array( 1 ) ) as $stored ) {
+				update_option( 'woocommerce_pos_settings_checkout', array_merge( $settings, array( 'till_cashier_pins' => $stored ) ) );
+				$store = new Store();
+				$this->assertFalse( $store->get_cashier_pins(), 'stored ' . wp_json_encode( $stored ) );
+			}
+
+			update_option( 'woocommerce_pos_settings_checkout', array_merge( $settings, array( 'till_cashier_pins' => true ) ) );
+			$store = new Store();
+			$this->assertTrue( $store->get_cashier_pins() );
+		} finally {
+			if ( null === $original ) {
+				delete_option( 'woocommerce_pos_settings_checkout' );
+			} else {
+				update_option( 'woocommerce_pos_settings_checkout', $original );
+			}
+		}
+	}
+
+	/**
+	 * A stored Lock the till value outside the whitelist serves `never`.
+	 */
+	public function test_store_lock_after_serves_never_for_off_whitelist_stored_values(): void {
+		$original = get_option( 'woocommerce_pos_settings_checkout', null );
+		$settings = \is_array( $original ) ? $original : array();
+
+		try {
+			foreach ( array( 'forever', 5, '10', 'NEVER' ) as $stored ) {
+				update_option( 'woocommerce_pos_settings_checkout', array_merge( $settings, array( 'till_lock_after' => $stored ) ) );
+				$store = new Store();
+				$this->assertSame( 'never', $store->get_lock_after(), 'stored ' . wp_json_encode( $stored ) );
+			}
+
+			update_option( 'woocommerce_pos_settings_checkout', array_merge( $settings, array( 'till_lock_after' => '15' ) ) );
+			$store = new Store();
+			$this->assertSame( '15', $store->get_lock_after() );
 		} finally {
 			if ( null === $original ) {
 				delete_option( 'woocommerce_pos_settings_checkout' );
