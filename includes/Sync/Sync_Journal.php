@@ -47,6 +47,49 @@ final class Sync_Journal {
 	private static ?Request_Write_Queue $pending_updates = null;
 
 	/**
+	 * Rows written while an order update's transaction is open, or null when rows are not held.
+	 *
+	 * A row inserted inside a transaction takes its sequence at the insert but becomes visible at
+	 * the commit, so a reader whose checkpoint passed a higher sequence committed meanwhile would
+	 * never see it. Held rows are inserted after the commit, or dropped with a rollback.
+	 */
+	private static ?array $held = null;
+
+	/** Hold the rows written from now until release(); see $held. */
+	public static function hold(): void {
+		self::$held = array();
+	}
+
+	/**
+	 * Insert the held rows (after a commit) or drop them (after a rollback), and stop holding.
+	 *
+	 * @param bool $insert Whether the held rows are inserted.
+	 */
+	public static function release( bool $insert ): void {
+		$rows       = $insert ? (array) self::$held : array();
+		self::$held = null;
+		$journal    = new self();
+		foreach ( $rows as $row ) {
+			$journal->insert_row( $row );
+		}
+	}
+
+	/**
+	 * Insert one row, or hold it while rows are held.
+	 *
+	 * @param array $row Column values, in the table's column order.
+	 * @return bool Whether the insert succeeded (a held row counts as written).
+	 */
+	private function insert_row( array $row ): bool {
+		global $wpdb;
+		if ( null !== self::$held ) {
+			self::$held[] = $row;
+			return true;
+		}
+		return false !== $wpdb->insert( $this->table_name(), $row, array( '%s', '%d', '%d', '%s', '%s', '%s', '%s' ) );
+	}
+
+	/**
 	 * Option-name prefix for the per-object-type lossy-prune watermarks.
 	 *
 	 * The watermark is scoped per object type for the same reason heads are
@@ -691,8 +734,7 @@ final class Sync_Journal {
 		// the column is empty for live rows AND tombstones (#1757); readers branch on
 		// the `deleted` flag.
 		$now = gmdate( 'Y-m-d H:i:s' );
-		return false !== $wpdb->insert(
-			$this->table_name(),
+		return $this->insert_row(
 			array(
 				'object_type' => 'order',
 				'object_id' => $order_id,
@@ -701,8 +743,7 @@ final class Sync_Journal {
 				'modified_gmt' => $modified,
 				'origin' => $origin,
 				'created_gmt' => $now,
-			),
-			array( '%s', '%d', '%d', '%s', '%s', '%s', '%s' )
+			)
 		);
 	}
 
@@ -735,17 +776,18 @@ final class Sync_Journal {
 				if ( $dedup ) {
 					return; // a pre-persist duplicate carries no new state
 				}
-				$wpdb->delete(
-					$this->table_name(),
-					array( 'sequence' => (int) $this->recorded_this_request[ $dedup_key ] ),
-					array( '%d' )
-				);
+				$recorded = (int) $this->recorded_this_request[ $dedup_key ];
+				if ( $recorded < 0 ) {
+					// A held row (see $held), recorded as -1 - its index.
+					unset( self::$held[ -1 - $recorded ] );
+				} else {
+					$wpdb->delete( $this->table_name(), array( 'sequence' => $recorded ), array( '%d' ) );
+				}
 			}
 		}
 		$started = microtime( true );
 		$now = gmdate( 'Y-m-d H:i:s' );
-		$wpdb->insert(
-			$this->table_name(),
+		$this->insert_row(
 			array(
 				'object_type' => $object_type,
 				'object_id' => $object_id,
@@ -754,11 +796,11 @@ final class Sync_Journal {
 				'modified_gmt' => $now,
 				'origin' => $origin,
 				'created_gmt' => $now,
-			),
-			array( '%s', '%d', '%d', '%s', '%s', '%s', '%s' )
+			)
 		);
 		if ( null !== $dedup_key ) {
-			$this->recorded_this_request[ $dedup_key ] = $dedup ? true : (int) $wpdb->insert_id;
+			$held_at = null !== self::$held ? array_key_last( self::$held ) : null;
+			$this->recorded_this_request[ $dedup_key ] = $dedup ? true : ( null !== $held_at ? -1 - $held_at : (int) $wpdb->insert_id );
 		}
 		self::$request_write_ms += ( microtime( true ) - $started ) * 1000;
 	}

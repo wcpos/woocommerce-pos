@@ -425,4 +425,215 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 		$this->assertSame( array( 'added-ok' ), array_values( $order->get_coupon_codes() ) );
 		$this->assertSame( '29.00', $order->get_total() );
 	}
+
+	/** A quantity edit and the given coupons, on the sale's first line. */
+	private function quantity_edit( int $order_id, array $codes ): array {
+		return array(
+			'line_items'   => array(
+				array(
+					'id'       => $this->line_id( $order_id ),
+					'quantity' => 3,
+				),
+			),
+			'coupon_lines' => self::coupon_lines( $codes ),
+		);
+	}
+
+	/** Journal rows for the product, through the sequence log's own page read. */
+	private function product_rows( int $since ): array {
+		return array_values(
+			array_filter(
+				$this->journal->page( array( 'product' ), $since, 100 )['rows'],
+				function ( $row ) {
+					return $this->product->get_id() === (int) $row['object_id'];
+				}
+			)
+		);
+	}
+
+	/**
+	 * Runs a statement map over this class's queries: each mapped statement is recorded and replaced.
+	 *
+	 * @param array    $map  Statement => replacement.
+	 * @param callable $work The pushes.
+	 * @return array The mapped statements issued, in order.
+	 */
+	private function with_statements( array $map, callable $work ): array {
+		global $wpdb;
+		$issued   = array();
+		$rewrite  = static function ( $sql ) use ( $map, &$issued ) {
+			if ( isset( $map[ $sql ] ) ) {
+				$issued[] = $sql;
+				return $map[ $sql ];
+			}
+			return $sql;
+		};
+		$suppress = $wpdb->suppress_errors( true );
+		add_filter( 'query', $rewrite );
+		try {
+			$work();
+		} finally {
+			remove_filter( 'query', $rewrite );
+			$wpdb->suppress_errors( $suppress );
+		}
+		return $issued;
+	}
+
+	/**
+	 * A journal row the update writes takes its sequence when it is visible: after the commit.
+	 * Another writer commits a row while the update's transaction is open; a reader whose checkpoint
+	 * reaches that row must still find the update's row after it.
+	 */
+	public function test_a_row_written_inside_the_update_is_not_behind_a_row_committed_meanwhile(): void {
+		global $wpdb;
+		$order_id  = $this->open_sale( array() );
+		$checkpoint = 0;
+		$inside    = function ( $order ) use ( $wpdb, &$checkpoint ) {
+			if ( 0 === $checkpoint ) {
+				$this->journal->record( 'product', $this->product->get_id(), false );
+				// Another connection's committed row, inserted directly.
+				$wpdb->insert(
+					$this->journal->table_name(),
+					array(
+						'object_type'  => 'product',
+						'object_id'    => 999999,
+						'deleted'      => 0,
+						'revision'     => '',
+						'modified_gmt' => gmdate( 'Y-m-d H:i:s' ),
+						'origin'       => 'hook',
+						'created_gmt'  => gmdate( 'Y-m-d H:i:s' ),
+					)
+				);
+				$checkpoint = (int) $wpdb->insert_id;
+			}
+			return $order;
+		};
+		add_action( 'woocommerce_rest_insert_shop_order_object', $inside, 99 );
+
+		try {
+			$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'added-ok' ) ), $this->order_revision( $order_id ) );
+		} finally {
+			remove_action( 'woocommerce_rest_insert_shop_order_object', $inside, 99 );
+		}
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertGreaterThan( 0, $checkpoint );
+		$this->assertCount( 1, $this->product_rows( $checkpoint ) );
+	}
+
+	/** A journal row written while a refused update runs is dropped with it. */
+	public function test_a_refused_update_leaves_no_journal_row(): void {
+		$order_id = $this->open_sale( array() );
+		$head     = $this->journal->head_sequence();
+		$inside   = function () {
+			$this->journal->record( 'product', $this->product->get_id(), false );
+		};
+		add_action( 'woocommerce_update_order', $inside );
+
+		try {
+			$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'expired' ) ), $this->order_revision( $order_id ) );
+		} finally {
+			remove_action( 'woocommerce_update_order', $inside );
+		}
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->journal->flush_pending_order_updates();
+		$this->assertSame( array(), $this->product_rows( $head ) );
+		$this->assertSame( $head, $this->journal->head_sequence() );
+	}
+
+	/** A transaction that cannot start leaves the update to run as it did without one. */
+	public function test_an_update_whose_transaction_cannot_start_still_writes(): void {
+		$order_id = $this->open_sale( array() );
+		$response = null;
+
+		$issued = $this->with_statements(
+			array(
+				'SAVEPOINT wcpos_order_update' => 'SELECT wcpos_no_such_column FROM wcpos_no_such_table',
+				'ROLLBACK TO SAVEPOINT wcpos_order_update' => 'ROLLBACK TO SAVEPOINT wcpos_order_update',
+				'RELEASE SAVEPOINT wcpos_order_update' => 'RELEASE SAVEPOINT wcpos_order_update',
+			),
+			function () use ( $order_id, &$response ) {
+				$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'added-ok' ) ), $this->order_revision( $order_id ) );
+			}
+		);
+
+		$this->assertSame( array( 'SAVEPOINT wcpos_order_update' ), $issued );
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 3.0, (float) wc_get_order( $order_id )->get_item( $this->line_id( $order_id ) )->get_quantity() );
+		$this->assertSame( array( 'added-ok' ), array_values( wc_get_order( $order_id )->get_coupon_codes() ) );
+	}
+
+	/** A commit that fails is rolled back and answered as an error, never as a write. */
+	public function test_an_update_whose_commit_fails_is_an_error_and_writes_nothing(): void {
+		$order_id = $this->open_sale( array() );
+		$before   = $this->stored( $order_id );
+		$response = null;
+
+		$issued = $this->with_statements(
+			array(
+				'SAVEPOINT wcpos_order_update'             => 'SAVEPOINT wcpos_order_update',
+				'RELEASE SAVEPOINT wcpos_order_update'     => 'SELECT wcpos_no_such_column FROM wcpos_no_such_table',
+				'ROLLBACK TO SAVEPOINT wcpos_order_update' => 'ROLLBACK TO SAVEPOINT wcpos_order_update',
+			),
+			function () use ( $order_id, $before, &$response ) {
+				$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'added-ok' ) ), $before['revision'] );
+			}
+		);
+
+		$this->assertSame( array( 'SAVEPOINT wcpos_order_update', 'RELEASE SAVEPOINT wcpos_order_update', 'ROLLBACK TO SAVEPOINT wcpos_order_update' ), $issued );
+		$this->assertSame( 500, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'wcpos_order_update_not_committed', $response->get_data()['code'] );
+		$this->assertSame( $before, $this->stored( $order_id ) );
+	}
+
+	/**
+	 * The object cache outlives the refused write (the test process keeps one cache across the simulated
+	 * requests, as a persistent cache keeps one across real ones). The refused write caches its own state
+	 * in several groups; read back through that cache afterwards, the order, its lines, the stock and the
+	 * coupon usage are as they were.
+	 */
+	public function test_nothing_the_refused_write_cached_is_served_after_it(): void {
+		global $wp_object_cache;
+		$order_id = $this->open_sale( array( 'kept-ok' ) );
+		$coupon   = new WC_Coupon( 'kept-ok' );
+		$coupon->set_date_expires( time() - DAY_IN_SECONDS );
+		$coupon->save();
+		$before   = $this->stored( $order_id );
+		$cached   = array_map( 'serialize', $wp_object_cache->cache );
+		$touched  = array();
+		$snapshot = static function ( $sql ) use ( $wp_object_cache, $cached, &$touched ) {
+			if ( 'ROLLBACK TO SAVEPOINT wcpos_order_update' === $sql ) {
+				foreach ( $wp_object_cache->cache as $group => $keys ) {
+					if ( serialize( $keys ) !== ( $cached[ $group ] ?? null ) ) {
+						$touched[] = $group;
+					}
+				}
+			}
+			return $sql;
+		};
+		add_filter( 'query', $snapshot );
+
+		try {
+			$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'kept-ok', 'added-ok' ) ), $before['revision'] );
+		} finally {
+			remove_filter( 'query', $snapshot );
+		}
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertContains( 'orders', $touched, implode( ', ', $touched ) );
+		$this->assertSame( $before, $this->stored( $order_id ), 'Groups the refused write cached: ' . implode( ', ', $touched ) );
+	}
+
+	/** A held customer row the same request records again is replaced in the hold, so one row is inserted. */
+	public function test_a_held_row_recorded_again_is_inserted_once(): void {
+		$head = $this->journal->head_sequence();
+		Sync_Journal::hold();
+		$this->journal->record( 'customer', 4242, false, '', 'hook', false );
+		$this->journal->record( 'customer', 4242, false, '', 'hook', false );
+		$this->assertSame( $head, $this->journal->head_sequence() );
+		Sync_Journal::release( true );
+
+		$this->assertCount( 1, $this->journal->page( array( 'customer' ), $head, 10 )['rows'] );
+	}
 }

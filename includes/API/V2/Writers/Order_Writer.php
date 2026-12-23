@@ -213,13 +213,15 @@ class Order_Writer extends Null_Writer {
 	 *
 	 * wc/v3 saves a line posted with its id while it prepares the order and saves the order again when it
 	 * recalculates the totals; only then does it check the coupons (and, after the first line, the customer
-	 * and the lines after it). The update runs in one transaction, committed when it is written and rolled back
-	 * when it is refused. With autocommit off a transaction is already open (the test framework's), so the
-	 * update nests in it as a savepoint instead of committing it. WooCommerce's compatibility sync opens no
-	 * transaction of its own inside one: it sets the isolation level first, which the database refuses while a
-	 * transaction is in progress. On a refusal the order journal row the save owed is written before the
-	 * rollback, so it is rolled back with it, and the object cache, which still holds what the refused write
-	 * cached, is flushed.
+	 * and the lines after it). The update runs in one transaction, committed when it is written and rolled
+	 * back when it is refused. With autocommit off a transaction is already open (the test framework's), so
+	 * the update nests in it as a savepoint instead of committing it. WooCommerce's compatibility sync opens
+	 * no transaction of its own inside one: it sets the isolation level first, which the database refuses
+	 * while a transaction is in progress. Sync journal rows are held until the commit (Sync_Journal::$held),
+	 * so a row's sequence is never older than its visibility; a refusal drops them, the order row its save
+	 * owed included, and flushes the object cache, which still holds what the refused write cached. A
+	 * transaction that cannot start leaves the update to run as it did without one; a commit that fails is
+	 * rolled back and answered as an error.
 	 *
 	 * @param callable $write The update.
 	 * @return mixed The update's response.
@@ -229,20 +231,26 @@ class Order_Writer extends Null_Writer {
 		list( $begin, $commit, $rollback ) = '0' === (string) $wpdb->get_var( 'SELECT @@SESSION.autocommit' )
 			? array( 'SAVEPOINT wcpos_order_update', 'RELEASE SAVEPOINT wcpos_order_update', 'ROLLBACK TO SAVEPOINT wcpos_order_update' )
 			: array( 'START TRANSACTION', 'COMMIT', 'ROLLBACK' );
-		$wpdb->query( $begin ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+		if ( false === $wpdb->query( $begin ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+			Logger::error( 'WCPOS: the order update runs without a transaction: ' . $wpdb->last_error );
+			return $write();
+		}
+		Sync_Journal::hold();
 		$written = false;
 		try {
 			$response = $write();
-			$written  = ! is_wp_error( $response ) && ! ( $response instanceof WP_REST_Response && $response->is_error() );
-			return $response;
+			$refused  = is_wp_error( $response ) || ( $response instanceof WP_REST_Response && $response->is_error() );
+			$written  = ! $refused && false !== $wpdb->query( $commit ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+			return $refused || $written ? $response : new WP_Error( 'wcpos_order_update_not_committed', 'The order update could not be committed; retry.', array( 'status' => 500 ) );
 		} finally {
-			if ( $written ) {
-				$wpdb->query( $commit ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
-			} else {
+			if ( ! $written ) {
 				( new Sync_Journal() )->flush_pending_order_updates();
-				$wpdb->query( $rollback ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+				if ( false === $wpdb->query( $rollback ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+					Logger::error( 'WCPOS: the refused order update could not be rolled back: ' . $wpdb->last_error );
+				}
 				wp_cache_flush();
 			}
+			Sync_Journal::release( $written );
 		}
 	}
 

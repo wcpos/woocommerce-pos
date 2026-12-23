@@ -797,19 +797,30 @@ class Test_Sync_Read_Controllers extends Sync_REST_Store_Test_Case {
 		$visible        = ProductHelper::create_simple_product();
 		$this->hide_from_pos( array( $hidden_product->get_id() ), array( $variation_ids[0] ) );
 		$bucket_size = 10000;
-		$bucket      = intdiv( $visible->get_id(), $bucket_size );
-
-		// Act.
-		$response = ( new Changes_Controller() )->range_checksum(
-			$this->request(
-				array(
-					'collection'  => 'products',
-					'bucket_size' => $bucket_size,
-					'bucket'      => $bucket,
-				)
+		// Ids are auto-increment: the four records can straddle a bucket edge, so read every bucket they fall in.
+		$buckets = array_unique(
+			array_map(
+				static function ( int $id ) use ( $bucket_size ): int {
+					return intdiv( $id, $bucket_size );
+				},
+				array( $hidden_product->get_id(), $visible->get_id(), $variation_ids[0], $variation_ids[1] )
 			)
 		);
-		$ids = array_column( $response->get_data()['changes'], 'id' );
+
+		// Act.
+		$ids = array();
+		foreach ( $buckets as $bucket ) {
+			$response = ( new Changes_Controller() )->range_checksum(
+				$this->request(
+					array(
+						'collection'  => 'products',
+						'bucket_size' => $bucket_size,
+						'bucket'      => $bucket,
+					)
+				)
+			);
+			$ids = array_merge( $ids, array_column( $response->get_data()['changes'], 'id' ) );
+		}
 
 		// Assert.
 		$this->assertNotContains( $hidden_product->get_id(), $ids );
