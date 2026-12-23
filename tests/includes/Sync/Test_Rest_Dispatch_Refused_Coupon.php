@@ -425,28 +425,38 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
 	}
 
-	/** Two refused claims posted with one uuid: both are recorded, the shared uuid on neither row. */
-	public function test_uuid_shared_by_two_claims_is_kept_on_neither(): void {
+	public static function unusable_uuids(): array {
+		return array(
+			'no uuid'               => array( false ),
+			'one uuid on two claims' => array( true ),
+		);
+	}
+
+	/**
+	 * A recorded row keeps the claim's uuid so an exact re-push finds it: a claim without a uuid of its own is not recorded.
+	 *
+	 * @dataProvider unusable_uuids
+	 */
+	public function test_claim_without_its_own_uuid_keeps_todays_refusal( bool $shared ): void {
 		$this->expired( 'offline-a' );
 		$this->expired( 'offline-b' );
 		$product = $this->product( '20' );
 		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '20', '20' ) ) );
+		$claims = array( $this->claimed( 'offline-a', '1' ), $this->claimed( 'offline-b', '2' ) );
+		if ( ! $shared ) {
+			$claims = array( array( 'meta_data' => array_slice( $claims[0]['meta_data'], 1 ) ) + $claims[0], $claims[1] );
+		}
 
 		$response = $this->push(
 			array(
-				'line_items'   => array( $this->line( $product, '20', '17', $line_ids[0] ) ),
-				'coupon_lines' => array( $this->claimed( 'offline-a', '1' ), $this->claimed( 'offline-b', '2' ) ),
+				'line_items'   => array( $this->line( $product, '20', $shared ? '17' : '19', $line_ids[0] ) ),
+				'coupon_lines' => $shared ? $claims : array( $claims[0] ),
 			),
 			$id
 		);
 
-		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
-		$items = array_values( wc_get_order( $id )->get_coupons() );
-		$this->assertCount( 2, $items );
-		foreach ( $items as $item ) {
-			$this->assertNotSame( self::UUID, $item->get_meta( '_woocommerce_pos_uuid', true ) );
-		}
-		$this->assertSame( '17.00', wc_format_decimal( wc_get_order( $id )->get_total(), 2 ) );
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
 	}
 
 	/** A refused claim beside another coupon change is not recorded in this slice. */
