@@ -223,6 +223,21 @@ final class Order_Write_Payload {
 	}
 
 	/**
+	 * Whether wc/v3 removes this posted line: `item_is_null()` (one of its keys posted as null), or an
+	 * integer 0 quantity, which removes any stored line whatever it stores.
+	 *
+	 * @param array $line A posted line.
+	 */
+	public static function is_line_removal( array $line ): bool {
+		foreach ( array( 'product_id', 'method_id', 'method_title', 'name', 'code' ) as $null_key ) {
+			if ( array_key_exists( $null_key, $line ) && null === $line[ $null_key ] ) {
+				return true;
+			}
+		}
+		return isset( $line['quantity'] ) && 0 === $line['quantity'];
+	}
+
+	/**
 	 * Whether a FORWARDED update (the shape for_update() returns) changes the order's money lines:
 	 * a new line, an id the order does not have, a wc/v3 removal (`item_is_null()` or quantity 0),
 	 * or a posted money field that differs from the stored item. A full document whose lines equal
@@ -251,13 +266,7 @@ final class Order_Write_Payload {
 				if ( ! $item || $type !== $item->get_type() ) {
 					return true;
 				}
-				foreach ( array( 'product_id', 'method_id', 'method_title', 'name', 'code' ) as $null_key ) {
-					if ( array_key_exists( $null_key, $line ) && null === $line[ $null_key ] ) {
-						return true;
-					}
-				}
-				// wc/v3 removes any stored line posted with an integer 0 quantity, whatever it stores.
-				if ( isset( $line['quantity'] ) && 0 === $line['quantity'] ) {
+				if ( self::is_line_removal( $line ) ) {
 					return true;
 				}
 				foreach ( $fields as $field ) {

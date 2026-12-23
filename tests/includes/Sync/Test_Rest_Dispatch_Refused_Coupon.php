@@ -427,11 +427,37 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
 	}
 
+	/** Each shape wc/v3 removes a stored line by, posted with the line's own subtotal kept. */
+	public static function removals(): array {
+		return array(
+			'product_id null' => array( array( 'product_id' => null ) ),
+			'quantity 0'      => array( array( 'quantity' => 0 ) ),
+		);
+	}
+
+	/** The cart saved at $16 + $10; the till keeps the $16 line and removes the $10 one in the given shape. */
+	private function push_with_removed_line( array $removal, array $coupon_line ): array {
+		$product = $this->product( '16' );
+		$other   = $this->product( '10' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '16', '16' ), $this->line( $other, '10', '10' ) ) );
+		$removed               = $removal + $this->line( $other, '10', '10', $line_ids[1] );
+		$response              = $this->push(
+			array(
+				'line_items'   => array( $this->line( $product, '16', '14.4', $line_ids[0] ), $removed ),
+				'coupon_lines' => array( $coupon_line ),
+			),
+			$id
+		);
+		$this->assertCount( 1, wc_get_order( $id )->get_items() );
+		return array( $id, $response );
+	}
+
 	/**
-	 * A $20 maximum: the till keeps the $16 line and deletes the $10 one, posting it in full with product_id
-	 * null. wc/v3 removes it, so the coupon is valid on $16 and applies as the real coupon.
+	 * A $20 maximum: wc/v3 removes the $10 line, so the coupon is valid on $16 and applies as the real coupon.
+	 *
+	 * @dataProvider removals
 	 */
-	public function test_deleted_line_posted_in_full_does_not_count_toward_spend(): void {
+	public function test_removed_line_does_not_count_toward_spend( array $removal ): void {
 		$this->coupon(
 			'max20',
 			array(
@@ -440,25 +466,28 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 				'maximum_amount' => 20,
 			)
 		);
-		$product = $this->product( '16' );
-		$other   = $this->product( '10' );
-		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '16', '16' ), $this->line( $other, '10', '10' ) ) );
-		$deleted               = array( 'product_id' => null ) + $this->line( $other, '10', '10', $line_ids[1] );
 
-		$response = $this->push(
-			array(
-				'line_items'   => array( $this->line( $product, '16', '14.4', $line_ids[0] ), $deleted ),
-				'coupon_lines' => array( $this->claimed( 'max20', '1.6' ) ),
-			),
-			$id
-		);
+		list( $id, $response ) = $this->push_with_removed_line( $removal, $this->claimed( 'max20', '1.6' ) );
 
 		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
 		$item = $this->single_coupon( $id );
 		$this->assertSame( 'max20', $item->get_code() );
 		$this->assertSame( '', $item->get_meta( '_wcpos_refused_coupon', true ) );
-		$this->assertCount( 1, wc_get_order( $id )->get_items() );
 		$this->assertSame( '14.40', wc_format_decimal( wc_get_order( $id )->get_total(), 2 ) );
+	}
+
+	/**
+	 * An expired 10%: the till's $1.60 is 10% of the $16 left, not of $26, so the claim converts.
+	 *
+	 * @dataProvider removals
+	 */
+	public function test_removed_line_does_not_block_the_percent_replay( array $removal ): void {
+		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
+
+		list( $id, $response ) = $this->push_with_removed_line( $removal, $this->claimed( 'offline10', '1.6' ) );
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assert_named_discount( $id, 'offline10', 'percent', '10', '1.60', '14.40' );
 	}
 
 	/** One refused code claimed twice: the second claim is not converted again, so the push 400s as today. */

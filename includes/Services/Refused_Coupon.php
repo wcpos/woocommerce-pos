@@ -59,18 +59,18 @@ final class Refused_Coupon {
 				++$coupons;
 			}
 		}
-		// The till's lines, as wc/v3 will judge the coupon on them; a deletion marker (product_id null) is removed.
+		// The till's lines, as wc/v3 will judge the coupon on them; a line wc/v3 removes is not one.
 		$posted = array_filter(
 			is_array( $payload['line_items'] ?? null ) ? $payload['line_items'] : array(),
 			static function ( $line ) {
-				return is_array( $line ) && is_numeric( $line['subtotal'] ?? null ) && ! ( array_key_exists( 'product_id', $line ) && null === $line['product_id'] );
+				return is_array( $line ) && is_numeric( $line['subtotal'] ?? null ) && ! Order_Write_Payload::is_line_removal( $line );
 			}
 		);
-		// A line kept by id without its subtotal (not a deletion marker) is priced from storage: the basket cannot be judged.
+		// A line kept by id without its subtotal (not a removal) is priced from storage: the basket cannot be judged.
 		$unpriced = array_filter(
 			is_array( $payload['line_items'] ?? null ) ? $payload['line_items'] : array(),
 			static function ( $line ) {
-				return is_array( $line ) && ! is_numeric( $line['subtotal'] ?? null ) && ! ( array_key_exists( 'product_id', $line ) && null === $line['product_id'] );
+				return is_array( $line ) && ! is_numeric( $line['subtotal'] ?? null ) && ! Order_Write_Payload::is_line_removal( $line );
 			}
 		);
 		$subtotal  = $posted ? array_sum( array_map( 'floatval', array_column( $posted, 'subtotal' ) ) ) : (float) $order->get_subtotal();
@@ -256,17 +256,17 @@ final class Refused_Coupon {
 	 * Whether every line left after the write has one tax status and class (or tax is off), so any split of
 	 * one amount over the lines records the same tax. A posted line's own tax_class and POS tax_status come
 	 * first, as wc/v3 and Orders apply them; a stored item's status already carries its POS override, which
-	 * an update by id keeps. A stored item the push deletes (product_id null) is not counted.
+	 * an update by id keeps. A stored item the push removes (Order_Write_Payload::is_line_removal) is not counted.
 	 *
 	 * @param \WC_Order $order  The stored order.
 	 * @param array     $posted The till's lines that carry a subtotal.
-	 * @param array     $lines  Every pushed line item, deletion markers included.
+	 * @param array     $lines  Every pushed line item, removals included.
 	 */
 	private static function taxed_alike( \WC_Order $order, array $posted, array $lines ): bool {
 		$kinds   = array();
 		$deleted = array();
 		foreach ( $lines as $line ) {
-			if ( is_array( $line ) && array_key_exists( 'product_id', $line ) && null === $line['product_id'] ) {
+			if ( is_array( $line ) && Order_Write_Payload::is_line_removal( $line ) ) {
 				$deleted[] = (int) ( $line['id'] ?? 0 );
 			}
 		}
