@@ -61,7 +61,18 @@ class Received {
 		add_filter( 'user_has_cap', $grant_caps );
 		add_filter( 'woocommerce_rest_check_permissions', '__return_true' );
 
+		// The page GET carries no credentials, so serve the snapshot as the order's cashier: the
+		// till adopts it, and a snapshot read as user 0 drops the contact details a permitted
+		// cashier holds (roadmap#633). No known cashier keeps the page's own user, which fails
+		// closed. The switch covers the dispatch only.
+		$order    = \wc_get_order( $order_id );
+		$cashier  = $order ? get_user_by( 'id', (int) $order->get_meta( '_pos_user', true ) ) : false;
+		$previous = get_current_user_id();
+
 		try {
+			if ( $cashier instanceof \WP_User ) {
+				wp_set_current_user( $cashier->ID );
+			}
 			$request  = new WP_REST_Request( 'GET', '/wcpos/v1/orders/' . $order_id );
 			$server   = rest_get_server();
 			$response = $server->dispatch( $request );
@@ -71,6 +82,9 @@ class Received {
 			}
 			$data     = $server->response_to_data( $response, true );
 		} finally {
+			if ( $cashier instanceof \WP_User ) {
+				wp_set_current_user( $previous );
+			}
 			remove_filter( 'user_has_cap', $grant_caps );
 			remove_filter( 'woocommerce_rest_check_permissions', '__return_true' );
 		}
