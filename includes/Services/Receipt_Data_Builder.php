@@ -792,6 +792,15 @@ class Receipt_Data_Builder {
 				$discount_type = $coupon ? (string) $coupon->get_discount_type() : '';
 				$label = $this->get_coupon_label( $coupon_item, $coupon );
 			}
+			$cashier_label = isset( $intent['label'] ) ? $label : '';
+			$refused       = $coupon_item->get_meta( Refused_Coupon::META_KEY, true );
+			if ( '' === $cashier_label && is_array( $refused ) && is_string( $refused['code'] ?? null ) && '' !== $refused['code'] ) {
+				// Ruled 2026-12-23: a discount recorded for a coupon the store refused reads as a discount naming the code, never as that
+				// coupon's row. A store-built row label is printed alone by every template and the till's printer.
+				/* translators: %s: Code of the coupon the store refused; the till's discount for it is recorded as a manual discount. */
+				$label         = sprintf( __( 'Discount (%s)', 'woocommerce-pos' ), $refused['code'] );
+				$cashier_label = $label;
+			}
 			$coupon_excl = (float) $coupon_item->get_discount();
 			$coupon_tax  = (float) $coupon_item->get_discount_tax();
 			$coupon_incl = $coupon_excl + $coupon_tax;
@@ -804,7 +813,7 @@ class Receipt_Data_Builder {
 					'excl' => $coupon_excl,
 				),
 				$display_incl,
-				...( isset( $intent['label'] ) ? array( $label ) : array() )
+				$cashier_label
 			);
 		}
 
