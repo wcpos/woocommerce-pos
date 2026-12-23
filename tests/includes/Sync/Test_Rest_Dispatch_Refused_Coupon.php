@@ -380,15 +380,17 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 
 	public static function out_of_bounds(): array {
 		return array(
-			'claim larger than the lines'   => array( '16', '14.4', '2.6' ),
-			'claim smaller than the lines'  => array( '16', '14.4', '1' ),
-			'line total above its subtotal' => array( '16', '17.6', '-1.6' ),
-			'negative line total'           => array( '16', '-1', '17' ),
+			'claim larger than the lines'      => array( '16', '14.4', '2.6' ),
+			'claim smaller than the lines'     => array( '16', '14.4', '1' ),
+			'line total above its subtotal'    => array( '16', '17.6', '-1.6' ),
+			'negative line total'              => array( '16', '-1', '17' ),
+			'negative discount tax'            => array( '16', '14.4', '1.6', '-0.5' ),
+			'discount tax the lines do not owe' => array( '16', '14.4', '1.6', '0.5' ),
 		);
 	}
 
 	/** @dataProvider out_of_bounds */
-	public function test_claim_out_of_bounds_keeps_todays_refusal( string $subtotal, string $total, string $discount ): void {
+	public function test_claim_out_of_bounds_keeps_todays_refusal( string $subtotal, string $total, string $discount, string $discount_tax = '0' ): void {
 		$this->expired( 'offline10' );
 		$product = $this->product( '16' );
 		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '16', '16' ) ) );
@@ -396,7 +398,7 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$response = $this->push(
 			array(
 				'line_items'   => array( $this->line( $product, $subtotal, $total, $line_ids[0] ) ),
-				'coupon_lines' => array( $this->claimed( 'offline10', $discount ) ),
+				'coupon_lines' => array( $this->claimed( 'offline10', $discount, $discount_tax ) ),
 			),
 			$id
 		);
@@ -495,6 +497,22 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		sort( $codes );
 		$this->assertSame( array( 'pos-discount', 'valid5' ), $codes );
 		$this->assertSame( 0, ( new WC_Coupon( 'offline10' ) )->get_usage_count() );
+	}
+
+	/** A claim naming a recorded code with another amount is not the recorded row: it keeps today's refusal. */
+	public function test_changed_claim_of_a_recorded_code_is_not_mapped_to_the_row(): void {
+		$this->expired( 'offline10' );
+		list( $id, $payload, $first ) = $this->offline_sale( $this->claimed( 'offline10', '1.6' ) );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+
+		$payload['line_items'][0]['total'] = '13.4';
+		$payload['coupon_lines']           = array( $this->claimed( 'offline10', '2.6' ) );
+		$again                             = $this->push( $payload, $id );
+
+		$this->assertSame( 400, $again->get_status(), wp_json_encode( $again->get_data() ) );
+		$item = $this->single_coupon( $id );
+		$this->assertSame( 'pos-discount', $item->get_code() );
+		$this->assertSame( '1.60', wc_format_decimal( $item->get_discount(), 2 ) );
 	}
 
 	/** Admin recalculate, completion and a partial refund keep the recorded discount and total. */

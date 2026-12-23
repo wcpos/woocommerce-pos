@@ -51,6 +51,11 @@ final class Refused_Coupon {
 		return $order;
 	}
 
+	/** What makes a re-pushed claim an exact repeat of a recorded row: code, line uuid and discount; '' when not one. */
+	public static function repeat_key( string $code, $uuid, $discount ): string {
+		return '' !== trim( $code ) && Pos_Uuid::is_uuid( $uuid ) && is_numeric( $discount ) ? Quick_Discount::set_key( $code, null ) . '|' . $uuid . '|' . Money::minor( $discount ) : '';
+	}
+
 	/** First totals calculation: posted lines applied, coupons not yet; ask WooCommerce, as wc/v3 does next. */
 	public function judge( $and_taxes, $order ): void {
 		if ( $order !== $this->order ) {
@@ -72,7 +77,7 @@ final class Refused_Coupon {
 				$kept[] = $key;
 				continue;
 			}
-			if ( ! is_numeric( $line['discount'] ?? null ) || (float) $line['discount'] <= 0 || ! is_numeric( $line['discount_tax'] ?? 0 ) ) {
+			if ( ! is_numeric( $line['discount'] ?? null ) || (float) $line['discount'] <= 0 || ! is_numeric( $line['discount_tax'] ?? 0 ) || (float) ( $line['discount_tax'] ?? 0 ) < 0 ) {
 				return;
 			}
 			$records[] = array( $code, html_entity_decode( wp_strip_all_tags( $valid->get_error_message() ), ENT_QUOTES, 'UTF-8' ), $line );
@@ -83,14 +88,17 @@ final class Refused_Coupon {
 		if ( array() === $records || $kept !== $stored || count( $records ) !== count( array_unique( array_column( $records, 0 ) ) ) ) {
 			return;
 		}
-		// Bounds, not a replay: each line within its own price, and the claims carry exactly the lines' discount.
+		// Bounds, not a replay: each line within its own price, and the claims carry exactly the lines' discount and its tax.
 		$spread = 0.0;
+		$taxed  = 0.0;
 		$lines  = $order->get_items( 'line_item' );
 		foreach ( $lines as $item ) {
 			$spread += (float) $item->get_total() < 0 || (float) $item->get_total() > (float) $item->get_subtotal() ? INF : (float) $item->get_subtotal() - (float) $item->get_total();
+			$taxed  += (float) $item->get_subtotal_tax() - (float) $item->get_total_tax();
 		}
 		$claimed = array_sum( array_map( fn( $record ) => (float) $record[2]['discount'], $records ) );
-		if ( is_infinite( $spread ) || abs( Money::minor( $claimed ) - Money::minor( $spread ) ) > max( 1, count( $lines ) ) ) {
+		$tax     = array_sum( array_map( fn( $record ) => (float) ( $record[2]['discount_tax'] ?? 0 ), $records ) );
+		if ( is_infinite( $spread ) || abs( Money::minor( $claimed ) - Money::minor( $spread ) ) > max( 1, count( $lines ) ) || abs( Money::minor( $tax ) - Money::minor( $taxed ) ) > max( 1, count( $lines ) ) ) {
 			return;
 		}
 		$this->records = $records;

@@ -978,18 +978,19 @@ final class Order_Write_Payload {
 			if ( isset( $deleted_coupon_ids[ $coupon->get_id() ] ) ) {
 				continue;
 			}
-			$recorded[ Quick_Discount::set_key( (string) ( $coupon->get_meta( Refused_Coupon::META_KEY, true )['code'] ?? '' ), null ) ] = $coupon->get_code();
+			// An exact repeat only: the refused code, the row's uuid and its discount.
+			$recorded[ Refused_Coupon::repeat_key( (string) ( $coupon->get_meta( Refused_Coupon::META_KEY, true )['code'] ?? '' ), $coupon->get_meta( Pos_Uuid::META_KEY, true ), $coupon->get_discount() ) ] = $coupon->get_code();
 			$intent = Quick_Discount::intent_from_item( $coupon );
 			if ( null !== $intent ) {
 				$stored_intents[ Quick_Discount::set_key( $coupon->get_code(), null ) ] = $intent;
 			}
 		}
-		unset( $recorded[ Quick_Discount::set_key( '', null ) ] ); // A coupon that names no refused code.
 		foreach ( $payload['coupon_lines'] as $i => $line ) {
 			$code = is_array( $line ) ? ( $line['code'] ?? null ) : null;
 			// A re-pushed offline claim the store recorded (Refused_Coupon) names the refused code: it is that item.
-			if ( is_string( $code ) && Refused_Coupon::is_claim( $line ) && isset( $recorded[ Quick_Discount::set_key( $code, null ) ] ) ) {
-				$code = $recorded[ Quick_Discount::set_key( $code, null ) ];
+			$repeat = is_string( $code ) && Refused_Coupon::is_claim( $line ) ? Refused_Coupon::repeat_key( $code, Pos_Uuid::read_valid_uuid_from_meta( is_array( $line['meta_data'] ?? null ) ? $line['meta_data'] : array() ), $line['discount'] ?? '' ) : '';
+			if ( '' !== $repeat && isset( $recorded[ $repeat ] ) ) {
+				$code = $recorded[ $repeat ];
 				$payload['coupon_lines'][ $i ]['code'] = $code;
 			}
 			$intent = is_string( $code ) ? ( $stored_intents[ Quick_Discount::set_key( $code, null ) ] ?? null ) : null;
