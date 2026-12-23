@@ -22,6 +22,7 @@ use WCPOS\WooCommercePOS\Services\Order_Notes;
 use WCPOS\WooCommercePOS\Services\Order_Write_Intent;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
+use WCPOS\WooCommercePOS\Services\Refused_Coupon;
 use WCPOS\WooCommercePOS\Services\Sale_Action_Guard;
 use WCPOS\WooCommercePOS\Services\Selling_Guard;
 use WCPOS\WooCommercePOS\Services\Settings as SettingsService;
@@ -508,6 +509,7 @@ class Order_Writer extends Null_Writer {
 		if ( 'create' === $context['operation'] ) {
 			add_action( 'woocommerce_before_order_object_save', $created_via );
 		}
+		$refused = new Refused_Coupon( $prepared['route'], $prepared['payload']['coupon_lines'] ?? null );
 		try {
 			$error = $qd->register_from_lines( is_array( $prepared['payload']['coupon_lines'] ?? null ) ? $prepared['payload']['coupon_lines'] : array() );
 			if ( is_wp_error( $error ) ) {
@@ -531,11 +533,13 @@ class Order_Writer extends Null_Writer {
 			}
 			$order = $written && $written_id ? wc_get_order( $written_id ) : null;
 			if ( $order instanceof \WC_Order ) {
+				$refused->record( $order );
 				self::keep_posted_coupon_uuids( $order, $prepared['payload']['coupon_lines'] ?? null );
 			}
 			return $response;
 		} finally {
 			$qd->clear();
+			$refused->clear();
 			remove_action( 'woocommerce_rest_insert_shop_order_object', $persist_discount, 10 );
 			remove_action( 'woocommerce_rest_insert_shop_order_object', $adjust_stock, 10 );
 			if ( $use_filter ) {
