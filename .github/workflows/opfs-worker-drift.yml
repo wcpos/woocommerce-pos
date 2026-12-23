@@ -10,6 +10,7 @@ name: OPFS Worker Drift
 # main compares against the released `v<major.minor>.<patch>` tag the plugin's VERSION
 # resolves to, which is what the page loads: a `2.0.0-beta.2` plugin loads `@2.0` from
 # web-bundle.
+# For now a fixed tag is used instead: see BUNDLE_REF on the drift check step.
 #
 # The `drift` job also checks that the worker's RXDB_VERSION has not moved inside a
 # published plugin lane (major.minor): installed sites keep their old worker but load
@@ -51,6 +52,10 @@ jobs:
       - name: Check the vendored worker and WASM against the bundle
         env:
           GH_TOKEN: ${{ github.token }}
+          # main is 2.1.0 and no `v2.1.x` web bundle is published yet, so the version cannot
+          # be resolved to a tag. `v2.0.69` holds the same worker and WASM.
+          # Remove this line when web bundle `v2.1.0` is published.
+          BUNDLE_REF: v2.0.69
         run: bash .github/scripts/check-opfs-worker-drift.sh
 
       # `!cancelled()`: report the RxDB lane check even when the drift check is red.
