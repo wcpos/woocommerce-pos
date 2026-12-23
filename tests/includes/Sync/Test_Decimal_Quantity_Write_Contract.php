@@ -28,6 +28,8 @@ class Test_Decimal_Quantity_Write_Contract extends Sync_REST_Store_Test_Case {
 	 */
 	public function setUp(): void {
 		parent::setUp();
+		// These tests write stock through a POS lane, which needs the stock permission (roadmap#626).
+		wp_get_current_user()->add_cap( 'edit_woocommerce_pos_stock' );
 		// wcpos_request() reads the transport headers, not WP_REST_Request headers.
 		$_SERVER['HTTP_X_WCPOS'] = '1';
 	}

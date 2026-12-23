@@ -753,6 +753,22 @@ class Test_Sync_Read_Controllers extends Sync_REST_Store_Test_Case {
 	}
 
 	/**
+	 * List the range-checksum ids in the bucket containing a product or variation.
+	 *
+	 * @param int $id Product or variation id.
+	 */
+	private function range_checksum_bucket_ids( int $id ): array {
+		$params = array(
+			'collection'  => 'products',
+			'bucket_size' => 10000,
+			'bucket'      => intdiv( $id, 10000 ),
+		);
+		$response = ( new Changes_Controller() )->range_checksum( $this->request( $params ) );
+
+		return array_column( $response->get_data()['changes'], 'id' );
+	}
+
+	/**
 	 * Revision hash lists only ids the catalog lane will serve.
 	 *
 	 * The repair tiers exist to detect drift between server and client; walking a WIDER set than the
@@ -796,26 +812,18 @@ class Test_Sync_Read_Controllers extends Sync_REST_Store_Test_Case {
 		$hidden_product = ProductHelper::create_simple_product();
 		$visible        = ProductHelper::create_simple_product();
 		$this->hide_from_pos( array( $hidden_product->get_id() ), array( $variation_ids[0] ) );
-		$bucket_size = 10000;
-		$bucket      = intdiv( $visible->get_id(), $bucket_size );
 
 		// Act.
-		$response = ( new Changes_Controller() )->range_checksum(
-			$this->request(
-				array(
-					'collection'  => 'products',
-					'bucket_size' => $bucket_size,
-					'bucket'      => $bucket,
-				)
-			)
-		);
-		$ids = array_column( $response->get_data()['changes'], 'id' );
+		$hidden_product_bucket_ids    = $this->range_checksum_bucket_ids( $hidden_product->get_id() );
+		$hidden_variation_bucket_ids  = $this->range_checksum_bucket_ids( $variation_ids[0] );
+		$visible_product_bucket_ids   = $this->range_checksum_bucket_ids( $visible->get_id() );
+		$visible_variation_bucket_ids = $this->range_checksum_bucket_ids( $variation_ids[1] );
 
 		// Assert.
-		$this->assertNotContains( $hidden_product->get_id(), $ids );
-		$this->assertNotContains( $variation_ids[0], $ids );
-		$this->assertContains( $visible->get_id(), $ids );
-		$this->assertContains( $variation_ids[1], $ids );
+		$this->assertNotContains( $hidden_product->get_id(), $hidden_product_bucket_ids );
+		$this->assertNotContains( $variation_ids[0], $hidden_variation_bucket_ids );
+		$this->assertContains( $visible->get_id(), $visible_product_bucket_ids );
+		$this->assertContains( $variation_ids[1], $visible_variation_bucket_ids );
 	}
 
 	/**
@@ -831,8 +839,9 @@ class Test_Sync_Read_Controllers extends Sync_REST_Store_Test_Case {
 		$hidden        = ProductHelper::create_simple_product();
 		ProductHelper::create_simple_product();
 		$this->hide_from_pos( array( $hidden->get_id() ), array( $variation_ids[0] ) );
-		$bucket_size = 10000;
-		$bucket      = intdiv( $variable->get_id(), $bucket_size );
+		$bucket_size     = 10000;
+		$variable_bucket = intdiv( $variable->get_id(), $bucket_size );
+		$hidden_bucket   = intdiv( $hidden->get_id(), $bucket_size );
 
 		// Act.
 		$response = ( new Changes_Controller() )->range_checksum(
@@ -844,21 +853,21 @@ class Test_Sync_Read_Controllers extends Sync_REST_Store_Test_Case {
 			)
 		);
 		$aggregates = array_column( $response->get_data()['changes'], null, 'bucket' );
-		$digest_ids = array_column(
-			( new Digest_Index() )->bucket_listing(
-				'products',
-				array(
-					'start' => $bucket * $bucket_size,
-					'end'   => ( $bucket + 1 ) * $bucket_size,
-				)
-			),
-			'id'
-		);
+		$digest_ids = array();
+		foreach ( array_unique( array( $variable_bucket, $hidden_bucket ) ) as $bucket ) {
+			$range = array(
+				'start' => $bucket * $bucket_size,
+				'end'   => ( $bucket + 1 ) * $bucket_size,
+			);
+			$digest_ids[ $bucket ] = array_column( ( new Digest_Index() )->bucket_listing( 'products', $range ), 'id' );
+		}
 
 		// Assert.
-		$this->assertArrayHasKey( $bucket, $aggregates );
-		$this->assertNotContains( $hidden->get_id(), array_map( 'intval', $digest_ids ) );
-		$this->assertSame( \count( $digest_ids ), $aggregates[ $bucket ]['record_count'] );
+		$this->assertArrayHasKey( $variable_bucket, $aggregates );
+		$this->assertNotContains( $hidden->get_id(), array_map( 'intval', $digest_ids[ $hidden_bucket ] ) );
+		foreach ( $digest_ids as $bucket => $ids ) {
+			$this->assertSame( \count( $ids ), $aggregates[ $bucket ]['record_count'] ?? 0 );
+		}
 	}
 
 	/**

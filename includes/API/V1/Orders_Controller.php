@@ -16,6 +16,7 @@ if ( ! class_exists( 'WC_REST_Orders_Controller' ) ) {
 use WCPOS\WooCommercePOS\Services\Permission_Rules;
 use Exception;
 use WC_Abstract_Order;
+use WC_Customer;
 use WC_Data;
 use WC_Email_Customer_Invoice;
 use WC_Order;
@@ -88,6 +89,13 @@ class Orders_Controller extends WC_REST_Orders_Controller {
 	 * @var WP_REST_Request|null
 	 */
 	protected $wcpos_request;
+
+	/**
+	 * The resolved recipient of a manual order email (roadmap#633).
+	 *
+	 * @var string
+	 */
+	private $wcpos_recipient = '';
 
 	/**
 	 * Whether High Performance Orders is enabled.
@@ -296,7 +304,7 @@ class Orders_Controller extends WC_REST_Orders_Controller {
 								'type'        => 'string',
 								'format'      => 'email',
 								'description' => /* translators: REST API schema field label or error message. */ __( 'Email address', 'woocommerce-pos' ),
-								'required'    => true,
+								'required'    => false,
 							),
 							'save_to' => array(
 								'type'        => 'string',
@@ -629,10 +637,27 @@ class Orders_Controller extends WC_REST_Orders_Controller {
 	public function wcpos_send_email( WP_REST_Request $request ) {
 		$this->wcpos_request = $request;
 		$order               = wc_get_order( (int) $request['order_id'] );
-		$email               = $request['email'];
+		$email               = \is_string( $request['email'] ) ? trim( $request['email'] ) : '';
 
 		if ( ! $order || $this->post_type !== $order->get_type() ) {
 			return new WP_Error( 'woocommerce_rest_order_invalid_id', __( 'Invalid order ID.', 'woocommerce' ), array( 'status' => 404 ) );
+		}
+
+		if ( 'billing' == $request['save_to'] && '' === $email ) {
+			return new WP_Error( 'wcpos_order_email_missing_address', __( 'Saving to the order needs an email address.', 'woocommerce-pos' ), array( 'status' => 400 ) );
+		}
+
+		// Without a typed address the store sends to the order, then the customer record (roadmap#633).
+		$this->wcpos_recipient = '' !== $email ? $email : $order->get_billing_email();
+		if ( '' === $this->wcpos_recipient && $order->get_customer_id() > 0 ) {
+			try {
+				$this->wcpos_recipient = ( new WC_Customer( $order->get_customer_id() ) )->get_email();
+			} catch ( Exception $e ) {
+				$this->wcpos_recipient = ''; // The customer account is gone.
+			}
+		}
+		if ( '' === $this->wcpos_recipient ) {
+			return new WP_Error( 'wcpos_order_email_no_recipient', __( 'This order has no email address to send to.', 'woocommerce-pos' ), array( 'status' => 422 ) );
 		}
 
 		if ( 'billing' == $request['save_to'] ) {
@@ -655,9 +680,12 @@ class Orders_Controller extends WC_REST_Orders_Controller {
 		WC()->shipping();
 		WC()->mailer()->customer_invoice( $order );
 
-		// Note the event.
-		// translators: %s: email address.
-		$order->add_order_note( \sprintf( __( 'Order details manually sent to %s from WCPOS.', 'woocommerce-pos' ), $email ), 0, true );
+		// Note the event. A store-resolved address is not written down: the cashier may not see it.
+		$note = '' !== $email
+			// translators: %s: email address.
+			? \sprintf( __( 'Order details manually sent to %s from WCPOS.', 'woocommerce-pos' ), $email )
+			: __( "Order details manually sent to the customer's email address from WCPOS.", 'woocommerce-pos' );
+		$order->add_order_note( $note, 0, true );
 
 		do_action( 'woocommerce_after_resend_order_email', $order, 'customer_invoice' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce core hook.
 
@@ -685,7 +713,7 @@ class Orders_Controller extends WC_REST_Orders_Controller {
 	 * @return string
 	 */
 	public function wcpos_recipient_email_address() {
-		return $this->wcpos_request['email'];
+		return $this->wcpos_recipient;
 	}
 
 	/**

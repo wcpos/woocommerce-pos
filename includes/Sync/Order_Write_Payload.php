@@ -969,7 +969,8 @@ final class Order_Write_Payload {
 		// intent inherits the stored one, so an unchanged set matches and a changed one can be
 		// registered. A line with its own intent, or showing another one (type fields or a
 		// keyless value that differ: an edit, not a drop), is left to fail as before; a real
-		// store coupon lends nothing; an item the payload deletes lends nothing.
+		// store coupon lends nothing; an item the payload deletes lends nothing. A keyless
+		// value with another label is an edit too.
 		$stored_intents = array();
 		foreach ( $order->get_coupons() as $coupon ) {
 			if ( isset( $deleted_coupon_ids[ $coupon->get_id() ] ) ) {
@@ -992,7 +993,9 @@ final class Order_Write_Payload {
 				$value = Meta_Entry::value( $entry );
 				$value = is_string( $value ) ? json_decode( $value, true ) : $value;
 				if ( is_array( $value ) && isset( $value['discount_type'] )
-					&& ( $intent['discount_type'] !== $value['discount_type'] || (float) ( $value['amount'] ?? 0 ) !== (float) $intent['amount'] ) ) {
+					&& ( $intent['discount_type'] !== $value['discount_type'] || (float) ( $value['amount'] ?? 0 ) !== (float) $intent['amount']
+						|| ( isset( $value['label'] ) && ! is_string( $value['label'] ) )
+						|| ( is_string( $value['label'] ?? null ) ? sanitize_text_field( $value['label'] ) : '' ) !== ( $intent['label'] ?? '' ) ) ) {
 					continue 2;
 				}
 			}

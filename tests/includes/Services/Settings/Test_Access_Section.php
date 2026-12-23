@@ -87,6 +87,16 @@ class Test_Access_Section extends WP_UnitTestCase {
 		$this->assertFalse( $cashier['defaults']['wcpos']['manage_woocommerce_pos'] );
 	}
 
+	/** The "Manage categories" row reports category edit on for the default cashier (#2989). */
+	public function test_read_reports_category_edit_on_for_the_default_cashier(): void {
+		// Act.
+		$cashier = $this->section->read()['cashier'];
+
+		// Assert.
+		$this->assertTrue( $cashier['capabilities']['wc']['edit_product_terms'] );
+		$this->assertTrue( $cashier['defaults']['wc']['edit_product_terms'] );
+	}
+
 	/** WCPOS does not own the shop manager's WC or WP permissions. */
 	public function test_read_returns_only_wcpos_defaults_for_shop_manager(): void {
 		// Arrange.
@@ -442,6 +452,37 @@ class Test_Access_Section extends WP_UnitTestCase {
 			$this->assertTrue( $administrator->has_cap( 'manage_woocommerce_pos' ) );
 		} finally {
 			$administrator->add_cap( 'manage_woocommerce_pos' );
+		}
+	}
+
+	/** Administrators retain permission to use the POS. */
+	public function test_write_keeps_administrator_access_woocommerce_pos(): void {
+		$administrator = get_role( 'administrator' );
+		try {
+			$result = $this->section->write(
+				array( 'administrator' => array( 'capabilities' => array( 'wcpos' => array( 'access_woocommerce_pos' => false ) ) ) )
+			);
+
+			$this->assertIsArray( $result );
+			$this->assertTrue( $administrator->has_cap( 'access_woocommerce_pos' ) );
+		} finally {
+			$administrator->add_cap( 'access_woocommerce_pos' );
+		}
+	}
+
+	/** A locked capability can still be restored to the administrator. */
+	public function test_write_grants_a_locked_capability_back_to_administrator(): void {
+		$administrator = get_role( 'administrator' );
+		$administrator->remove_cap( 'access_woocommerce_pos' );
+		try {
+			$result = $this->section->write(
+				array( 'administrator' => array( 'capabilities' => array( 'wcpos' => array( 'access_woocommerce_pos' => true ) ) ) )
+			);
+
+			$this->assertIsArray( $result );
+			$this->assertTrue( $administrator->has_cap( 'access_woocommerce_pos' ) );
+		} finally {
+			$administrator->add_cap( 'access_woocommerce_pos' );
 		}
 	}
 

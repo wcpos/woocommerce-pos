@@ -40,12 +40,18 @@ class Test_Session_Figures_Memory extends WCPOS_REST_Unit_Test_Case {
 		$warm   = $this->seed_session( 3 );
 		$small  = $this->seed_session( self::SMALL );
 		$large  = $this->seed_session( self::LARGE );
-		$this->forget_seeded( array_merge( $warm['ids'], $small['ids'], $large['ids'] ) );
+		$second = $this->seed_session( self::LARGE );
+		$this->forget_seeded( array_merge( $warm['ids'], $small['ids'], $large['ids'], $second['ids'] ) );
 		$this->detail_read( Session_Figures::for_session( $warm['session'] ) );
 
 		// Act.
 		list( $small_figures, $small_held ) = $this->held_after_detail_read( $small['session'] );
 		list( $large_figures, $large_held ) = $this->held_after_detail_read( $large['session'] );
+		list( , $second_held )              = $this->held_after_detail_read( $second['session'] );
+
+		// A PHP array elsewhere in the process can double during one read and add 2 MiB
+		// (seen on PHP 7.4, #3121). It cannot double during both reads, while a real leak shows in both.
+		$large_held = min( $large_held, $second_held );
 
 		// Assert: the seed is real, so the growth below is not vacuous.
 		$this->assertCount( self::SMALL, $small_figures->ledger_rows() );

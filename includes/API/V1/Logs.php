@@ -9,6 +9,7 @@
 
 namespace WCPOS\WooCommercePOS\API\V1;
 
+use WCPOS\WooCommercePOS\Services\Auth;
 use WCPOS\WooCommercePOS\Services\Extensions;
 use WP_REST_Controller;
 use WP_REST_Request;
@@ -666,6 +667,15 @@ class Logs extends WP_REST_Controller {
 	 */
 	public function check_permissions( WP_REST_Request $request ) {
 		if ( ! current_user_can( 'manage_woocommerce_pos' ) ) {
+			return new \WP_Error(
+				'rest_forbidden',
+				__( 'You do not have permission to view logs.', 'woocommerce-pos' ),
+				array( 'status' => rest_authorization_required_code() )
+			);
+		}
+
+		// WP Admin's cookie-authenticated Logs screen keeps its existing access; the POS app authenticates with a token.
+		if ( null !== Auth::instance()->extract_token( Auth::instance()->get_auth_header() ) && ! current_user_can( 'view_woocommerce_pos_health' ) ) {
 			return new \WP_Error(
 				'rest_forbidden',
 				__( 'You do not have permission to view logs.', 'woocommerce-pos' ),

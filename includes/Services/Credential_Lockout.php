@@ -10,10 +10,12 @@ namespace WCPOS\WooCommercePOS\Services;
 use WCPOS\WooCommercePOS\Logger;
 
 /**
- * One failure counter for every place WCPOS checks a typed password: the POS login page and
- * the manager-approval routes. A failure on any of them counts toward one lockout, and a
- * locked account is refused on all of them. The *_bucket_* methods are the atomic counter under
- * it, also used by the login page's per-peer rate limit.
+ * One account lockout (reserve_attempt / record_failure / clear) for the places WCPOS checks a
+ * typed password: the POS login page and the manager-approval routes. A failure on either counts
+ * toward one lockout, and a locked account is refused on both. The *_bucket_* methods are the
+ * atomic counter under it, also used by the login page's per-peer rate limit and by the cashier
+ * PIN route (`auth/pin`), which counts one bucket per peer and one per cashier and never touches
+ * the account lockout.
  */
 final class Credential_Lockout {
 	/** Max failed attempts per account and peer. */
@@ -241,6 +243,16 @@ final class Credential_Lockout {
 			return null;
 		}
 		return array( (int) $parts[0], (int) $parts[1], $parts[2] );
+	}
+
+	/** Delete one bucket's counter row, so its window starts afresh.
+	 *
+	 * @param string $bucket The bucket key.
+	 */
+	public static function clear_bucket( string $bucket ): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Rows written by reserve_bucket_attempt(), never through the options API.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s", self::ROW_PREFIX . $bucket ) );
 	}
 
 	/** Clear the attempts and lock for an account and peer after a successful check, and drop

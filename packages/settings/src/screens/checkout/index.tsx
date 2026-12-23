@@ -4,6 +4,7 @@ import { ErrorBoundary } from 'react-error-boundary';
 
 import Gateways from './gateways';
 import { HposNotice } from './hpos-notice';
+import TillSettings, { type TillLockKey } from './till-settings';
 import Error from '../../components/error';
 import { FormRow, FormSection } from '../../components/form';
 import Label from '../../components/label';
@@ -18,13 +19,18 @@ interface EmailSettings {
 }
 
 export interface CheckoutSettingsProps {
-	auto_print_receipt: boolean;
 	prevent_overselling: boolean;
 	admin_emails: EmailSettings;
 	customer_emails: EmailSettings;
 	cashier_emails: EmailSettings;
 	default_gateway: string;
 	gateways: any[];
+	till_auto_show_receipt: boolean;
+	till_auto_print_receipt: boolean;
+	till_quick_discounts: number[];
+	till_locks: Record<TillLockKey, boolean>;
+	till_cashier_pins: boolean;
+	till_lock_after: 'never' | 'after_sale' | '1' | '5' | '15' | '30';
 }
 
 const adminEmailTypes = [
@@ -133,6 +139,14 @@ function Checkout() {
 					mutate={mutate}
 				/>
 			</FormSection>
+
+			<div className="wcpos:px-4 wcpos:pb-5">
+				<h2 className="wcpos:mt-4 wcpos:mb-2 wcpos:text-base wcpos:font-semibold">
+					{t('checkout.till_settings')}
+				</h2>
+				<p className="wcpos:mb-3">{t('checkout.till_settings_description')}</p>
+				<TillSettings />
+			</div>
 
 			<div className="wcpos:px-4 wcpos:pb-5">
 				<h2 className="wcpos:mt-4 wcpos:mb-2 wcpos:text-base wcpos:font-semibold">

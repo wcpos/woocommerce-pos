@@ -109,7 +109,7 @@ these star columns with hard-coded widths.
   {{#discounts}}
   <row>
     <col width="14">-{{total_display}}</col>
-    <col width="*" align="right">{{i18n.discount}}{{#label}}: {{label}}{{/label}}</col>
+    <col width="*" align="right">{{#cashier_label}}{{cashier_label}}{{/cashier_label}}{{^cashier_label}}{{i18n.discount}}{{#label}}: {{label}}{{/label}}{{/cashier_label}}</col>
   </row>
   {{/discounts}}
 

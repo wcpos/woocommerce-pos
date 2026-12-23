@@ -64,6 +64,7 @@ class Test_Permissions extends WCPOS_REST_Unit_Test_Case {
 		'edit_users',
 		'read_private_shop_coupons',
 		'manage_product_terms',
+		'edit_product_terms',
 		'access_woocommerce_pos',
 	);
 

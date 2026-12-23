@@ -14,6 +14,7 @@ namespace WCPOS\WooCommercePOS\Tests\API;
 use WC_Payment_Gateway;
 use WC_Payment_Gateways;
 use WCPOS\WooCommercePOS\Interfaces\Settings_Section_Interface;
+use WCPOS\WooCommercePOS\Services\Cashier_Pin;
 use WCPOS\WooCommercePOS\Services\Settings as SettingsService;
 use WCPOS\WooCommercePOS\Services\Settings\Payment_Gateways_Section;
 use WCPOS\WooCommercePOS\Services\Settings\Section_Registry;
@@ -156,6 +157,7 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 	 * Tear down test fixtures.
 	 */
 	public function tearDown(): void {
+		Cashier_Pin::set_released_for_tests( null );
 		remove_action( 'wcpos_register_settings_sections', array( $this, 'register_unsafe_section' ) );
 		remove_action( 'wcpos_register_settings_sections', array( $this, 'register_colliding_sections' ) );
 		remove_filter( 'wcpos_logging', array( $this, 'capture_route_warning' ), 10 );
@@ -819,33 +821,37 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 	 * Test updating access settings.
 	 */
 	public function test_update_access_settings(): void {
-		$response = $this->post_settings(
-			'/wcpos/v1/settings/access',
-			array(
-				'administrator' => array(
-					'capabilities' => array(
-						'wcpos' => array(
-							'access_woocommerce_pos' => false,
+		try {
+			$response = $this->post_settings(
+				'/wcpos/v1/settings/access',
+				array(
+					'shop_manager' => array(
+						'capabilities' => array(
+							'wcpos' => array(
+								'access_woocommerce_pos' => false,
+							),
 						),
 					),
-				),
-			)
-		);
-		$this->assertFalse( $response->get_data()['administrator']['capabilities']['wcpos']['access_woocommerce_pos'] );
+				)
+			);
+			$this->assertFalse( $response->get_data()['shop_manager']['capabilities']['wcpos']['access_woocommerce_pos'] );
 
-		$response = $this->post_settings(
-			'/wcpos/v1/settings/access',
-			array(
-				'administrator' => array(
-					'capabilities' => array(
-						'wcpos' => array(
-							'access_woocommerce_pos' => true,
+			$response = $this->post_settings(
+				'/wcpos/v1/settings/access',
+				array(
+					'shop_manager' => array(
+						'capabilities' => array(
+							'wcpos' => array(
+								'access_woocommerce_pos' => true,
+							),
 						),
 					),
-				),
-			)
-		);
-		$this->assertTrue( $response->get_data()['administrator']['capabilities']['wcpos']['access_woocommerce_pos'] );
+				)
+			);
+			$this->assertTrue( $response->get_data()['shop_manager']['capabilities']['wcpos']['access_woocommerce_pos'] );
+		} finally {
+			get_role( 'shop_manager' )->add_cap( 'access_woocommerce_pos' );
+		}
 	}
 
 	/**
@@ -856,16 +862,16 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 			$response = $this->post_settings(
 				'/wcpos/v1/settings/access',
 				array(
-					'administrator' => array(
+					'shop_manager' => array(
 						'capabilities' => array(
 							'wcpos' => array( 'access_woocommerce_pos' => 'false' ),
 						),
 					),
 				)
 			);
-			$this->assertFalse( $response->get_data()['administrator']['capabilities']['wcpos']['access_woocommerce_pos'] );
+			$this->assertFalse( $response->get_data()['shop_manager']['capabilities']['wcpos']['access_woocommerce_pos'] );
 		} finally {
-			get_role( 'administrator' )->add_cap( 'access_woocommerce_pos' );
+			get_role( 'shop_manager' )->add_cap( 'access_woocommerce_pos' );
 		}
 	}
 
@@ -1424,5 +1430,144 @@ class Test_Settings_API extends WCPOS_REST_Unit_Test_Case {
 		$read = $this->server->dispatch( $this->wp_rest_get_request( $route ) )->get_data();
 		$this->assertNull( $read['variance_threshold'] );
 		$this->assertNull( $read['expected_close_time'] );
+	}
+
+	/** The till settings and locks round-trip through the v2 checkout route. */
+	public function test_v2_checkout_till_settings_post_then_get_round_trips(): void {
+		$route  = '/wcpos/v2/settings/checkout';
+		$fields = array(
+			'till_auto_show_receipt'  => false,
+			'till_auto_print_receipt' => true,
+			'till_quick_discounts'    => array( 7.5, 20 ),
+			'till_locks'              => array(
+				'auto_show_receipt'  => true,
+				'auto_print_receipt' => false,
+				'quick_discounts'    => true,
+				'default_customer'   => false,
+				'currency_format'    => true,
+				'tax_display'        => false,
+			),
+		);
+
+		$this->assertSame( 200, $this->post_settings( $route, $fields )->get_status() );
+		$read = $this->server->dispatch( $this->wp_rest_get_request( $route ) )->get_data();
+
+		foreach ( $fields as $key => $value ) {
+			$this->assertSame( $value, $read[ $key ], $key );
+		}
+	}
+
+	/** A JSON null for a till setting leaves the stored value unchanged. */
+	public function test_v2_checkout_till_settings_null_leaves_stored_value_unchanged(): void {
+		$route  = '/wcpos/v2/settings/checkout';
+		$fields = array(
+			'till_auto_show_receipt'  => false,
+			'till_auto_print_receipt' => true,
+			'till_quick_discounts'    => array( 20 ),
+			'till_locks'              => array(
+				'auto_show_receipt'  => false,
+				'auto_print_receipt' => false,
+				'quick_discounts'    => true,
+				'default_customer'   => false,
+				'currency_format'    => false,
+				'tax_display'        => false,
+			),
+		);
+		$this->assertSame( 200, $this->post_settings( $route, $fields )->get_status() );
+
+		foreach ( $fields as $key => $value ) {
+			$request = $this->wp_rest_post_request( $route );
+			$request->set_header( 'Content-Type', 'application/json' );
+			$request->set_body( wp_json_encode( array( $key => null ) ) );
+
+			$this->assertSame( 200, $this->server->dispatch( $request )->get_status(), $key );
+			$this->assertSame( $value, get_option( 'woocommerce_pos_settings_checkout' )[ $key ], $key );
+		}
+	}
+
+	/** The v2 checkout route stores all eight quick discount keys in ascending order. */
+	public function test_v2_checkout_till_settings_accepts_eight_quick_discounts(): void {
+		$discounts = array( 5, 10, 15, 20, 25, 30, 40, 50 );
+		$response  = $this->post_settings( '/wcpos/v2/settings/checkout', array( 'till_quick_discounts' => array_reverse( $discounts ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $discounts, $response->get_data()['till_quick_discounts'] );
+		$this->assertSame( $discounts, get_option( 'woocommerce_pos_settings_checkout' )['till_quick_discounts'] );
+	}
+
+	/** Every malformed till setting is a 400 on the v2 checkout route. */
+	public function test_v2_checkout_till_settings_invalid_values_are_rejected(): void {
+		$route   = '/wcpos/v2/settings/checkout';
+		$invalid = array(
+			array( 'till_quick_discounts' => array( 5, 10, 15, 20, 25, 30, 40, 50, 60 ) ),
+			array( 'till_quick_discounts' => array( 5, 10, 15, 20, 25, 30, 40, 50, 50 ) ),
+			array( 'till_quick_discounts' => array( 0 ) ),
+			array( 'till_quick_discounts' => array( 0.004 ) ),
+			array( 'till_quick_discounts' => array( 101 ) ),
+			array( 'till_quick_discounts' => array( '10' ) ),
+			array( 'till_locks' => array( 'quick_discounts' => 'yes' ) ),
+			array( 'till_locks' => array( 'colour' => true ) ),
+			array( 'till_auto_show_receipt' => '1' ),
+		);
+
+		foreach ( $invalid as $patch ) {
+			$this->assertSame( 400, $this->post_settings( $route, $patch )->get_status(), wp_json_encode( $patch ) );
+		}
+	}
+
+	/**
+	 * An unknown Lock the till value, or a non-boolean Cashier PINs, is a 400 on
+	 * the v2 checkout route and leaves the stored value as it was.
+	 */
+	public function test_checkout_section_lock_after_rejects_unknown_value_on_the_route(): void {
+		Cashier_Pin::set_released_for_tests( true );
+		$route = '/wcpos/v2/settings/checkout';
+		$this->assertSame(
+			200,
+			$this->post_settings(
+				$route,
+				array(
+					'till_cashier_pins' => true,
+					'till_lock_after'   => '5',
+				)
+			)->get_status()
+		);
+
+		foreach ( array( array( 'till_lock_after' => 'forever' ), array( 'till_lock_after' => '10' ), array( 'till_lock_after' => 5 ), array( 'till_cashier_pins' => 'yes' ) ) as $patch ) {
+			$request = $this->wp_rest_post_request( $route );
+			$request->set_header( 'Content-Type', 'application/json' );
+			$request->set_body( wp_json_encode( $patch ) );
+
+			$this->assertSame( 400, $this->server->dispatch( $request )->get_status(), wp_json_encode( $patch ) );
+		}
+
+		$stored = get_option( 'woocommerce_pos_settings_checkout' );
+		$this->assertTrue( $stored['till_cashier_pins'] );
+		$this->assertSame( '5', $stored['till_lock_after'] );
+	}
+
+	/** Neither settings route can enable unreleased PINs. */
+	public function test_checkout_cashier_pins_cannot_be_turned_on_through_the_settings_api(): void {
+		foreach ( array( '/wcpos/v1/settings/checkout', '/wcpos/v2/settings/checkout' ) as $route ) {
+			$response = $this->post_settings( $route, array( 'till_cashier_pins' => true ) );
+			$read     = $this->server->dispatch( $this->wp_rest_get_request( $route ) );
+
+			$this->assertSame( 200, $response->get_status() );
+			$this->assertFalse( $response->get_data()['till_cashier_pins'] );
+			$this->assertFalse( get_option( 'woocommerce_pos_settings_checkout' )['till_cashier_pins'] );
+			$this->assertFalse( $read->get_data()['till_cashier_pins'] );
+			$this->assertFalse( SettingsService::instance()->till_settings()['till_cashier_pins'] );
+		}
+	}
+
+	/** A previously enabled option reads off throughout the checkout settings view. */
+	public function test_checkout_cashier_pins_stored_on_reads_off(): void {
+		update_option( 'woocommerce_pos_settings_checkout', array( 'till_cashier_pins' => true ) );
+
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/settings/checkout' ) );
+
+		$this->assertFalse( $response->get_data()['till_cashier_pins'] );
+		$this->assertFalse( SettingsService::instance()->till_settings()['till_cashier_pins'] );
+		$this->assertFalse( wcpos_get_store()->get_cashier_pins() );
 	}
 }

@@ -8,6 +8,7 @@
 namespace WCPOS\WooCommercePOS\Tests\Templates;
 
 use WCPOS\WooCommercePOS\Templates;
+use WCPOS\WooCommercePOS\Templates\Gallery_Registry;
 use WCPOS\WooCommercePOS\Templates\Gallery_Update_Status;
 use WP_UnitTestCase;
 
@@ -46,6 +47,10 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 	 * @var string
 	 */
 	private $gallery_key = 'thermal-simple-80mm';
+
+	private function bundled_version(): int {
+		return (int) Gallery_Registry::all()[ $this->gallery_key ]['version'];
+	}
 
 	/**
 	 * Bump the bundled version of the test's gallery key.
@@ -89,6 +94,7 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 	 * @return void
 	 */
 	public function test_registry_version_is_memoised_for_the_request(): void {
+		$version = $this->bundled_version();
 		$calls = 0;
 		add_filter(
 			'wcpos_gallery_templates',
@@ -99,8 +105,8 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 		);
 		// Start a fresh request-local version snapshot after changing the filter.
 		wp_cache_delete( 'registry-versions', 'wcpos-gallery' );
-		$this->assertSame( 2, Gallery_Update_Status::registry_version( $this->gallery_key ) );
-		$this->assertSame( 2, Gallery_Update_Status::registry_version( $this->gallery_key ) );
+		$this->assertSame( $version, Gallery_Update_Status::registry_version( $this->gallery_key ) );
+		$this->assertSame( $version, Gallery_Update_Status::registry_version( $this->gallery_key ) );
 		$this->assertSame( 1, $calls );
 	}
 
@@ -169,15 +175,16 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 	public function test_status_for_untouched_copy_behind_bundled_version_is_untouched(): void {
 		// Arrange.
 		$template_id = $this->install();
-		$this->set_bundled_version( 3 );
+		$version     = $this->bundled_version();
+		$this->set_bundled_version( $version + 1 );
 
 		// Act.
 		$status = Gallery_Update_Status::status_for( $template_id );
 
 		// Assert.
 		$this->assertSame( Gallery_Update_Status::STATUS_UNTOUCHED, $status['status'] );
-		$this->assertSame( 2, $status['installed_version'] );
-		$this->assertSame( 3, $status['latest_version'] );
+		$this->assertSame( $version, $status['installed_version'] );
+		$this->assertSame( $version + 1, $status['latest_version'] );
 	}
 
 	/**
@@ -189,7 +196,8 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 		// Arrange.
 		$template_id = $this->install();
 		Templates::save_raw_post_content( $template_id, '<receipt><text>Mine now</text></receipt>' );
-		$this->set_bundled_version( 3 );
+		$later_version = $this->bundled_version() + 1;
+		$this->set_bundled_version( $later_version );
 
 		// Act.
 		$status = Gallery_Update_Status::status_for( $template_id );
@@ -207,7 +215,8 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 		// Arrange.
 		$template_id = $this->install();
 		delete_post_meta( $template_id, Gallery_Update_Status::META_SOURCE_HASH );
-		$this->set_bundled_version( 3 );
+		$later_version = $this->bundled_version() + 1;
+		$this->set_bundled_version( $later_version );
 
 		// Act.
 		$status = Gallery_Update_Status::status_for( $template_id );
@@ -247,7 +256,8 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 		$edited_id    = $this->install();
 		$edited_body  = '<receipt><text>Mine now</text></receipt>';
 		Templates::save_raw_post_content( $edited_id, $edited_body );
-		$this->set_bundled_version( 3 );
+		$later_version = $this->bundled_version() + 1;
+		$this->set_bundled_version( $later_version );
 
 		// Act.
 		$updated = Gallery_Update_Status::sync_untouched();
@@ -258,7 +268,7 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 			Gallery_Update_Status::STATUS_CURRENT,
 			Gallery_Update_Status::status_for( $untouched_id )['status']
 		);
-		$this->assertSame( 3, (int) get_post_meta( $untouched_id, Gallery_Update_Status::META_GALLERY_VERSION, true ) );
+		$this->assertSame( $later_version, (int) get_post_meta( $untouched_id, Gallery_Update_Status::META_GALLERY_VERSION, true ) );
 
 		// The merchant's content is untouched, and it still reports as theirs.
 		$this->assertSame( $edited_body, get_post( $edited_id )->post_content );
@@ -278,7 +288,8 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 	public function test_sync_untouched_is_idempotent(): void {
 		// Arrange.
 		$this->install();
-		$this->set_bundled_version( 3 );
+		$later_version = $this->bundled_version() + 1;
+		$this->set_bundled_version( $later_version );
 
 		// Act.
 		$first  = Gallery_Update_Status::sync_untouched();
@@ -312,7 +323,8 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 			array( 'ID' => $template_id )
 		);
 		clean_post_cache( $template_id );
-		$this->set_bundled_version( 3 );
+		$later_version = $this->bundled_version() + 1;
+		$this->set_bundled_version( $later_version );
 
 		// Act.
 		Gallery_Update_Status::sync_untouched();
@@ -337,11 +349,12 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 		$original    = get_post( $template_id )->post_content;
 		$empty_file  = wp_tempnam( 'wcpos-empty-gallery' );
 		file_put_contents( $empty_file, '' );
+		$later_version = $this->bundled_version() + 1;
 		add_filter(
 			'wcpos_gallery_templates',
-			function ( $catalogue ) use ( $empty_file ) {
+			function ( $catalogue ) use ( $empty_file, $later_version ) {
 				if ( isset( $catalogue[ $this->gallery_key ] ) ) {
-					$catalogue[ $this->gallery_key ]['version']      = 3;
+					$catalogue[ $this->gallery_key ]['version']      = $later_version;
 					$catalogue[ $this->gallery_key ]['content_file'] = $empty_file;
 				}
 
@@ -374,7 +387,8 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 		// Arrange.
 		delete_option( Gallery_Update_Status::OPTION_SYNCED_SIGNATURE );
 		$template_id = $this->install();
-		$this->set_bundled_version( 3 );
+		$later_version = $this->bundled_version() + 1;
+		$this->set_bundled_version( $later_version );
 
 		// Act.
 		Gallery_Update_Status::maintain();
@@ -385,7 +399,7 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 		Gallery_Update_Status::maintain();
 
 		// Assert.
-		$this->assertSame( 3, $after_first );
+		$this->assertSame( $later_version, $after_first );
 		$this->assertNotEmpty( $signature );
 		$this->assertSame( $signature, get_option( Gallery_Update_Status::OPTION_SYNCED_SIGNATURE ) );
 	}
@@ -405,11 +419,12 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 		$this->install();
 		$empty_file = wp_tempnam( 'wcpos-empty-gallery' );
 		file_put_contents( $empty_file, '' );
+		$later_version = $this->bundled_version() + 1;
 		add_filter(
 			'wcpos_gallery_templates',
-			function ( $catalogue ) use ( $empty_file ) {
+			function ( $catalogue ) use ( $empty_file, $later_version ) {
 				if ( isset( $catalogue[ $this->gallery_key ] ) ) {
-					$catalogue[ $this->gallery_key ]['version']      = 3;
+					$catalogue[ $this->gallery_key ]['version']      = $later_version;
 					$catalogue[ $this->gallery_key ]['content_file'] = $empty_file;
 				}
 
@@ -442,7 +457,8 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 		$template_id = $this->install();
 		update_post_meta( $template_id, Gallery_Update_Status::META_SOURCE_LOCALE, 'fr_FR' );
 		Gallery_Update_Status::record_source_hash( $template_id );
-		$this->set_bundled_version( 3 );
+		$later_version = $this->bundled_version() + 1;
+		$this->set_bundled_version( $later_version );
 
 		// Act.
 		Gallery_Update_Status::sync_untouched();
@@ -463,13 +479,14 @@ class Gallery_Update_Status_Test extends WP_UnitTestCase {
 		// Arrange: a previous release completed maintenance.
 		update_option( Gallery_Update_Status::OPTION_SYNCED_SIGNATURE, 'stale-signature' );
 		$template_id = $this->install();
-		$this->set_bundled_version( 3 );
+		$later_version = $this->bundled_version() + 1;
+		$this->set_bundled_version( $later_version );
 
 		// Act.
 		Gallery_Update_Status::maintain();
 
 		// Assert.
-		$this->assertSame( 3, (int) get_post_meta( $template_id, Gallery_Update_Status::META_GALLERY_VERSION, true ) );
+		$this->assertSame( $later_version, (int) get_post_meta( $template_id, Gallery_Update_Status::META_GALLERY_VERSION, true ) );
 	}
 
 	/**

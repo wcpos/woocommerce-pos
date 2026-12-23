@@ -22,6 +22,8 @@ use WCPOS\WooCommercePOS\Services\Order_Notes;
 use WCPOS\WooCommercePOS\Services\Order_Write_Intent;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
+use WCPOS\WooCommercePOS\Services\Sale_Action_Guard;
+use WCPOS\WooCommercePOS\Services\Selling_Guard;
 use WCPOS\WooCommercePOS\Services\Settings as SettingsService;
 use WCPOS\WooCommercePOS\Services\Stock_Validator;
 use WCPOS\WooCommercePOS\Sync\Meta_Entry;
@@ -59,6 +61,9 @@ class Order_Writer extends Null_Writer {
 	 */
 	private array $late_provenance_refusals = array();
 
+	/** @var array Selling corrections to report after the create's identity proof. */
+	private array $create_corrections = array();
+
 	/** Construct the order writer. */
 	public function __construct( object $store, ?Order_Write_Payload $order_payload = null ) {
 		$this->store         = $store;
@@ -80,8 +85,21 @@ class Order_Writer extends Null_Writer {
 		if ( is_wp_error( $forward ) ) {
 			return $forward;
 		}
+		$refusal = Sale_Action_Guard::judge_push( null, null, $forward );
+		if ( $refusal ) {
+			return $refusal;
+		}
 		$meta_data = isset( $payload['meta_data'] ) && is_array( $payload['meta_data'] ) ? $payload['meta_data'] : array();
 		$till_meta = Pos_Order_Audit::till_meta_from_payload( $meta_data );
+		// A v2 push cannot create a paid sale, so a create is always the open case. The shaped forward has lost
+		// `_pos_store`, so the guard is told the till store the order is stamped with.
+		$judged  = Selling_Guard::judge( null, $forward, false, (int) ( $till_meta['_pos_store'] ?? 0 ) );
+		if ( is_wp_error( $judged ) ) {
+			return $judged;
+		}
+		$this->create_corrections = $judged['corrections'] ?? array();
+
+		$forward = $judged['forward'];
 		if ( isset( $till_meta['_wcpos_sale_time'] ) ) {
 			$till_meta['_wcpos_sale_received_gmt'] = gmdate( 'Y-m-d\TH:i:s\Z' );
 		}
@@ -95,6 +113,7 @@ class Order_Writer extends Null_Writer {
 				'operation' => 'create',
 				'created_gmt' => $created_gmt,
 				'fill_meta' => $till_meta,
+				'selling_refused' => $judged['refused'],
 			),
 		);
 	}
@@ -291,6 +310,8 @@ class Order_Writer extends Null_Writer {
 		if ( $order ) {
 			Order_Notes::add_creation_note( $order, get_current_user_id(), $order->get_meta( '_pos_store' ) );
 		}
+		$this->report_selling_corrections( $id, $this->create_corrections );
+		$this->create_corrections = array();
 	}
 
 	/** Restore audit metadata and tax IDs after recovery. */
@@ -325,6 +346,50 @@ class Order_Writer extends Null_Writer {
 				$order->get_data_store()->update( $order );
 			}
 		}
+		$this->report_kept_selling_changes( $id, $context['selling_refused'] ?? array() );
+		$this->report_selling_corrections( $id, $context['selling_corrections'] ?? array() );
+	}
+
+	/** Log each open-sale price correction when its internal note is new. */
+	private function report_selling_corrections( int $id, array $corrections ): void {
+		if ( ! $corrections ) {
+			return;
+		}
+		$order = wc_get_order( $id );
+		if ( ! $order instanceof \WC_Order ) {
+			return;
+		}
+		foreach ( $corrections as $entry ) {
+			$text = Order_Notes::add_selling_correction_note( $order, $entry, get_current_user_id() );
+			if ( is_string( $text ) ) {
+				Logger::warning( sprintf( 'WCPOS order #%d: %s', $id, $text ), array( 'order_id' => $id ) );
+			}
+		}
+	}
+
+	/**
+	 * Record each unpermitted selling change kept on a sale that already carries a payment:
+	 * one order note and one POS log line per permission. An open-sale refusal was dropped
+	 * from the forward and is reported in the ack only.
+	 *
+	 * @param int   $id      Order ID.
+	 * @param array $refused Selling_Guard refusals for this push.
+	 */
+	private function report_kept_selling_changes( int $id, array $refused ): void {
+		$kept = array_filter(
+			$refused,
+			static function ( $entry ) {
+				return is_array( $entry ) && ! empty( $entry['kept'] );
+			}
+		);
+		$order = $kept ? wc_get_order( $id ) : null;
+		if ( ! $order instanceof \WC_Order ) {
+			return;
+		}
+		foreach ( $kept as $entry ) {
+			Order_Notes::add_unpermitted_change_note( $order, $entry['message'], get_current_user_id() );
+			Logger::warning( sprintf( 'WCPOS order #%d: %s kept without %s because the sale carries a payment.', $id, $entry['code'], $entry['permission'] ), array( 'order_id' => $id ) );
+		}
 	}
 
 	/**
@@ -334,10 +399,17 @@ class Order_Writer extends Null_Writer {
 	 * that money. Captured money does not block, as on cancel.
 	 */
 	public function delete( array $meta, int $id, array $mutation, callable $dispatch, callable $can_delete ) {
-		$order  = wc_get_order( $id );
-		$motion = $order ? Ledger::instance()->sale_state( $order )->in_motion() : null;
-		if ( null !== $motion ) {
-			return self::in_motion_refusal( $motion );
+		$order = wc_get_order( $id );
+		if ( $order ) {
+			$state   = Ledger::instance()->sale_state( $order );
+			$refusal = Sale_Action_Guard::judge_delete( $order, $state );
+			if ( $refusal ) {
+				return $refusal;
+			}
+			$motion = $state->in_motion();
+			if ( null !== $motion ) {
+				return self::in_motion_refusal( $motion );
+			}
 		}
 		$force = (bool) ( $mutation['force'] ?? false );
 		return $this->forward_with_stock_restore_rollback(
@@ -709,6 +781,19 @@ class Order_Writer extends Null_Writer {
 		if ( is_wp_error( $forward ) ) {
 			return $forward;
 		}
+		// One state from the locked pre-read; adopt_original_tender() moves neither the status nor the completion.
+		$state = $order ? Ledger::instance()->sale_state( $order ) : null;
+		// A 403 before every 422 from money_gate(): a cashier without the permission is never told to reopen first.
+		$refusal = Sale_Action_Guard::judge_push( $order instanceof \WC_Order ? $order : null, $state, $forward );
+		if ( $refusal ) {
+			return $refusal;
+		}
+		// Judged before lines_changed(), money_gate() and the coupon recalculation, so they see the stripped forward.
+		$judged  = Selling_Guard::judge( $order instanceof \WC_Order ? $order : null, $forward, $state ? $state->has_money() : false );
+		if ( is_wp_error( $judged ) ) {
+			return $judged;
+		}
+		$forward = $judged['forward'];
 		$reassignment = array();
 		$sale_day = null;
 		$clear_register = false;
@@ -788,13 +873,13 @@ class Order_Writer extends Null_Writer {
 			'fill_meta' => $fill_meta,
 			'fill_provenance' => $fill_provenance,
 			'provenance_refused' => $provenance_refused,
+			'selling_refused' => $judged['refused'],
+			'selling_corrections' => $judged['corrections'] ?? array(),
 		);
 		if ( null !== $restart_gmt ) {
 			$context['restart_gmt'] = $restart_gmt;
 		}
 		$lines_changed = $order && $this->order_payload->lines_changed( $order, $forward );
-		// One state from the locked pre-read; adopt_original_tender() moves neither the status nor the completion.
-		$state         = $order ? Ledger::instance()->sale_state( $order ) : null;
 		$reopens       = $state && $state->reopens( (string) ( $forward['status'] ?? '' ) );
 		$context['reopens'] = $reopens;
 		$refusal       = $state ? $this->money_gate( $order, $state, $forward, $lines_changed ) : null;

@@ -244,6 +244,10 @@ class Test_Init_Hook_Wiring extends WC_Unit_Test_Case {
 			'rest_allowed_cors_headers'                             => array( 10 ),
 			'rest_pre_dispatch'                                     => array( 10 ),
 			'rest_request_after_callbacks'                          => array( 999 ),
+			// Withheld_Fields (roadmap#623): cost is withheld on token-authenticated wc/v3
+			// requests too, which carry no marker, so both seams are unconditional.
+			'rest_request_before_callbacks'                         => array( 10 ),
+			'rest_pre_echo_response'                                => array( 999 ),
 			// Both of these now come from Rest_Cors::register_hooks(), which the
 			// constructor calls. They are still registered during construction, so
 			// they belong in this set — but the wire contract is no longer Init's:
@@ -278,8 +282,16 @@ class Test_Init_Hook_Wiring extends WC_Unit_Test_Case {
 			'woocommerce_duplicate_product_exclude_meta'            => array( 10 ),
 			'wcpos_rest_api_controllers'                  => array( 10 ),
 			'woocommerce_product_duplicate_before_save'             => array( 10 ),
+			// Stock_Edit_Guard (roadmap#626): a token-authenticated wc/v3 write carries no marker.
+			'woocommerce_rest_pre_insert_product_object'            => array( 5 ),
+			'woocommerce_rest_pre_insert_product_variation_object'  => array( 5 ),
+			// Customer_Details_Guard (roadmap#633): fills withheld contact details before totals.
+			'woocommerce_rest_pre_insert_shop_order_object'         => array( 5 ),
 			'woocommerce_untrash_order'                             => array( 10 ),
 			'woocommerce_update_coupon'                             => array( 10 ),
+			'map_meta_cap'                                          => array( PHP_INT_MAX ),
+			'user_has_cap'                                          => array( PHP_INT_MAX ),
+			'wp_login'                                              => array( 10 ),
 			'wp_logout'                                             => array( 10 ),
 		);
 		ksort( $expected );

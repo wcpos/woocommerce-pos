@@ -266,7 +266,12 @@ if ( ! empty( $receipt_data['fiscal']['is_refund_document'] ) && ! empty( $recei
 				<tr class="discount-row">
 					<td>
 						<div class="name">
-							<?php echo esc_html( $i18n['discount'] ?? __( 'Discount', 'woocommerce' ) ); ?>
+							<?php
+							if ( '' !== ( $discount['cashier_label'] ?? '' ) ) :
+								echo esc_html( $discount['cashier_label'] );
+							else :
+								echo esc_html( $i18n['discount'] ?? __( 'Discount', 'woocommerce' ) );
+								?>
 							<?php
 							if ( ! empty( $discount['label'] ) ) :
 								?>
@@ -275,7 +280,7 @@ if ( ! empty( $receipt_data['fiscal']['is_refund_document'] ) && ! empty( $recei
 							if ( ! empty( $discount['code'] ) ) :
 								?>
 								(<?php echo esc_html( $discount['code'] ); ?>)<?php endif; ?>
-						</div>
+						<?php endif; ?></div>
 					</td>
 					<td class="num">&mdash;</td>
 					<td class="num"><div class="total-final">-<?php echo wp_kses_post( wc_price( $discount['total'] ?? 0, $currency_args ) ); ?></div></td>
