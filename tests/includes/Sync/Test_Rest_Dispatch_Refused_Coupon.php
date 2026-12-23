@@ -620,6 +620,53 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assert_named( $id );
 	}
 
+	public static function not_the_recorded_row(): array {
+		return array(
+			'its uuid posted on another coupon too' => array( 'shared uuid' ),
+			'a store coupon took its code (v1)'     => array( 'store coupon' ),
+		);
+	}
+
+	/**
+	 * The name goes back only on the recorded row itself: never through a uuid two posted lines share, never onto a store coupon.
+	 *
+	 * @dataProvider not_the_recorded_row
+	 */
+	public function test_name_is_not_put_on_a_row_that_is_not_the_recorded_one( string $case ): void {
+		$this->expired( 'offline10' );
+		$this->coupon( 'valid5', array( 'amount' => 5 ) );
+		list( $id, $payload, $first ) = $this->offline_sale( $this->claimed( 'offline10', '1.6' ) );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+		$echo = $this->recorded_echo( $first );
+
+		if ( 'shared uuid' === $case ) {
+			$payload['coupon_lines'] = array( $echo, $this->claimed( 'valid5', '0', '0', false ) );
+			$again                   = $this->push( $payload, $id, 'wcpos/v2' );
+		} else {
+			$this->coupon( 'pos-discount', array( 'discount_type' => 'fixed_cart', 'amount' => 2 ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+			$echo['meta_data'] = array_values(
+				array_filter(
+					$echo['meta_data'],
+					static function ( $entry ) {
+						return '_wcpos_quick_discount' !== ( $entry['key'] ?? null );
+					}
+				)
+			);
+			$request           = $this->wp_rest_patch_request( '/wcpos/v1/orders/' . $id );
+			$request->set_body_params( array( 'coupon_lines' => array( $echo, array( 'code' => 'valid5' ) ) ) );
+			$again = $this->server->dispatch( $request );
+		}
+
+		$this->assertSame( 200, $again->get_status(), wp_json_encode( $again->get_data() ) );
+		$codes = array();
+		foreach ( wc_get_order( $id )->get_coupons() as $item ) {
+			$codes[] = $item->get_code();
+			$this->assertSame( '', $item->get_meta( '_wcpos_refused_coupon', true ), $item->get_code() );
+		}
+		sort( $codes );
+		$this->assertSame( array( 'pos-discount', 'valid5' ), $codes );
+	}
+
 	/** The cashier removes the recorded discount: it and its name are gone. */
 	public function test_removed_recorded_discount_stays_removed(): void {
 		$this->expired( 'offline10' );

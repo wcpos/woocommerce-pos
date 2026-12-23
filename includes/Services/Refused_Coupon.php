@@ -157,8 +157,10 @@ final class Refused_Coupon {
 
 	/**
 	 * After a write that re-applied the coupon set (wc/v3 removes every coupon item and adds new ones by code, without their meta):
-	 * a recorded row's stored name and uuid go back on the item re-created under its code from a line posted with its uuid. A removed
-	 * row is not re-created, a new discount under its code carries another uuid, and a posted name is never read.
+	 * a recorded row's stored name and uuid go back on the manual discount re-created under its code from the one line posted with its
+	 * uuid. A removed row is not re-created, a new discount under its code carries another uuid, a uuid posted on two lines names
+	 * neither (as keep_posted_coupon_uuids() decides), a store coupon that took the code is not a manual discount, and a posted name
+	 * is never read.
 	 */
 	public static function keep_names( \WC_Abstract_Order $order, array $names, $posted ): void {
 		$uuids = array();
@@ -167,9 +169,11 @@ final class Refused_Coupon {
 				$uuids[ wc_strtolower( wc_format_coupon_code( $line['code'] ) ) ] = self::uuid( $line );
 			}
 		}
+		$posted_count = array_count_values( array_filter( $uuids ) );
 		foreach ( $order->get_coupons() as $item ) {
 			$code = wc_strtolower( $item->get_code() );
-			if ( isset( $names[ $code ], $uuids[ $code ] ) && $uuids[ $code ] === $names[ $code ][1] && '' === $item->get_meta( self::META_KEY, true ) ) {
+			if ( isset( $names[ $code ], $uuids[ $code ] ) && $uuids[ $code ] === $names[ $code ][1] && 1 === $posted_count[ $uuids[ $code ] ]
+				&& null !== Quick_Discount::intent_from_item( $item ) && '' === $item->get_meta( self::META_KEY, true ) ) {
 				$item->update_meta_data( self::META_KEY, $names[ $code ][0] );
 				$item->update_meta_data( Pos_Uuid::META_KEY, $names[ $code ][1] );
 				$item->save();
