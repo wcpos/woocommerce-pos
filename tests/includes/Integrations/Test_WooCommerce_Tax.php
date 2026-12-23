@@ -339,6 +339,8 @@ class Test_WooCommerce_Tax extends Sync_REST_Store_Test_Case {
 		$order    = wc_get_order( $order_id );
 		$order->set_status( 'completed' );
 		$order->save();
+		$order->set_date_paid( null ); // No money taken: a paid sale is refunded, not reopened (#3184).
+		$order->save();
 		$this->assert_order_amounts( $order_id, 1.0, 11.0 );
 
 		// Act.

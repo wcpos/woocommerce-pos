@@ -927,7 +927,8 @@ class Order_Writer extends Null_Writer {
 	 * rule 6b): there is no conversion protocol, and a 100 USD row must not cover a 100 EUR total.
 	 * A reopen (a non-editable order pushed into an editable status) or a cancel is refused
 	 * while money is in motion (`wcpos_money_in_motion`, rule 3); captured, failed and voided
-	 * rows never block, and nothing is archived. A line change needs an editable order
+	 * rows never block, and nothing is archived. A reopen of a paid sale is refused
+	 * (`wcpos_reopen_paid`, {@see Sale_State::paid_sale()}). A line change needs an editable order
 	 * (`reopen_required`, rule 4) unless the same push reopens it (D3: reopen and edit are one
 	 * write); `cancelled` never unlocks lines. An order with a refund keeps its tax location
 	 * locked only when taxes are enabled (`wcpos_tax_location_locked`), because refunds keep their original rate ids.
@@ -948,6 +949,10 @@ class Order_Writer extends Null_Writer {
 		$motion  = ( $reopens || $cancels ) ? $state->in_motion() : null;
 		if ( null !== $motion ) {
 			return self::in_motion_refusal( $motion );
+		}
+		// A paid sale is refunded, not reopened (the till's rule, #3184): a stale Re-open re-anchored onto a sale another till closed reads the same.
+		if ( $reopens && $state->paid_sale() ) {
+			return new WP_Error( 'wcpos_reopen_paid', __( 'This sale is already paid. Refund it instead of re-opening it.', 'woocommerce-pos' ), array( 'status' => 422 ) );
 		}
 		if ( $state->locked() && ! $reopens && $lines_changed ) {
 			return new WP_Error(

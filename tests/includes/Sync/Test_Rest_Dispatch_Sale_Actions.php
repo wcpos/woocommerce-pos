@@ -749,7 +749,7 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 		$this->assert_refused( $response, 'wcpos_reopen_not_permitted', 'You are not allowed to reopen or edit a completed sale.', $order_id, $revision, 'completed', 1 );
 	}
 
-	public function test_reopen_completed_sale_with_capability_reopens(): void {
+	public function test_reopen_paid_completed_sale_with_capability_passes_the_guard_and_is_refused_as_paid(): void {
 		// Arrange.
 		$this->assertTrue( current_user_can( Sale_Action_Guard::REOPEN ) );
 		$order_id = $this->completed_sale();
@@ -757,9 +757,10 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 		// Act.
 		$response = $this->push_status( $order_id, 'pos-open' );
 
-		// Assert.
-		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
-		$this->assertSame( 'pos-open', wc_get_order( $order_id )->get_status() );
+		// Assert: past the permission, a paid sale is refunded, not reopened (#3184).
+		$this->assertSame( 422, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'wcpos_reopen_paid', $response->get_data()['code'] );
+		$this->assertSame( 'completed', wc_get_order( $order_id )->get_status() );
 	}
 
 	public function test_reopen_with_line_edit_without_capability_returns_403_not_422(): void {
