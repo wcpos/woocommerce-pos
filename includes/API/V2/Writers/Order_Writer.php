@@ -267,8 +267,8 @@ class Order_Writer extends Null_Writer {
 			Logger::error( 'WCPOS: the order update runs without a transaction: ' . $wpdb->last_error );
 			return $write();
 		}
-		$before     = self::cached_with( $id );
 		$connection = self::connection_id( $wpdb );
+		$before     = self::cached_with( $id );
 		$failed     = '';
 		// wpdb reconnects and reruns a statement after a lost connection: that statement commits on its own, and
 		// the transaction it belonged to is gone, so a changed connection fails the save before the next write.
