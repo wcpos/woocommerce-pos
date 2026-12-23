@@ -20,6 +20,7 @@ use WCPOS\WooCommercePOS\Payments\Contract\Descriptor_Builder;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger_Draft;
 use WCPOS\WooCommercePOS\Payments\Gateway_Contract;
+use WCPOS\WooCommercePOS\Services\Withheld_Fields;
 use WP_REST_Request;
 
 /**
@@ -89,7 +90,8 @@ class Received {
 			remove_filter( 'woocommerce_rest_check_permissions', '__return_true' );
 		}
 
-		return wp_json_encode( $data, JSON_HEX_TAG | JSON_HEX_AMP );
+		// The order key is enough to read this page, so cost stays out whoever the cashier is.
+		return wp_json_encode( Withheld_Fields::without_costs( $data ), JSON_HEX_TAG | JSON_HEX_AMP );
 	}
 
 	/**

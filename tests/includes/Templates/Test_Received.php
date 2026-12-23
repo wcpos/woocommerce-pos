@@ -7,9 +7,12 @@
 
 namespace WCPOS\WooCommercePOS\Tests\Templates;
 
+require_once __DIR__ . '/../../Helpers/Withheld_Fields_Walk.php';
+
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\OrderHelper;
 use WCPOS\WooCommercePOS\Templates\Received;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
+use WCPOS\WooCommercePOS\Tests\Helpers\Withheld_Fields_Walk;
 use WP_Error;
 
 /**
@@ -20,6 +23,8 @@ use WP_Error;
  * @coversNothing
  */
 class Test_Received extends WCPOS_REST_Unit_Test_Case {
+	use Withheld_Fields_Walk;
+
 	/**
 	 * Tear down test fixtures.
 	 */
@@ -392,6 +397,57 @@ class Test_Received extends WCPOS_REST_Unit_Test_Case {
 			$this->assertArrayNotHasKey( $key, $billing, $key );
 		}
 		$this->assertSame( $order->get_billing_first_name(), $billing['first_name'] );
+	}
+
+	/**
+	 * The order key is enough to read the page, so cost stays out of the snapshot even for a
+	 * cashier who may see it; their contact details still come back.
+	 */
+	public function test_received_snapshot_permitted_cashier_withholds_cost_and_carries_contact(): void {
+		try {
+			// Arrange.
+			$this->enable_cogs();
+			$this->create_cost_products();
+			$cashier = $this->cashier( true );
+			$user    = new \WP_User( $cashier );
+			$user->add_cap( 'view_woocommerce_pos_costs' );
+			$user->add_cap( 'read_private_shop_orders' ); // The orders route's own read check.
+			$this->assertTrue( user_can( $cashier, 'view_woocommerce_pos_costs' ) );
+			$order = $this->contact_order( $cashier );
+			$order->add_product( wc_get_product( $this->ids['simple'] ), 1 );
+			$order->calculate_totals();
+			$order->save();
+
+			// The same cashier's own till is sent the cost, so there is one to withhold.
+			wp_set_current_user( $cashier );
+			list( $status, $body ) = $this->serve( $this->wp_rest_get_request( '/wcpos/v1/orders/' . $order->get_id() ) );
+			$paths                 = $this->cost_paths( $body );
+			$this->assertSame( 200, $status, (string) wp_json_encode( $body ) );
+			$this->assertContains( '/cost_of_goods_sold', $paths );
+			$this->assertNotEmpty( preg_grep( '#^/line_items/\d+/cost_of_goods_sold$#', $paths ) );
+			wp_set_current_user( 0 );
+
+			// Act.
+			$output = $this->render_received( $order );
+
+			// Assert.
+			$this->assertSame( 1, preg_match( '/var order = (.+);/', $output, $matches ) );
+			$posted  = json_decode( $matches[1], true );
+			$contact = array(
+				'email'     => 'walk@example.org',
+				'phone'     => '0400 000 000',
+				'company'   => 'Walk Pty',
+				'address_1' => '1 Walk St',
+				'address_2' => 'Level 2',
+			);
+			foreach ( $contact as $key => $value ) {
+				$this->assertSame( $value, $posted['billing'][ $key ] ?? null, $key );
+			}
+			$this->assert_no_cost( $posted, 'received page' );
+		} finally {
+			wp_set_current_user( 0 );
+			$this->restore_withheld_state();
+		}
 	}
 
 	/**

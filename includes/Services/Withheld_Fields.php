@@ -117,6 +117,17 @@ final class Withheld_Fields {
 	}
 
 	/**
+	 * Remove cost whoever the user is, for output that someone other than the signed-in user
+	 * can read.
+	 *
+	 * @param mixed $data Response data.
+	 * @return mixed
+	 */
+	public static function without_costs( $data ) {
+		return self::strip( $data, self::MAP['view_woocommerce_pos_costs'] );
+	}
+
+	/**
 	 * Whether the request is served under the permission contract: a WCPOS route, or
 	 * any route when the current user was authenticated by a WCPOS token.
 	 *
