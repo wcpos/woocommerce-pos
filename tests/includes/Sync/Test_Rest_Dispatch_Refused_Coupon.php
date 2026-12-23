@@ -427,6 +427,40 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
 	}
 
+	/**
+	 * A $20 maximum: the till keeps the $16 line and deletes the $10 one, posting it in full with product_id
+	 * null. wc/v3 removes it, so the coupon is valid on $16 and applies as the real coupon.
+	 */
+	public function test_deleted_line_posted_in_full_does_not_count_toward_spend(): void {
+		$this->coupon(
+			'max20',
+			array(
+				'discount_type'  => 'fixed_cart',
+				'amount'         => 1.6,
+				'maximum_amount' => 20,
+			)
+		);
+		$product = $this->product( '16' );
+		$other   = $this->product( '10' );
+		list( $id, $line_ids ) = $this->saved_cart( array( $this->line( $product, '16', '16' ), $this->line( $other, '10', '10' ) ) );
+		$deleted               = array( 'product_id' => null ) + $this->line( $other, '10', '10', $line_ids[1] );
+
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $product, '16', '14.4', $line_ids[0] ), $deleted ),
+				'coupon_lines' => array( $this->claimed( 'max20', '1.6' ) ),
+			),
+			$id
+		);
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$item = $this->single_coupon( $id );
+		$this->assertSame( 'max20', $item->get_code() );
+		$this->assertSame( '', $item->get_meta( '_wcpos_refused_coupon', true ) );
+		$this->assertCount( 1, wc_get_order( $id )->get_items() );
+		$this->assertSame( '14.40', wc_format_decimal( wc_get_order( $id )->get_total(), 2 ) );
+	}
+
 	/** One refused code claimed twice: the second claim is not converted again, so the push 400s as today. */
 	public function test_second_claim_of_one_code_keeps_todays_refusal(): void {
 		$this->coupon( 'offline10', array( 'date_expires' => time() - DAY_IN_SECONDS ) );
@@ -612,6 +646,34 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
 		$this->assertCount( 0, wc_get_order( $id )->get_coupons() );
+	}
+
+	/**
+	 * The cart was saved with a standard and a reduced-rate line; the till removed the reduced-rate one. The
+	 * lines left after the write share one rate, so the expired fixed_cart coupon converts.
+	 */
+	public function test_fixed_cart_on_the_one_rate_left_after_a_deletion_converts(): void {
+		list( $id, $a, , $line_ids ) = $this->two_rate_cart( 'no' );
+		$this->coupon(
+			'offline10',
+			array(
+				'discount_type' => 'fixed_cart',
+				'amount'        => 10,
+				'date_expires'  => time() - DAY_IN_SECONDS,
+			)
+		);
+
+		$response = $this->push(
+			array(
+				'line_items'   => array( $this->line( $a, '100', '90', $line_ids[0] ) ),
+				'coupon_lines' => array( $this->claimed( 'offline10', '10', '1' ) ),
+			),
+			$id
+		);
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assert_named_discount( $id, 'offline10', 'fixed_cart', '10', '10.00', '99.00' );
+		$this->assertCount( 1, wc_get_order( $id )->get_items() );
 	}
 
 	/**
