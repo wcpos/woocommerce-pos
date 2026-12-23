@@ -535,6 +535,7 @@ class Order_Writer extends Null_Writer {
 			if ( $order instanceof \WC_Order ) {
 				$refused->record( $order );
 				self::keep_posted_coupon_uuids( $order, $prepared['payload']['coupon_lines'] ?? null );
+				Refused_Coupon::keep_names( $order, $context['refused_names'] ?? array(), $prepared['payload']['coupon_lines'] ?? null );
 			}
 			return $response;
 		} finally {
@@ -908,6 +909,7 @@ class Order_Writer extends Null_Writer {
 		// An unchanged coupon set is not forwarded, so wc/v3 never re-applies it: a line edit would keep
 		// each coupon line's old discount while the totals move. It is re-applied in place after the write.
 		$context['recalculate_coupons'] = $lines_changed && ! isset( $forward['coupon_lines'] ) && array() !== $order->get_coupons();
+		$context['refused_names']       = Refused_Coupon::names( $order );
 		// Stock already reduced (a paid or reopened sale): the line edit moves stock by its delta (rule 4b).
 		$context['adjust_stock'] = $lines_changed && (bool) $order->get_data_store()->get_stock_reduced( $id );
 		// wc/v3 saves an updated line before the pre-insert filters run: keep each reduced line's binding as read.

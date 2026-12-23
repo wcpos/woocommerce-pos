@@ -537,6 +537,198 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 0, ( new WC_Coupon( 'offline10' ) )->get_usage_count() );
 	}
 
+	/** The recorded row as the till echoes it from the ack, carrying a refusal name of its own the store must not take. */
+	private function recorded_echo( WP_REST_Response $response ): array {
+		$echo = null;
+		foreach ( $response->get_data()['document']['coupon_lines'] as $line ) {
+			$echo = 'pos-discount' === $line['code'] ? $line : $echo;
+		}
+		$this->assertIsArray( $echo );
+		$echo['meta_data']   = array_values(
+			array_filter(
+				$echo['meta_data'] ?? array(),
+				static function ( $entry ) {
+					return '_wcpos_refused_coupon' !== ( $entry['key'] ?? null );
+				}
+			)
+		);
+		$echo['meta_data'][] = array(
+			'key'   => '_wcpos_refused_coupon',
+			'value' => array(
+				'code'   => 'forged',
+				'reason' => 'Not the store.',
+			),
+		);
+		return $echo;
+	}
+
+	private function assert_named( int $id, string $uuid = self::UUID ): void {
+		$named = array();
+		foreach ( wc_get_order( $id )->get_coupons() as $item ) {
+			if ( 'pos-discount' === $item->get_code() ) {
+				$named[] = array( $item->get_meta( '_wcpos_refused_coupon', true )['code'] ?? null, $item->get_meta( '_woocommerce_pos_uuid', true ) );
+			}
+		}
+		$this->assertSame( array( array( 'offline10', $uuid ) ), $named );
+	}
+
+	public static function coupon_set_changes(): array {
+		return array(
+			'another coupon added'          => array( 'added' ),
+			'another coupon removed'        => array( 'removed' ),
+			'unchanged re-push'             => array( 'unchanged' ),
+			're-push among other coupons'   => array( 'among others' ),
+			'unacked claim beside a coupon' => array( 'unacked claim' ),
+		);
+	}
+
+	/**
+	 * A later push that changes the coupon set re-applies it (wc/v3 removes every coupon item and adds new ones by code):
+	 * the recorded row keeps the store's name and its uuid, never a name the till posts.
+	 *
+	 * @dataProvider coupon_set_changes
+	 */
+	public function test_recorded_row_keeps_its_name_and_uuid_across_a_coupon_set_change( string $change ): void {
+		$this->expired( 'offline10' );
+		$this->coupon( 'valid5', array( 'amount' => 5 ) );
+		list( $id, $payload, $first ) = $this->offline_sale( $this->claimed( 'offline10', '1.6' ) );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+
+		$payload['coupon_lines'] = 'unacked claim' === $change ? array( $this->claimed( 'offline10', '1.6' ), array( 'code' => 'valid5' ) )
+			: array_merge( array( $this->recorded_echo( $first ) ), 'unchanged' === $change ? array() : array( array( 'code' => 'valid5' ) ) );
+		$again                   = $this->push( $payload, $id );
+		$this->assertSame( 200, $again->get_status(), wp_json_encode( $again->get_data() ) );
+		if ( in_array( $change, array( 'removed', 'among others' ), true ) ) {
+			$payload['coupon_lines'] = $again->get_data()['document']['coupon_lines'];
+			if ( 'removed' === $change ) {
+				$payload['coupon_lines'] = array( $this->recorded_echo( $again ) );
+			}
+			$again = $this->push( $payload, $id );
+			$this->assertSame( 200, $again->get_status(), wp_json_encode( $again->get_data() ) );
+		}
+
+		$codes = wc_get_order( $id )->get_coupon_codes();
+		sort( $codes );
+		$this->assertSame( in_array( $change, array( 'removed', 'unchanged' ), true ) ? array( 'pos-discount' ) : array( 'pos-discount', 'valid5' ), $codes );
+		$this->assert_named( $id );
+	}
+
+	/** The legacy wcpos/v1 lane re-applies a changed coupon set the same way: the recorded row keeps its name and uuid. */
+	public function test_recorded_row_keeps_its_name_and_uuid_across_a_v1_coupon_set_edit(): void {
+		$this->expired( 'offline10' );
+		$this->coupon( 'valid5', array( 'amount' => 5 ) );
+		list( $id, , $first ) = $this->offline_sale( $this->claimed( 'offline10', '1.6' ) );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+
+		$request = $this->wp_rest_patch_request( '/wcpos/v1/orders/' . $id );
+		$request->set_body_params( array( 'coupon_lines' => array( $this->recorded_echo( $first ), array( 'code' => 'valid5' ) ) ) );
+		$updated = $this->server->dispatch( $request );
+
+		$this->assertSame( 200, $updated->get_status(), wp_json_encode( $updated->get_data() ) );
+		$codes = wc_get_order( $id )->get_coupon_codes();
+		sort( $codes );
+		$this->assertSame( array( 'pos-discount', 'valid5' ), $codes );
+		$this->assert_named( $id );
+	}
+
+	/** The cashier removes the recorded discount: it and its name are gone. */
+	public function test_removed_recorded_discount_stays_removed(): void {
+		$this->expired( 'offline10' );
+		list( $id, $payload, $first ) = $this->offline_sale( $this->claimed( 'offline10', '1.6' ) );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+		$echo = $this->recorded_echo( $first );
+
+		$payload['line_items'][0]['total'] = '16';
+		$payload['coupon_lines']           = array(
+			array(
+				'id'   => $echo['id'],
+				'code' => null,
+			),
+		);
+		$removed                           = $this->push( $payload, $id );
+		$this->assertSame( 200, $removed->get_status(), wp_json_encode( $removed->get_data() ) );
+		$this->assertSame( array(), wc_get_order( $id )->get_coupons() );
+		$this->assertSame( '16.00', wc_format_decimal( wc_get_order( $id )->get_total(), 2 ) );
+	}
+
+	public static function lanes(): array {
+		return array(
+			'wcpos/v2 push'   => array( 'wcpos/v2' ),
+			'wcpos/v1 update' => array( 'wcpos/v1' ),
+		);
+	}
+
+	/**
+	 * Removed and a new manual discount under the same code and amount, in one push: the new row carries its own uuid and no name.
+	 *
+	 * @dataProvider lanes
+	 */
+	public function test_new_discount_under_a_removed_recorded_code_is_not_named( string $lane ): void {
+		$this->expired( 'offline10' );
+		list( $id, $payload, $first ) = $this->offline_sale( $this->claimed( 'offline10', '1.6' ) );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+
+		$payload['coupon_lines'] = array(
+			array(
+				'id'   => $this->single_coupon( $id )->get_id(),
+				'code' => null,
+			),
+			array(
+				'code'      => 'pos-discount',
+				'meta_data' => array(
+					array(
+						'key'   => '_woocommerce_pos_uuid',
+						'value' => '8d2e3f40-5b6c-4d7e-9f80-91a2b3c4d5e6',
+					),
+					array(
+						'key'   => '_wcpos_quick_discount',
+						'value' => array(
+							'discount_type' => 'fixed_cart',
+							'amount'        => '1.6',
+						),
+					),
+				),
+			),
+		);
+		if ( 'wcpos/v1' === $lane ) {
+			$request = $this->wp_rest_patch_request( '/wcpos/v1/orders/' . $id );
+			$request->set_body_params( array( 'coupon_lines' => $payload['coupon_lines'] ) );
+			$again = $this->server->dispatch( $request );
+		} else {
+			$again = $this->push( $payload, $id );
+		}
+
+		$this->assertSame( 200, $again->get_status(), wp_json_encode( $again->get_data() ) );
+		$item = $this->single_coupon( $id );
+		$this->assertSame( 'pos-discount', $item->get_code() );
+		$this->assertSame( '', $item->get_meta( '_wcpos_refused_coupon', true ) );
+		$this->assertNotSame( self::UUID, $item->get_meta( '_woocommerce_pos_uuid', true ) );
+		if ( 'wcpos/v2' === $lane ) { // The v1 lane mints a re-applied coupon line's uuid on its next read.
+			$this->assertSame( '8d2e3f40-5b6c-4d7e-9f80-91a2b3c4d5e6', $item->get_meta( '_woocommerce_pos_uuid', true ) );
+		}
+	}
+
+	/** A completed sale reopened with a line edit re-spreads the recorded discount over the new lines: its name stays. */
+	public function test_reopen_and_edit_that_re_spreads_keeps_the_name(): void {
+		$this->expired( 'offline10' );
+		list( $id, $payload, $first ) = $this->offline_sale( $this->claimed( 'offline10', '1.6' ) );
+		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
+		wc_get_order( $id )->update_status( 'completed' );
+
+		$payload['status']                    = 'pos-open';
+		$payload['line_items'][0]['quantity'] = 2;
+		$payload['line_items'][0]['subtotal'] = '32';
+		$payload['line_items'][0]['total']    = '32';
+		$payload['coupon_lines']              = array( $this->recorded_echo( $first ) );
+		$again                                = $this->push( $payload, $id );
+
+		$this->assertSame( 200, $again->get_status(), wp_json_encode( $again->get_data() ) );
+		$order = wc_get_order( $id );
+		$this->assertSame( 'pos-open', $order->get_status() );
+		$this->assertSame( '30.40', wc_format_decimal( $order->get_total(), 2 ) );
+		$this->assert_named( $id );
+	}
+
 	/** A claim naming a recorded code with another amount is not the recorded row: it keeps today's refusal. */
 	public function test_changed_claim_of_a_recorded_code_is_not_mapped_to_the_row(): void {
 		$this->expired( 'offline10' );

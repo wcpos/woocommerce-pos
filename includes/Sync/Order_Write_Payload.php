@@ -1043,7 +1043,8 @@ final class Order_Write_Payload {
 		sort( $requested_codes );
 		sort( $existing_codes );
 
-		if ( $all_lines_valid && $requested_codes === $existing_codes ) {
+		// A deleted line re-added under the same code and intent is a new line, not an unchanged set: the removed row is not kept.
+		if ( $all_lines_valid && $requested_codes === $existing_codes && array() === array_intersect_key( $deleted_coupon_ids, $order->get_coupons() ) ) {
 			unset( $payload['coupon_lines'] );
 			return $payload;
 		}

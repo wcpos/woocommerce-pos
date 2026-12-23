@@ -142,6 +142,41 @@ final class Refused_Coupon {
 		}
 	}
 
+	/** Each recorded row's name and uuid by its code, read before a write that may re-create it. */
+	public static function names( \WC_Abstract_Order $order ): array {
+		$names = array();
+		foreach ( $order->get_coupons() as $item ) {
+			$name = $item->get_meta( self::META_KEY, true );
+			$uuid = $item->get_meta( Pos_Uuid::META_KEY, true );
+			if ( is_array( $name ) && Pos_Uuid::is_uuid( $uuid ) ) {
+				$names[ wc_strtolower( $item->get_code() ) ] = array( $name, $uuid );
+			}
+		}
+		return $names;
+	}
+
+	/**
+	 * After a write that re-applied the coupon set (wc/v3 removes every coupon item and adds new ones by code, without their meta):
+	 * a recorded row's stored name and uuid go back on the item re-created under its code from a line posted with its uuid. A removed
+	 * row is not re-created, a new discount under its code carries another uuid, and a posted name is never read.
+	 */
+	public static function keep_names( \WC_Abstract_Order $order, array $names, $posted ): void {
+		$uuids = array();
+		foreach ( is_array( $posted ) ? $posted : array() as $line ) {
+			if ( is_array( $line ) && is_string( $line['code'] ?? null ) ) {
+				$uuids[ wc_strtolower( wc_format_coupon_code( $line['code'] ) ) ] = self::uuid( $line );
+			}
+		}
+		foreach ( $order->get_coupons() as $item ) {
+			$code = wc_strtolower( $item->get_code() );
+			if ( isset( $names[ $code ], $uuids[ $code ] ) && $uuids[ $code ] === $names[ $code ][1] && '' === $item->get_meta( self::META_KEY, true ) ) {
+				$item->update_meta_data( self::META_KEY, $names[ $code ][0] );
+				$item->update_meta_data( Pos_Uuid::META_KEY, $names[ $code ][1] );
+				$item->save();
+			}
+		}
+	}
+
 	public function clear(): void {
 		remove_filter( 'woocommerce_rest_pre_insert_shop_order_object', array( $this, 'capture' ), 20 );
 		remove_action( 'woocommerce_order_after_calculate_totals', array( $this, 'judge' ), 10 );
