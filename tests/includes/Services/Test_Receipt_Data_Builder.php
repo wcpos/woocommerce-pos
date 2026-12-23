@@ -2950,6 +2950,49 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 		$this->assertSame( '', $payload['discounts'][0]['cashier_label'] );
 	}
 
+	/**
+	 * Ruled 2026-12-23: a discount recorded for a coupon the store refused prints the code the till applied, like that
+	 * coupon's own row ("Discount (save10)"); an ordinary quick discount and a real coupon keep their rows.
+	 */
+	public function test_build_names_the_refused_coupon_on_its_recorded_discount_row(): void {
+		$product = new \WC_Product_Simple();
+		$product->set_regular_price( '50.00' );
+		$product->save();
+		$real = new \WC_Coupon();
+		$real->set_code( 'valid5' );
+		$real->set_amount( 5 );
+		$real->set_discount_type( 'fixed_cart' );
+		$real->save();
+
+		$order = wc_create_order();
+		$order->add_product( $product, 1 );
+		foreach ( array( 'pos-discount' => array( 'code' => 'save10', 'reason' => 'Coupon "save10" has expired.' ), 'pos-discount-2' => null ) as $code => $refused ) { // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+			$item = new \WC_Order_Item_Coupon();
+			$item->set_props( array( 'code' => $code, 'discount' => '1.6' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+			$item->add_meta_data( '_wcpos_quick_discount', array( 'discount_type' => 'fixed_cart', 'amount' => '1.6' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+			if ( $refused ) {
+				$item->add_meta_data( '_wcpos_refused_coupon', $refused );
+			}
+			$order->add_item( $item );
+		}
+		$order->apply_coupon( 'valid5' );
+		$order->save();
+
+		$rows = array();
+		foreach ( $this->builder->build( $order, 'live' )['discounts'] as $row ) {
+			$rows[] = array( $row['label'], $row['code'], $row['discount_type'], $row['cashier_label'] );
+		}
+
+		$this->assertSame(
+			array(
+				array( 'save10', 'save10', 'fixed_cart', '' ),
+				array( 'Discount', 'pos-discount-2', 'fixed_cart', '' ),
+				array( 'valid5', 'valid5', 'fixed_cart', '' ),
+			),
+			$rows
+		);
+	}
+
 	public function test_build_labelled_fixed_discount_exposes_cashier_label(): void {
 		$order = wc_create_order();
 		$item = new \WC_Order_Item_Coupon();

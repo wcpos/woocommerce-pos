@@ -792,12 +792,19 @@ class Receipt_Data_Builder {
 				$discount_type = $coupon ? (string) $coupon->get_discount_type() : '';
 				$label = $this->get_coupon_label( $coupon_item, $coupon );
 			}
+			$code    = $coupon_item->get_code();
+			$refused = $coupon_item->get_meta( Refused_Coupon::META_KEY, true );
+			if ( ! isset( $intent['label'] ) && is_array( $refused ) && is_string( $refused['code'] ?? null ) && '' !== $refused['code'] ) {
+				// Ruled 2026-12-23: a discount recorded for a coupon the store refused prints as that coupon's row, e.g. "Discount (save10)".
+				$label = $refused['code'];
+				$code  = $refused['code'];
+			}
 			$coupon_excl = (float) $coupon_item->get_discount();
 			$coupon_tax  = (float) $coupon_item->get_discount_tax();
 			$coupon_incl = $coupon_excl + $coupon_tax;
 			$discounts[] = Receipt_Sections::discount(
 				$label,
-				$coupon_item->get_code(),
+				$code,
 				$discount_type,
 				array(
 					'incl' => $coupon_incl,
