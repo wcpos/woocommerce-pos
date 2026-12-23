@@ -56,9 +56,9 @@ final class Refused_Coupon {
 		return '' !== trim( $code ) && Pos_Uuid::is_uuid( $uuid ) && is_numeric( $discount ) ? Quick_Discount::set_key( $code, null ) . '|' . $uuid . '|' . Money::minor( $discount ) : '';
 	}
 
-	/** A plain non-negative decimal, as the coupon setters store it: no sign, exponent or locale. */
+	/** A plain non-negative decimal of bounded size, as the coupon setters store it: no sign, exponent or locale. */
 	private static function is_amount( $value ): bool {
-		return ( is_string( $value ) || is_int( $value ) || is_float( $value ) ) && (bool) preg_match( '/^(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/D', (string) $value );
+		return ( is_string( $value ) || is_int( $value ) || is_float( $value ) ) && (bool) preg_match( '/^(?:[0-9]{1,12}\.?[0-9]{0,8}|\.[0-9]{1,8})$/D', (string) $value );
 	}
 
 	private static function uuid( $line ): string {
