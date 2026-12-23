@@ -13,6 +13,7 @@ use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Services\Closure_Csv;
 use WCPOS\WooCommercePOS\Services\Closure_Store;
 use WCPOS\WooCommercePOS\Services\Credential_Lockout;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Register_Session_Store;
 use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
@@ -234,6 +235,7 @@ class Closures_Controller extends \WP_REST_Controller {
 			$row = $store->get( $id );
 			if ( $row && $reach->admits( $row['store_id'] ) ) {
 				$store->log_replay( $row );
+				Fiscal_Record_Writers::instance()->correct_unlisted_sales( $row );
 				return new WP_REST_Response( $this->visible( $row ) );
 			}
 			// An id-only replay of a closure that is absent (or hidden) answers like a hidden one.

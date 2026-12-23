@@ -34,6 +34,9 @@ final class Session_Figures {
 	 */
 	private const TAX_PARTS_FOLD_AT = 100;
 
+	/** Matches the app. A fully paid on-hold order can count as a sale. */
+	private const OPEN_STATUSES = array( 'pos-open', 'pos-partial', 'pending', 'failed' );
+
 	/** Every key a figure or the X report reads from a leg. */
 	private const LEG_FIELDS = array( 'id', 'session_id', 'status', 'amount', 'refunded_amount', 'method', 'method_id', 'kind', 'entry', 'updated_at_gmt', 'cashier_id' );
 
@@ -335,10 +338,116 @@ final class Session_Figures {
 	public function items_sold(): string {
 		if ( ! isset( $this->memo['items_sold'] ) ) {
 			$sum = Closure_Store::sum( $this->sale_facts()['quantities'] );
-			$quantity = rtrim( rtrim( $sum, '0' ), '.' );
-			$this->memo['items_sold'] = '' === $quantity ? '0' : $quantity;
+			$this->memo['items_sold'] = self::trim_quantity( $sum );
 		}
 		return $this->memo['items_sold'];
+	}
+
+	/**
+	 * The figures one stored sale adds to its session.
+	 *
+	 * @param array $payload Stored sale document.
+	 * @return array Session figures for this completion.
+	 */
+	public static function recorded_sale_facts( array $payload ): array {
+		$quantities = array();
+		foreach ( $payload['lines'] ?? array() as $line ) {
+			$quantities[] = wc_format_decimal( (float) ( $line['qty'] ?? 0 ), 4 );
+		}
+
+		$rates = array();
+		foreach ( $payload['tax_summary'] ?? array() as $entry ) {
+			$id  = (int) ( $entry['code'] ?? 0 );
+			$net = wc_format_decimal( (float) ( $entry['taxable_amount_excl'] ?? 0 ), 4 );
+			$tax = wc_format_decimal( (float) ( $entry['tax_amount'] ?? 0 ), 4 );
+			if ( isset( $rates[ $id ] ) ) {
+				$net = Closure_Store::sum( array( $rates[ $id ]['net'], $net ) );
+				$tax = Closure_Store::sum( array( $rates[ $id ]['tax'], $tax ) );
+			}
+			$rates[ $id ] = array(
+				'rate'  => $id,
+				'name'  => $rates[ $id ]['name'] ?? (string) ( $entry['label'] ?? '' ),
+				'net'   => $net,
+				'tax'   => $tax,
+				'gross' => Closure_Store::sum( array( $net, $tax ) ),
+			);
+		}
+
+		return array(
+			'transaction_count' => 1,
+			'items_sold'        => self::trim_quantity( Closure_Store::sum( $quantities ) ),
+			'discounts'         => array(
+				'count'  => count( $payload['discounts'] ?? array() ),
+				'amount' => wc_format_decimal( (float) ( $payload['totals']['discount_total_incl'] ?? 0 ), 4 ),
+			),
+			'tax_rates'         => $rates,
+		);
+	}
+
+	/**
+	 * Return the figures the till says its closure counted, or null if unusable
+	 * so the caller falls back to the sale record.
+	 *
+	 * @param mixed $facts Sale figures from the till.
+	 */
+	public static function counted_sale_facts( $facts ): ?array {
+		if ( ! is_array( $facts ) || ! is_numeric( $facts['items_sold'] ?? null ) || ! is_array( $facts['discounts'] ?? null ) || ! is_array( $facts['tax_rates'] ?? null ) ) {
+			return null;
+		}
+		$rates = array();
+		foreach ( array_filter( $facts['tax_rates'], 'is_array' ) as $id => $rate ) {
+			$id                   = (int) $id;
+			$rates[ $id ]         = array( 'rate' => $id );
+			$rates[ $id ]['name'] = is_scalar( $rate['name'] ?? null ) ? (string) $rate['name'] : '';
+			foreach ( array( 'net', 'tax', 'gross' ) as $field ) {
+				$rates[ $id ][ $field ] = wc_format_decimal( (float) ( is_numeric( $rate[ $field ] ?? null ) ? $rate[ $field ] : 0 ), 4 );
+			}
+		}
+		return array(
+			'transaction_count' => 1,
+			'items_sold'        => self::trim_quantity( Closure_Store::sum( array( wc_format_decimal( (float) $facts['items_sold'], 4 ) ) ) ),
+			'discounts'         => array(
+				'count'  => is_numeric( $facts['discounts']['count'] ?? null ) ? (int) $facts['discounts']['count'] : 0,
+				'amount' => wc_format_decimal( (float) ( is_numeric( $facts['discounts']['amount'] ?? null ) ? $facts['discounts']['amount'] : 0 ), 4 ),
+			),
+			'tax_rates'         => $rates,
+		);
+	}
+
+	/**
+	 * Subtract the sale already counted so a reopened order contributes only the change.
+	 * The sales count is not taken back because each completion has its own sale record (ADR 0040).
+	 *
+	 * @param array|null $facts   Sale figures to add, if any.
+	 * @param array      $earlier Sale figures to take back.
+	 */
+	public static function sale_facts_less( ?array $facts, array $earlier ): array {
+		$rates = ( $facts['tax_rates'] ?? array() ) + $earlier['tax_rates'];
+		foreach ( array_keys( $rates ) as $id ) {
+			foreach ( array( 'net', 'tax', 'gross' ) as $field ) {
+				$rates[ $id ][ $field ] = Closure_Store::sum( array( $facts['tax_rates'][ $id ][ $field ] ?? '0', self::negate( $earlier['tax_rates'][ $id ][ $field ] ?? '0' ) ) );
+			}
+		}
+		return array(
+			'transaction_count' => $facts['transaction_count'] ?? 0,
+			'items_sold'        => self::trim_quantity( Closure_Store::sum( array( $facts['items_sold'] ?? '0', self::negate( $earlier['items_sold'] ?? '0' ) ) ) ),
+			'discounts'         => array(
+				'count'  => ( $facts['discounts']['count'] ?? 0 ) - $earlier['discounts']['count'],
+				'amount' => Closure_Store::sum( array( $facts['discounts']['amount'] ?? '0', self::negate( $earlier['discounts']['amount'] ?? '0' ) ) ),
+			),
+			'tax_rates'         => $rates,
+		);
+	}
+
+	/**
+	 * Trim trailing decimal zeros from a quantity.
+	 *
+	 * @param string $sum Four-place quantity.
+	 * @return string Quantity without trailing decimal zeros.
+	 */
+	private static function trim_quantity( string $sum ): string {
+		$quantity = rtrim( rtrim( $sum, '0' ), '.' );
+		return '' === $quantity ? '0' : $quantity;
 	}
 
 	/** Period sales per completion, rounded to four decimal places. */
@@ -365,6 +474,28 @@ final class Session_Figures {
 			throw new \RuntimeException( 'Session division failed.' );
 		}
 		return $result;
+	}
+
+	/**
+	 * Whether an order without completion history has completed.
+	 *
+	 * @param \WC_Order $order   Session order.
+	 * @param array     $amounts Captured amounts across all sessions.
+	 */
+	private static function completed( \WC_Order $order, array $amounts ): bool {
+		$status = $order->get_status( 'edit' );
+		if ( null !== $order->get_date_paid( 'edit' ) || in_array( $status, array( 'processing', 'completed' ), true ) ) {
+			return true;
+		}
+		if ( '' === $status || in_array( $status, self::OPEN_STATUSES, true ) ) {
+			return false;
+		}
+		$due = (int) round( (float) $order->get_total( 'edit' ) * 10000 );
+		$captured = 0;
+		foreach ( $amounts as $amount ) {
+			$captured += (int) round( (float) $amount * 10000 );
+		}
+		return $due > 0 && $captured >= $due;
 	}
 
 	/** The ledger facts of the session in one streaming pass: legs, the sales count and which
@@ -416,10 +547,13 @@ final class Session_Figures {
 					continue;
 				}
 				$last = null;
+				$last_time = null;
+				$amounts = array();
 				foreach ( Ledger::instance()->read( $order ) as $row ) {
 					if ( 'captured' !== ( $row['status'] ?? null ) ) {
 						continue;
 					}
+					$amounts[] = $row['amount'] ?? '0';
 					if ( isset( $indexed[ $id ] ) && in_array( $row['session_id'] ?? null, $session_ids, true ) ) {
 						$slim = array();
 						foreach ( self::LEG_FIELDS as $key ) {
@@ -429,9 +563,15 @@ final class Session_Figures {
 						}
 						$facts['legs'][ $id ][] = $slim;
 					}
-					// Equal or absent timestamps retain the last row in ledger order.
-					if ( null === $last || strtotime( $row['created_at_gmt'] ?? '' ) >= strtotime( $last['created_at_gmt'] ?? '' ) ) {
+					// A tender correction moves money between tenders, it is not a payment.
+					if ( self::is_correction( $row ) ) {
+						continue;
+					}
+					// The later row in the ledger wins when the times are equal or either row has no time.
+					$time = self::payment_time( $row );
+					if ( null === $last || null === $time || null === $last_time || $time >= $last_time ) {
 						$last = $row;
+						$last_time = $time;
 					}
 				}
 				$has_legs = isset( $facts['legs'][ $id ] );
@@ -439,14 +579,24 @@ final class Session_Figures {
 					continue;
 				}
 				$history = Completion_History::of( $order );
-				$counted = $history->is_empty() ? ( $has_legs ? 1 : 0 ) : array_sum( array_map( array( $history, 'in_session' ), $session_ids ) );
+				// Sale facts belong to the latest completion that names a session. Without history, a completed
+				// order is one sale in the session of its last captured payment.
+				if ( $history->is_empty() ) {
+					$completed = self::completed( $order, $amounts );
+					$session_id = $completed ? ( $last['session_id'] ?? null ) : null;
+					$counted = in_array( $session_id, $session_ids, true ) ? 1 : 0;
+				} else {
+					$counted = array_sum( array_map( array( $history, 'in_session' ), $session_ids ) );
+					// A completion without a session takes the sale from none: the last one that names a session keeps it.
+					$session_id = null;
+					foreach ( $history->entries() as $entry ) {
+						$session_id = $entry['session'] ?? $session_id;
+					}
+				}
 				$facts['sales_count'] += $counted;
 				if ( $counted > 0 ) {
 					$facts['sale_order_ids'][] = (int) $id;
 				}
-				// Sale facts belong to the latest completion, or the last captured leg for legacy orders.
-				$completion = $history->latest();
-				$session_id = null === $completion ? ( $last['session_id'] ?? null ) : ( $completion['session'] ?? null );
 				if ( in_array( $session_id, $session_ids, true ) ) {
 					$facts['sale_ids'][] = $id;
 				}
@@ -509,8 +659,8 @@ final class Session_Figures {
 	/**
 	 * Count the completions in this session (ADR 0040): each completion entry naming the session is
 	 * one sale document, so a sale reopened and completed again in the same session counts twice.
-	 * An order with session legs but no completion history (completed before the history existed)
-	 * counts once, so an open session's earlier sales do not vanish from the count on deploy.
+	 * An order without completion history counts once, when it has completed, in the session
+	 * that took its last payment. This keeps an open session's earlier sales in the count on deploy.
 	 *
 	 * @throws \RuntimeException On read failure.
 	 */
@@ -769,6 +919,18 @@ final class Session_Figures {
 	 */
 	public static function is_correction( array $row ): bool {
 		return 'tender_correction' === ( $row['entry'] ?? '' );
+	}
+
+	/** Payment time in milliseconds since the epoch, or null if missing or unreadable.
+	 *
+	 * @param array $row Payment row.
+	 */
+	private static function payment_time( array $row ): ?int {
+		$value = $row['created_at_gmt'] ?? null;
+		if ( ! is_string( $value ) || false === strtotime( $value ) ) {
+			return null;
+		}
+		return (int) ( new \DateTimeImmutable( $value, new \DateTimeZone( 'UTC' ) ) )->format( 'Uv' );
 	}
 
 	/** Derive correction deltas without a session, float or movements.

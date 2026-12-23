@@ -11,6 +11,7 @@ namespace WCPOS\WooCommercePOS\Payments\Contract;
 
 use WC_Order;
 use WC_Payment_Gateway;
+use WCPOS\WooCommercePOS\Form_Handler;
 use WCPOS\WooCommercePOS\Logger;
 
 /** Gates POS order-pay gateways and mints the server-owned ledger row for legacy webview payments. */
@@ -21,6 +22,14 @@ class Webview_Passthrough {
 	 * @var int
 	 */
 	private static $paying_order_id = 0;
+
+	/**
+	 * What the open pay page asked the gateway for. `till` holds the link's register_id and session_id or is
+	 * empty, `known` holds the payment ids the balance already counts or is empty, and `amount` is that balance.
+	 *
+	 * @var array
+	 */
+	private static $asked = array();
 
 	/**
 	 * The row id of the payment being recorded on each order in this request, until its row lands: one payment, one
@@ -132,6 +141,33 @@ class Webview_Passthrough {
 			wc_add_notice( self::refusal(), 'error' );
 		}
 		self::$paying_order_id = $order instanceof WC_Order && ! $refused && ! $off_page ? $order->get_id() : 0;
+		self::$asked           = $order instanceof WC_Order && self::$paying_order_id && wcpos_is_pos_order( $order ) ? self::asked( $order ) : array();
+	}
+
+	/**
+	 * Remember the link's till and the balance before the gateway runs.
+	 *
+	 * @param WC_Order $order Order being paid.
+	 */
+	private static function asked( WC_Order $order ): array {
+		$body = array(
+			'register_id' => is_string( $_GET['wcpos_register'] ?? null ) ? sanitize_text_field( wp_unslash( $_GET['wcpos_register'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- WooCommerce verified the pay nonce before this action.
+			'session_id'  => is_string( $_GET['wcpos_session'] ?? null ) ? sanitize_text_field( wp_unslash( $_GET['wcpos_session'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- WooCommerce verified the pay nonce before this action.
+		);
+		// The link names the till only with a valid cashier token; anyone can hold a pay link or add the wcpos marker to it.
+		$at     = '' === Form_Handler::cashier_token_status( $order ) ? ( new Completion_Origin( $body ) )->provenance() : array();
+		$rows   = Ledger::instance()->read( $order );
+		$amount = Ledger::instance()->balance( $order, $rows );
+		$live   = array_filter( $rows, static fn( $row ) => in_array( $row['status'] ?? '', Ledger::LIVE_STATUSES, true ) );
+		// A pending payment may be the one the callback answers.
+		return array(
+			'till'   => isset( $at['register'], $at['session'] ) ? array(
+				'register_id' => $at['register'],
+				'session_id' => $at['session'],
+			) : array(),
+			'known'  => (float) $amount > 0 && ! array_diff( array_column( $live, 'status' ), array( 'captured' ) ) ? array_column( $live, 'id' ) : array(),
+			'amount' => $amount,
+		);
 	}
 
 	/**
@@ -170,9 +206,10 @@ class Webview_Passthrough {
 		}
 
 		if ( wcpos_is_pos_order( $order ) ) {
+			$known        = self::is_paying( $order->get_id() ) ? ( self::$asked['known'] ?? array() ) : array();
 			$live_methods = array();
 			foreach ( Ledger::instance()->read( $order ) as $row ) {
-				if ( in_array( $row['status'] ?? '', Ledger::LIVE_STATUSES, true ) ) {
+				if ( in_array( $row['status'] ?? '', Ledger::LIVE_STATUSES, true ) && ! in_array( $row['id'], $known, true ) ) {
 					$live_methods[] = $row['method_id'];
 				}
 			}
@@ -242,12 +279,16 @@ class Webview_Passthrough {
 		if ( ! wcpos_is_pos_order( $order ) || Ledger::is_writing( $id ) || Gateway_Submission::is_submitting( $id ) ) {
 			return; // The ledger's own write, or the submit, records this payment itself.
 		}
+		$asked      = self::is_paying( $id ) ? self::$asked : array();
 		$overrides += array( 'id' => self::payment_id( $order ) );
-		$work       = static function () use ( $id, $overrides ): void {
+		if ( null === Attempts::of( $order )->get( $overrides['id'] ) ) {
+			$overrides += $asked['till'] ?? array();
+		}
+		$work = static function () use ( $id, $overrides, $asked ): void {
 			$order = wc_get_order( $id );
 			try {
 				if ( $order instanceof WC_Order ) {
-					self::mint( $order, $overrides );
+					self::mint( $order, $overrides, $asked );
 				}
 			} catch ( Ledger_Persistence_Exception $error ) {
 				return; // mint() already logged and left a recovery note.
@@ -266,16 +307,18 @@ class Webview_Passthrough {
 	 *
 	 * @param WC_Order $order     Order object.
 	 * @param array    $overrides Submission-specific row values.
+	 * @param array    $asked     What the open pay page asked the gateway for. Empty outside a pay page window.
 	 * @throws Ledger_Persistence_Exception When the ledger cannot be saved.
 	 */
-	public static function mint( WC_Order $order, array $overrides = array() ): ?array {
+	public static function mint( WC_Order $order, array $overrides = array(), array $asked = array() ): ?array {
 		if ( ! wcpos_is_pos_order( $order ) ) {
 			return null;
 		}
 		$ledger = Ledger::instance();
 		$rows   = $ledger->read( $order );
+		$known  = $asked['known'] ?? array();
 		foreach ( $rows as $row ) {
-			if ( in_array( $row['status'] ?? '', Ledger::LIVE_STATUSES, true ) ) {
+			if ( in_array( $row['status'] ?? '', Ledger::LIVE_STATUSES, true ) && ! in_array( $row['id'], $known, true ) ) {
 				return null;
 			}
 		}
@@ -290,23 +333,38 @@ class Webview_Passthrough {
 		// From here WooCommerce has taken money: any failure, building the row included, is recorded loudly.
 		$transaction_id = $order->get_transaction_id();
 		$row            = array();
+		$origin         = null;
 		try {
+			if ( $known ) {
+				$overrides += array( 'amount' => $asked['amount'] );
+			}
+			// Match the origin Attempts::strand() and Attempts::reconcile() use if this row is lost.
+			$attempt    = isset( $overrides['id'] ) ? Attempts::of( $order )->get( $overrides['id'] ) : null;
+			$origin     = null === $attempt ? Completion_Origin::till_or( $order, $overrides ) : $attempt['origin'];
+			$overrides += array(
+				'register_id' => $origin['register'] ?? null,
+				'session_id'  => $origin['session'] ?? null,
+			);
+
 			$row     = self::row( $order, $overrides );
 			$adopted = $ledger->adopt(
 				$order,
 				$row,
 				true,
-				static function ( $stored ) use ( $row ): bool {
+				static function ( $stored ) use ( $row, $known ): bool {
 					// Concurrent callbacks for one payment mint one row: same id, or the same
 					// method with an intersecting provider reference, or a reference-less live webview row.
 					if ( ( $stored['id'] ?? null ) === $row['id'] ) {
 						return true;
 					}
 					$refs = array_filter( $row['provider_refs'] );
-					if ( $refs ) {
-						return ( $stored['method_id'] ?? null ) === $row['method_id'] && (bool) array_intersect_assoc( $refs, $stored['provider_refs'] ?? array() );
+					if ( $refs && ( $stored['method_id'] ?? null ) === $row['method_id'] && array_intersect_assoc( $refs, $stored['provider_refs'] ?? array() ) ) {
+						return true;
 					}
-					return 'webview' === ( $stored['source'] ?? null ) && in_array( $stored['status'] ?? '', Ledger::LIVE_STATUSES, true );
+					if ( $known ) {
+						return in_array( $stored['status'] ?? '', Ledger::LIVE_STATUSES, true ) && ! in_array( $stored['id'], $known, true );
+					}
+					return ! $refs && 'webview' === ( $stored['source'] ?? null ) && in_array( $stored['status'] ?? '', Ledger::LIVE_STATUSES, true );
 				}
 			);
 		} catch ( \Throwable $error ) {
@@ -321,7 +379,7 @@ class Webview_Passthrough {
 				Logger::error( sprintf( 'WCPOS could not add the unrecorded-payment note on order #%d: %s', $order->get_id(), $note_error->getMessage() ) );
 			}
 			// Kept as an unresolved attempt, the sweep's resolver mints the row (ADR 0040 rule 7).
-			Attempts::strand( $order, strtolower( (string) ( $row['id'] ?? $overrides['id'] ?? wp_generate_uuid4() ) ), $method_id );
+			Attempts::strand( $order, strtolower( (string) ( $row['id'] ?? $overrides['id'] ?? wp_generate_uuid4() ) ), $method_id, $origin );
 			throw $error instanceof Ledger_Persistence_Exception ? $error : new Ledger_Persistence_Exception( esc_html( $error->getMessage() ), 0, $error );
 		}
 		unset( self::$payment_ids[ $order->get_id() ] ); // Its row landed: a later payment in this request is another one.

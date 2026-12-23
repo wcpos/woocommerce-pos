@@ -1108,6 +1108,181 @@ class Test_Closure_Write_Race extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * A sale completed in A after a first cash payment in B.
+	 *
+	 * @param array $a Completing session.
+	 * @param array $b Other session.
+	 */
+	private function completed_split_sale( array $a, array $b ): \WC_Order {
+		$order = new \WC_Order();
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->set_total( '100.00' );
+		$order->update_meta_data( '_wcpos_session', $a['id'] );
+		$order->update_meta_data( '_wcpos_register', $a['register_id'] );
+		$order->save();
+		$this->order_ids[] = $order->get_id();
+		$rows = array();
+		foreach ( array( $b, $a ) as $i => $session ) {
+			$rows[] = array(
+				'id' => wp_generate_uuid4(),
+				'method_id' => 'pos_cash',
+				'kind' => 'cash',
+				'status' => 'captured',
+				'amount' => 0 === $i ? '40.00' : '60.00',
+				'session_id' => $session['id'],
+				'register_id' => $session['register_id'],
+			);
+		}
+		Ledger_Seed::rows( $order, $rows, false );
+		$this->seed_completion( $order );
+		return wc_get_order( $order->get_id() );
+	}
+
+	/** A close landing at B's register lock leaves one correction for B's payment. */
+	public function test_other_session_closure_lands_at_its_register_lock_writes_one_late_sale(): void {
+		// Arrange.
+		$a = $this->closure_session( null, 'open' );
+		$b = $this->closure_session( null, 'open' );
+		$order = $this->completed_split_sale( $a, $b );
+		$closure_id = '';
+
+		// Act.
+		$state = $this->race(
+			$b,
+			function () use ( $b, &$closure_id ): void {
+				$closure_id = $this->land_closure_row( $b );
+			},
+			static function () use ( $order ): void {
+				Fiscal_Record_Writers::instance()->record_sale( $order );
+			}
+		);
+
+		// Assert.
+		$this->assertTrue( $state['landed'] );
+		$this->assertNotEmpty( $state['probes'] );
+		$this->assertSame( array( '0' ), array_values( array_unique( $state['probes'] ) ) );
+		$late = $this->records( 'late_sale', $closure_id );
+		$this->assertCount( 1, $late );
+		$this->assertSame( '40.0000', $late[0]['payload']['expected_delta']['cash'] );
+	}
+
+	/** A busy second register releases the first and parks the sale until retry. */
+	public function test_sale_other_session_register_busy_parks_until_retry(): void {
+		// Arrange so the writer takes A's lock before it reaches B.
+		$a = $this->closure_session( null, 'open' );
+		$b = $this->closure_session( null, 'open' );
+		if ( $this->register_lock( $a ) > $this->register_lock( $b ) ) {
+			list( $a, $b ) = array( $b, $a );
+		}
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $this->counting( $b ) ) );
+		$order = $this->completed_split_sale( $a, $b );
+
+		// Act.
+		$this->with_register_held(
+			$b,
+			static function () use ( $order ): void {
+				Fiscal_Record_Writers::instance()->handle_sale_completed( $order, 1 );
+			}
+		);
+
+		// Assert.
+		$this->assertSame( array(), $this->sales( $order->get_id() ) );
+		$this->assertCount( 1, $this->parked( $order->get_id() ) );
+		$this->assertTrue( $this->is_free( $this->order_lock( $order->get_id() ) ) );
+		$this->assertTrue( $this->is_free( $this->register_lock( $a ) ) );
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $order->get_id() ) );
+		$this->assertCount( 1, $this->sales( $order->get_id() ) );
+		$this->assertCount( 1, $this->records( 'late_sale', $closure['id'] ) );
+		$this->assertSame( array(), $this->parked( $order->get_id() ) );
+	}
+
+	/** Recovery waits for B's register before inserting the parked sale and its correction. */
+	public function test_recover_other_session_register_busy_keeps_document_parked(): void {
+		// Arrange.
+		$a = $this->closure_session( null, 'open' );
+		$b = $this->closure_session();
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $b ) );
+		$order = $this->completed_split_sale( $a, $b );
+		$stuck = static fn( $value, $old ) => $old;
+		add_filter( 'pre_update_option_wcpos_fiscal_sequence_sale', $stuck, 10, 2 );
+		try {
+			Fiscal_Record_Writers::instance()->record_sale( $order );
+		} finally {
+			remove_filter( 'pre_update_option_wcpos_fiscal_sequence_sale', $stuck, 10 );
+		}
+		$this->assertCount( 1, $this->parked( $order->get_id() ) );
+
+		// Act.
+		$this->with_register_held(
+			$b,
+			static function () use ( $order ): void {
+				Fiscal_Record_Writers::instance()->recover( wc_get_order( $order->get_id() ) );
+			}
+		);
+
+		// Assert.
+		$this->assertCount( 1, $this->parked( $order->get_id() ) );
+		$this->assertSame( array(), $this->sales( $order->get_id() ) );
+		Fiscal_Record_Writers::instance()->retry( wc_get_order( $order->get_id() ) );
+		$this->assertCount( 1, $this->sales( $order->get_id() ) );
+		$this->assertCount( 1, $this->records( 'late_sale', $closure['id'] ) );
+	}
+
+	/** B's closure stamp lets the sale proceed while B's register is busy. */
+	public function test_sale_does_not_wait_for_the_register_of_a_counted_leg(): void {
+		// Arrange.
+		$a = $this->closure_session( null, 'open' );
+		$b = $this->closure_session( null, 'open' );
+		$order = $this->completed_split_sale( $a, $b );
+		$closure = ( new Closure_Store() )->create( $this->closure_fields( $this->counting( $b ) ) );
+		$this->assertSame( array( $closure['id'] ), $this->stamps( $order->get_id() ) );
+
+		// Act.
+		$this->with_register_held(
+			$b,
+			static function () use ( $order ): void {
+				Fiscal_Record_Writers::instance()->handle_sale_completed( wc_get_order( $order->get_id() ), 1 );
+			}
+		);
+
+		// Assert.
+		$this->assertCount( 1, $this->sales( $order->get_id() ) );
+		$this->assertSame( array(), $this->parked( $order->get_id() ) );
+	}
+
+	/** The completing register can change without changing the order of the lock requests. */
+	public function test_sales_over_the_same_registers_lock_them_in_the_same_order(): void {
+		// Arrange.
+		$a = $this->closure_session( null, 'open' );
+		$b = $this->closure_session( null, 'open' );
+		$orders = array( $this->completed_split_sale( $a, $b ), $this->completed_split_sale( $b, $a ) );
+
+		// Act.
+		$locks = array();
+		foreach ( $orders as $order ) {
+			$requests = $this->lock_requests(
+				static function () use ( $order ): void {
+					Fiscal_Record_Writers::instance()->record_sale( $order );
+				}
+			);
+			$seen = array();
+			foreach ( $requests as $sql ) {
+				foreach ( array( $this->register_lock( $a ), $this->register_lock( $b ) ) as $name ) {
+					if ( false !== strpos( $sql, $name ) ) {
+						$seen[ $name ] = true;
+					}
+				}
+			}
+			$locks[] = array_keys( $seen );
+		}
+
+		// Assert.
+		$this->assertCount( 2, $locks[0] );
+		$this->assertCount( 2, $locks[1] );
+		$this->assertSame( $locks[0], $locks[1] );
+	}
+
+	/**
 	 * A closed session with a refund taken after its close.
 	 *
 	 * @return array{0:array,1:\WC_Order,2:\WC_Order_Refund} Closure, order, refund.

@@ -139,9 +139,13 @@ trait Session_Expected_Tests {
 						'id' => wp_generate_uuid4(),
 						'session_id' => wp_generate_uuid4(),
 						'amount' => '999',
+						// Another session's earlier payment, so this session took the last one.
+						'created_at_gmt' => '2026-09-11T09:00:00Z',
 					)
 				);
 				Ledger_Seed::rows( $order, $rows, false );
+				$order->set_date_paid( time() );
+				$order->save();
 			}
 			$this->assertSame(
 				array(

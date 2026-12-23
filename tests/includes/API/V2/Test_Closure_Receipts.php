@@ -80,6 +80,64 @@ class Test_Closure_Receipts extends WCPOS_REST_Unit_Test_Case {
 		return ob_get_clean();
 	}
 
+	/** An unmarked closure keeps the original bytes between the title and opening time. */
+	public function test_closure_without_incomplete_mark_prints_no_warning(): void {
+		$row = ( new Closure_Store() )->create( $this->closure_fields( $this->closure_session() ) );
+		$data = ( new Receipt_Data_Builder() )->build_closure_document( $row );
+
+		$this->assertStringContainsString( "</h1>\n\t\t\t<p>Opened: ", $this->html( $data ) );
+	}
+
+	/** A missing-sales mark survives storage, but the sale IDs stay off the page. */
+	public function test_closure_with_stored_missing_sales_prints_incomplete_warning(): void {
+		$store = new Closure_Store();
+		$fields = $this->closure_fields( $this->closure_session() );
+		$fields['breakdowns']['incomplete'] = array(
+			'reason' => 'missing',
+			'ids' => array( 'missing-sale-id' ),
+			'final' => true,
+		);
+
+		$data = ( new Receipt_Data_Builder() )->build_closure_document( $store->get( $store->create( $fields )['id'] ) );
+		$html = $this->html( $data );
+
+		$this->assertStringContainsString( "</h1>\n<p><strong>Some sales of this session are missing, so these figures are incomplete.</strong></p>", $html );
+		$this->assertStringNotContainsString( 'missing-sale-id', $html );
+	}
+
+	/** An unanswered request does not establish that sales are missing. */
+	public function test_closure_with_no_answer_prints_unconfirmed_warning(): void {
+		$row = ( new Closure_Store() )->create( $this->closure_fields( $this->closure_session() ) );
+		$data = ( new Receipt_Data_Builder() )->build_closure_document( $row );
+		$data['closure']['breakdowns']['incomplete'] = array(
+			'reason' => 'no_answer',
+			'final' => true,
+		);
+
+		$this->assertStringContainsString( "</h1>\n<p><strong>The store did not confirm these figures.</strong></p>", $this->html( $data ) );
+	}
+
+	/** Unknown reasons still flag incomplete figures. */
+	public function test_closure_with_unknown_reason_prints_incomplete_warning(): void {
+		$row = ( new Closure_Store() )->create( $this->closure_fields( $this->closure_session() ) );
+		$data = ( new Receipt_Data_Builder() )->build_closure_document( $row );
+		$data['closure']['breakdowns']['incomplete'] = array( 'reason' => 'unknown' );
+
+		$this->assertStringContainsString( "</h1>\n<p><strong>Some sales of this session are missing, so these figures are incomplete.</strong></p>", $this->html( $data ) );
+	}
+
+	/** Scalar marks leave the entire page unchanged. */
+	public function test_closure_with_non_array_incomplete_mark_prints_no_warning(): void {
+		$row = ( new Closure_Store() )->create( $this->closure_fields( $this->closure_session() ) );
+		$data = ( new Receipt_Data_Builder() )->build_closure_document( $row );
+		$plain = $this->html( $data );
+
+		foreach ( array( true, 'missing' ) as $mark ) {
+			$data['closure']['breakdowns']['incomplete'] = $mark;
+			$this->assertSame( $plain, $this->html( $data ) );
+		}
+	}
+
 	/** Frozen rows, not later ledger edits, supply every Z figure. */
 	public function test_closure_frozen_render_and_once_only_copy_count(): void {
 		$session = $this->closure_session();
