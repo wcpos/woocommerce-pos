@@ -560,34 +560,83 @@ class Test_Order_Change_Stream extends Sync_REST_Store_Test_Case {
 	}
 
 	/**
-	 * The same young gap leaves the catalogue stream serving past it, with its real head.
+	 * Three products, the middle one's journal rows taken out: a young gap in the catalogue stream.
+	 *
+	 * @return array{0: int, 1: \WC_Product, 2: \WC_Product, 3: \WC_Product, 4: array} Cursor, products, removed rows.
 	 */
-	public function test_orders_stream_young_gap_leaves_catalogue_stream_serving_past_it(): void {
-		// Arrange.
+	private function catalogue_gap(): array {
 		global $wpdb;
-		$types   = Sync_Journal::catalogue_object_types();
-		$cursor  = $this->journal->head_sequence( $types );
+		$cursor  = $this->journal->head_sequence( Sync_Journal::catalogue_object_types() );
 		$before  = ProductHelper::create_simple_product();
 		$gap     = ProductHelper::create_simple_product();
 		$after   = ProductHelper::create_simple_product();
-		$head    = $this->journal->head_sequence( $types );
-		$removed = $wpdb->delete(
-			$this->journal->table_name(),
+		$table   = $this->journal->table_name();
+		$removed = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE object_type = 'product' AND object_id = %d", $gap->get_id() ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Internal table name.
+		$this->assertNotEmpty( $removed, 'Precondition: the middle product journalled a row.' );
+		$wpdb->delete(
+			$table,
 			array(
 				'object_type' => 'product',
 				'object_id'   => $gap->get_id(),
 			)
 		);
+		return array( $cursor, $before, $gap, $after, $removed );
+	}
+
+	/**
+	 * Product ids a sequence-log page served.
+	 *
+	 * @param array $data Sequence-log response data.
+	 */
+	private static function served_products( array $data ): array {
+		$products = array_filter( $data['changes'], static fn( array $change ): bool => 'products' === $change['collection'] );
+		return array_values( array_unique( array_column( $products, 'id' ) ) );
+	}
+
+	/**
+	 * The catalogue stream holds at a young gap, as the orders stream does: the row that commits into it
+	 * later (a catalogue row an order update wrote inside its transaction) is served, never skipped.
+	 */
+	public function test_catalogue_stream_holds_at_a_young_gap_and_serves_the_row_that_commits_into_it(): void {
+		// Arrange.
+		global $wpdb;
+		list( $cursor, $before, $gap, $after, $removed ) = $this->catalogue_gap();
 
 		// Act.
-		$data = $this->sequence_log( 'all', $cursor )->get_data();
+		$held = $this->sequence_log( 'all', $cursor )->get_data();
+		foreach ( $removed as $row ) {
+			$wpdb->insert( $this->journal->table_name(), $row );
+		}
+		$late = $this->sequence_log( 'all', $held['checkpoint']['since'] )->get_data();
 
 		// Assert.
-		$products = array_filter( $data['changes'], static fn( array $change ): bool => 'products' === $change['collection'] );
-		$this->assertGreaterThan( 0, $removed, 'Precondition: the middle product left a gap.' );
-		$this->assertSame( array( $before->get_id(), $after->get_id() ), array_values( array_unique( array_column( $products, 'id' ) ) ) );
-		$this->assertSame( $head, $data['checkpoint']['since'] );
-		$this->assertSame( $head, $data['checkpoint']['head'] );
+		$this->assertContains( $gap->get_id(), self::served_products( $late ), 'The row that committed into the gap was skipped.' );
+		$this->assertSame( array( $before->get_id() ), self::served_products( $held ) );
+		$this->assertLessThan( (int) $removed[0]['sequence'], $held['checkpoint']['since'] );
+		$this->assertLessThan( (int) $removed[0]['sequence'], $held['checkpoint']['head'] );
+		$this->assertSame( array( $gap->get_id(), $after->get_id() ), self::served_products( $late ) );
+	}
+
+	/**
+	 * A gap no row will fill (a rolled-back write) holds the catalogue stream only while the row after it is
+	 * young; once that row is older than the bound, the stream serves past the gap to its real head.
+	 */
+	public function test_catalogue_stream_passes_an_abandoned_gap_once_the_row_after_it_is_old(): void {
+		// Arrange.
+		global $wpdb;
+		list( $cursor, $before, , $after, $removed ) = $this->catalogue_gap();
+		$head = $this->journal->head_sequence( Sync_Journal::catalogue_object_types() );
+
+		// Act.
+		$held = $this->sequence_log( 'all', $cursor )->get_data();
+		$wpdb->query( $wpdb->prepare( "UPDATE {$this->journal->table_name()} SET created_gmt = %s WHERE sequence > %d", gmdate( 'Y-m-d H:i:s', time() - 60 ), (int) $removed[0]['sequence'] ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Internal table name.
+		$passed = $this->sequence_log( 'all', $held['checkpoint']['since'] )->get_data();
+
+		// Assert.
+		$this->assertSame( array( $before->get_id() ), self::served_products( $held ) );
+		$this->assertSame( array( $after->get_id() ), self::served_products( $passed ) );
+		$this->assertSame( $head, $passed['checkpoint']['since'] );
+		$this->assertSame( $head, $passed['checkpoint']['head'] );
 	}
 
 	/**

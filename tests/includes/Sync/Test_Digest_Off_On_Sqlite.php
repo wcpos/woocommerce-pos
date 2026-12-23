@@ -26,6 +26,8 @@ use WCPOS\WooCommercePOS\Sync\Sync_Journal;
  * @covers \WCPOS\WooCommercePOS\API\V2\Integrity_Controller
  */
 class Test_Digest_Off_On_Sqlite extends Sync_REST_Store_Test_Case {
+	use Journal_Anchor_Trait;
+
 	use Seeds_Stored_Digests;
 	use Sync_Observer_Unhook_Trait;
 
@@ -62,6 +64,7 @@ class Test_Digest_Off_On_Sqlite extends Sync_REST_Store_Test_Case {
 	 */
 	public function setUp(): void {
 		parent::setUp();
+		$this->anchor_journal();
 		Digest_Support::set_override_for_tests( true );
 		Integrity_Digest::reset_request_state();
 		Sync_Journal::reset_request_state();
