@@ -35,6 +35,13 @@ final class Fiscal_Record_Store {
 	 */
 	private $sequence_lock_depth = 0;
 
+	/**
+	 * Sequence-lock releases kept for the enclosing transaction, or null when none is held (hold_locks()).
+	 *
+	 * @var int|null
+	 */
+	private static $held_releases = null;
+
 	/** Acquire before starting a transaction; pair with unlock_sequence() in finally. */
 	public function lock_sequence(): bool {
 		global $wpdb;
@@ -49,6 +56,27 @@ final class Fiscal_Record_Store {
 	public function unlock_sequence(): void {
 		global $wpdb;
 		if ( $this->sequence_lock_depth > 0 && 0 === --$this->sequence_lock_depth ) {
+			if ( null !== self::$held_releases ) {
+				++self::$held_releases;
+				return;
+			}
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', self::SEQUENCE_LOCK ) );
+		}
+	}
+
+	/**
+	 * Keep every sequence lock taken from now until release_held_locks(): an enclosing transaction (the
+	 * v2 order update) commits a record's sequence after record() returns, and a lock released before that
+	 * commit would let another connection read the old counter and mint the same number.
+	 */
+	public static function hold_locks(): void {
+		self::$held_releases = 0;
+	}
+
+	/** Release the sequence locks kept since hold_locks(), after the enclosing transaction ends. */
+	public static function release_held_locks(): void {
+		global $wpdb;
+		for ( $held = (int) self::$held_releases, self::$held_releases = null; $held > 0; --$held ) {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', self::SEQUENCE_LOCK ) );
 		}
 	}

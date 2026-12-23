@@ -16,6 +16,8 @@ namespace WCPOS\WooCommercePOS\Tests\Sync;
 // phpcs:disable Squiz.Commenting, Generic.Commenting -- Compact pin scenarios.
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\ProductHelper;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
 use WCPOS\WooCommercePOS\Sync\Api;
 use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
 use WCPOS\WooCommercePOS\Sync\Order_Serializer;
@@ -360,6 +362,7 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 		$as_if    = static function ( $sql ) use ( &$issued ) {
 			$map = array(
 				'SELECT @@SESSION.autocommit' => 'SELECT 1',
+				'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' => 'SELECT 1',
 				'START TRANSACTION'           => 'SAVEPOINT as_if_autocommit',
 				'COMMIT'                      => 'RELEASE SAVEPOINT as_if_autocommit',
 				'ROLLBACK'                    => 'ROLLBACK TO SAVEPOINT as_if_autocommit',
@@ -391,7 +394,8 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 			remove_filter( 'query', $as_if );
 		}
 
-		$this->assertSame( array( 'SELECT @@SESSION.autocommit', 'START TRANSACTION', 'ROLLBACK', 'SELECT @@SESSION.autocommit', 'START TRANSACTION', 'COMMIT' ), $issued );
+		$rc = 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED';
+		$this->assertSame( array( 'SELECT @@SESSION.autocommit', $rc, 'START TRANSACTION', 'ROLLBACK', 'SELECT @@SESSION.autocommit', $rc, 'START TRANSACTION', 'COMMIT' ), $issued );
 		$this->assertSame( 200, $accepted->get_status(), wp_json_encode( $accepted->get_data() ) );
 		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
 		$this->assertSame( array( 'added-ok' ), array_values( wc_get_order( $order_id )->get_coupon_codes() ) );
@@ -582,8 +586,8 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 		);
 
 		$this->assertSame( array( 'SAVEPOINT wcpos_order_update', 'RELEASE SAVEPOINT wcpos_order_update', 'ROLLBACK TO SAVEPOINT wcpos_order_update' ), $issued );
-		$this->assertSame( 500, $response->get_status(), wp_json_encode( $response->get_data() ) );
-		$this->assertSame( 'wcpos_order_update_not_committed', $response->get_data()['code'] );
+		$this->assertSame( 503, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'wcpos_order_update_failed', $response->get_data()['code'] );
 		$this->assertSame( $before, $this->stored( $order_id ) );
 	}
 
@@ -633,6 +637,215 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 		$this->journal->record( 'customer', 4242, false, '', 'hook', false );
 		$this->assertSame( $head, $this->journal->head_sequence() );
 		Sync_Journal::release( true );
+
+		$this->assertCount( 1, $this->journal->page( array( 'customer' ), $head, 10 )['rows'] );
+	}
+
+	/** A statement that fails inside the update fails the whole save: nothing commits and no write after it is sent. */
+	public function test_a_failed_statement_inside_the_update_fails_the_whole_save(): void {
+		global $wpdb;
+		$order_id = $this->open_sale( array() );
+		$before   = $this->stored( $order_id );
+		$after    = null;
+		$inside   = function () use ( $wpdb, &$after ) {
+			if ( null === $after ) {
+				$after = $wpdb->query( 'SELECT wcpos_no_such_column FROM wcpos_no_such_table' );
+				$after = $wpdb->query( "UPDATE {$wpdb->options} SET option_value = 'written after the failure' WHERE option_name = 'blogname'" );
+			}
+		};
+		add_action( 'woocommerce_update_order', $inside );
+		$suppress = $wpdb->suppress_errors( true );
+
+		try {
+			$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'added-ok' ) ), $before['revision'] );
+		} finally {
+			$wpdb->suppress_errors( $suppress );
+			remove_action( 'woocommerce_update_order', $inside );
+		}
+
+		$this->assertSame( 503, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'wcpos_order_update_failed', $response->get_data()['code'] );
+		$this->assertFalse( $after );
+		$this->assertNotSame( 'written after the failure', get_option( 'blogname' ) );
+		$this->assertSame( $before, $this->stored( $order_id ) );
+	}
+
+	/**
+	 * A completed register sale with its sale record, cancelled through the update or directly, and its
+	 * cancellation record without the values that name the order, the sale or the time.
+	 *
+	 * @param bool $push Whether the cancellation comes through the v2 update.
+	 */
+	private function cancellation( bool $push ): array {
+		global $wpdb;
+		$order = wc_create_order();
+		$order->add_product( $this->product, 1 );
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->update_meta_data( Pos_Uuid::META_KEY, self::REC );
+		$order->update_meta_data( '_pos_user', (string) get_current_user_id() );
+		$order->calculate_totals();
+		$order->set_status( 'completed' );
+		$order->save();
+		$store = new Fiscal_Record_Store();
+		$sale  = $store->record(
+			array(
+				'type'      => 'sale',
+				'order_id'  => $order->get_id(),
+				'source_id' => Fiscal_Record_Store::digest_source_id( 'sale:' . $order->get_id() ),
+				'payload'   => array( 'fiscal' => array( 'immutable_id' => 'pinned' ) ),
+			)
+		);
+		if ( $push ) {
+			$response = $this->push( 'update', array( 'status' => 'cancelled' ), $this->order_revision( $order->get_id() ) );
+			$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		} else {
+			$order->update_status( 'cancelled' );
+		}
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$store->table_name()} WHERE type = 'cancellation' AND order_id = %d", $order->get_id() ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known internal table name.
+		$this->assertIsArray( $row );
+		$this->assertSame( (string) $sale['id'], (string) $row['corrects_record_id'] );
+		$payload = json_decode( $row['payload'], true );
+		$this->assertSame( array( (int) $sale['id'], (int) $sale['number'], 'pinned', $sale['checksum'] ), array( (int) $payload['sale']['record_id'], (int) $payload['sale']['number'], $payload['sale']['immutable_id'], $payload['sale']['checksum'] ) );
+		unset( $payload['sale'], $payload['cancelled_at_gmt'], $row['id'], $row['order_id'], $row['source_id'], $row['corrects_record_id'], $row['number'], $row['checksum'], $row['received_at_gmt'], $row['payload'] );
+		$this->assertSame( array( 'actor_id' ), array_keys( $payload ) );
+		return array( $row, $payload );
+	}
+
+	/**
+	 * The fiscal sequence lock a cancellation takes inside the update is held until the update ends, so a
+	 * second till cannot read the uncommitted counter's old value; the record itself is the one a direct
+	 * cancellation issues.
+	 */
+	public function test_a_cancellation_inside_the_update_keeps_its_sequence_lock_and_its_record(): void {
+		global $wpdb;
+		add_action( 'woocommerce_order_status_cancelled', array( Fiscal_Record_Writers::instance(), 'handle_cancellation' ), 10, 2 );
+		$held  = null;
+		$probe = static function () use ( $wpdb, &$held ) {
+			$held = (int) $wpdb->get_var( "SELECT IS_USED_LOCK( 'wcpos_fiscal_sequence_lock' ) = CONNECTION_ID()" );
+		};
+		add_action( 'woocommerce_order_status_cancelled', $probe, 20 );
+		$pushed = $this->cancellation( true );
+		remove_action( 'woocommerce_order_status_cancelled', $probe, 20 );
+
+		$this->assertSame( 1, $held );
+		$this->assertSame( '1', (string) $wpdb->get_var( "SELECT IS_FREE_LOCK( 'wcpos_fiscal_sequence_lock' )" ) );
+		$this->assertSame( $this->cancellation( false ), $pushed );
+	}
+
+	/**
+	 * A reader that caches the order after WooCommerce's own invalidation, inside the transaction, caches
+	 * what was committed before it. After the commit the order is read as the update left it.
+	 */
+	public function test_an_accepted_update_is_not_served_from_a_cache_primed_before_its_commit(): void {
+		global $wp_object_cache;
+		$order_id = $this->open_sale( array() );
+		$revision = $this->order_revision( $order_id );
+		$stale    = array_diff_key( $wp_object_cache->cache, array_flip( array( 'options', 'site-options', 'transient', 'site-transient' ) ) );
+		$reprime  = static function ( $sql ) use ( $stale ) {
+			if ( 'RELEASE SAVEPOINT wcpos_order_update' === $sql ) {
+				foreach ( $stale as $group => $keys ) {
+					foreach ( $keys as $key => $value ) {
+						wp_cache_set( $key, $value, $group );
+					}
+				}
+			}
+			return $sql;
+		};
+		add_filter( 'query', $reprime );
+
+		try {
+			$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'added-ok' ) ), $revision );
+		} finally {
+			remove_filter( 'query', $reprime );
+		}
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$cached = array( (float) wc_get_order( $order_id )->get_item( $this->line_id( $order_id ) )->get_quantity(), array_values( wc_get_order( $order_id )->get_coupon_codes() ), $this->order_revision( $order_id ) );
+		wp_cache_flush();
+		$this->assertSame( array( 3.0, array( 'added-ok' ), $this->order_revision( $order_id ) ), $cached );
+	}
+
+	/** The rows an update writes are in the table when its transaction commits, not written after it. */
+	public function test_the_update_journal_rows_commit_with_the_update(): void {
+		global $wpdb;
+		$order_id  = $this->open_sale( array() );
+		$head      = $this->journal->head_sequence();
+		$at_commit = null;
+		$once      = false;
+		$inside    = function () use ( &$once ) {
+			if ( ! $once ) {
+				$once = true;
+				$this->journal->record( 'product', $this->product->get_id(), false );
+			}
+		};
+		$commit    = function ( $sql ) use ( $head, &$at_commit ) {
+			if ( 'RELEASE SAVEPOINT wcpos_order_update' === $sql ) {
+				$at_commit = count( $this->product_rows( $head ) );
+			}
+			return $sql;
+		};
+		add_action( 'woocommerce_update_order', $inside );
+		add_filter( 'query', $commit );
+
+		try {
+			$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'added-ok' ) ), $this->order_revision( $order_id ) );
+		} finally {
+			remove_action( 'woocommerce_update_order', $inside );
+			remove_filter( 'query', $commit );
+		}
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 1, $at_commit );
+	}
+
+	/** A refusal drops the rows its write caused, but not an announcement of a change the rollback does not undo. */
+	public function test_a_refused_update_keeps_an_invalidation_announced_during_it(): void {
+		$order_id = $this->open_sale( array() );
+		$head     = $this->journal->head_sequence();
+		$once     = false;
+		$inside   = function () use ( &$once ) {
+			if ( ! $once ) {
+				$once = true;
+				$this->journal->record( 'product', $this->product->get_id(), false );
+				do_action( 'wcpos_invalidate', 'product', $this->product->get_id() );
+			}
+		};
+		add_action( 'woocommerce_update_order', $inside );
+
+		try {
+			$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'expired' ) ), $this->order_revision( $order_id ) );
+		} finally {
+			remove_action( 'woocommerce_update_order', $inside );
+		}
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$rows = $this->product_rows( $head );
+		$this->assertCount( 1, $rows );
+		$this->assertSame( (int) $this->product->get_id(), (int) $rows[0]['object_id'] );
+	}
+
+	/** A dedup marker from an earlier hold replaces its own released row, never a row of a later hold. */
+	public function test_a_marker_from_an_earlier_hold_never_removes_a_later_row(): void {
+		$head = $this->journal->head_sequence();
+		Sync_Journal::hold();
+		$this->journal->record( 'customer', 4242, false, '', 'hook', false );
+		Sync_Journal::release( true );
+		Sync_Journal::hold();
+		$this->journal->record( 'product', $this->product->get_id(), false );
+		$this->journal->record( 'customer', 4242, false, '', 'hook', false );
+		Sync_Journal::release( true );
+
+		$this->assertCount( 1, $this->product_rows( $head ) );
+		$this->assertCount( 1, $this->journal->page( array( 'customer' ), $head, 10 )['rows'] );
+	}
+
+	/** A row dropped with a refused hold does not count as recorded. */
+	public function test_a_dropped_row_does_not_suppress_the_next_one(): void {
+		$head = $this->journal->head_sequence();
+		Sync_Journal::hold();
+		$this->journal->record( 'customer', 4243, false );
+		Sync_Journal::release( false );
+		$this->journal->record( 'customer', 4243, false );
 
 		$this->assertCount( 1, $this->journal->page( array( 'customer' ), $head, 10 )['rows'] );
 	}

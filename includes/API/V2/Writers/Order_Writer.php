@@ -17,6 +17,7 @@ use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Money;
 use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
 use WCPOS\WooCommercePOS\Payments\Contract\Sale_State;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
 use WCPOS\WooCommercePOS\Services\Order_Notes;
 use WCPOS\WooCommercePOS\Services\Order_Write_Intent;
@@ -218,6 +219,7 @@ class Order_Writer extends Null_Writer {
 			return $write();
 		}
 		return self::undone_when_refused(
+			(int) $declared['id'],
 			static function () use ( $declared, $write ) {
 				// D5: written before the status moves, and undone with the update when it is refused.
 				$order   = empty( $declared['reopens'] ) ? null : wc_get_order( $declared['id'] );
@@ -232,44 +234,101 @@ class Order_Writer extends Null_Writer {
 	 *
 	 * wc/v3 saves a line posted with its id while it prepares the order and saves the order again when it
 	 * recalculates the totals; only then does it check the coupons (and, after the first line, the customer
-	 * and the lines after it). The update runs in one transaction, committed when it is written and rolled
-	 * back when it is refused. With autocommit off a transaction is already open (the test framework's), so
-	 * the update nests in it as a savepoint instead of committing it. WooCommerce's compatibility sync opens
-	 * no transaction of its own inside one: it sets the isolation level first, which the database refuses
-	 * while a transaction is in progress. Sync journal rows are held until the commit (Sync_Journal::$held),
-	 * so a row's sequence is never older than its visibility; a refusal drops them, the order row its save
-	 * owed included, and flushes the object cache, which still holds what the refused write cached. A
-	 * transaction that cannot start leaves the update to run as it did without one; a commit that fails is
-	 * rolled back and answered as an error.
+	 * and the lines after it). The update runs in one READ COMMITTED transaction (that transaction only),
+	 * committed when it is written and rolled back when it is refused: at REPEATABLE READ, MariaDB's
+	 * snapshot isolation fails a write to a row another till committed meanwhile, and WooCommerce does not
+	 * check. With autocommit off a transaction is already open (the test framework's), so the update nests
+	 * in it as a savepoint. A statement that fails inside the transaction fails the whole save: the writes
+	 * after it are not sent, so none can commit on its own after a deadlock ends the transaction, and the
+	 * till is told to retry. The one failure expected is WooCommerce's compatibility sync setting its own
+	 * isolation level, which the database refuses inside a transaction, so the sync opens no transaction
+	 * of its own and cannot commit this one early. Journal rows (Sync_Journal::$held) are inserted just
+	 * before the commit and fiscal sequence locks are kept until after it. An accepted update then drops
+	 * what a reader may have cached from before its commit; a refused one flushes the object cache, which
+	 * holds what the refused write cached.
 	 *
+	 * @param int      $id    Order id.
 	 * @param callable $write The update.
 	 * @return mixed The update's response.
 	 */
-	private static function undone_when_refused( callable $write ) {
+	private static function undone_when_refused( int $id, callable $write ) {
 		global $wpdb;
-		list( $begin, $commit, $rollback ) = '0' === (string) $wpdb->get_var( 'SELECT @@SESSION.autocommit' )
+		$nested = '0' === (string) $wpdb->get_var( 'SELECT @@SESSION.autocommit' );
+		list( $begin, $commit, $rollback ) = $nested
 			? array( 'SAVEPOINT wcpos_order_update', 'RELEASE SAVEPOINT wcpos_order_update', 'ROLLBACK TO SAVEPOINT wcpos_order_update' )
 			: array( 'START TRANSACTION', 'COMMIT', 'ROLLBACK' );
-		if ( false === $wpdb->query( $begin ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+		if ( ( ! $nested && false === $wpdb->query( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' ) ) || false === $wpdb->query( $begin ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
 			Logger::error( 'WCPOS: the order update runs without a transaction: ' . $wpdb->last_error );
 			return $write();
 		}
+		$failed = '';
+		$watch  = static function ( $sql ) use ( $wpdb, &$failed ) {
+			if ( '' === $failed && '' !== $wpdb->last_error && 0 !== stripos( ltrim( $wpdb->last_query ), 'SET TRANSACTION' ) ) {
+				$failed = $wpdb->last_error;
+			}
+			return '' !== $failed && preg_match( '/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', (string) $sql ) ? '' : $sql;
+		};
+		add_filter( 'query', $watch, PHP_INT_MAX );
 		Sync_Journal::hold();
+		Fiscal_Record_Store::hold_locks();
 		$written = false;
 		try {
 			$response = $write();
 			$refused  = is_wp_error( $response ) || ( $response instanceof WP_REST_Response && $response->is_error() );
-			$written  = ! $refused && false !== $wpdb->query( $commit ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
-			return $refused || $written ? $response : new WP_Error( 'wcpos_order_update_not_committed', 'The order update could not be committed; retry.', array( 'status' => 500 ) );
+			if ( ! $refused ) {
+				Sync_Journal::release( true );
+			}
+			$watch( '' );
+			$written = ! $refused && '' === $failed && false !== $wpdb->query( $commit ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+			if ( $written || $refused ) {
+				return $response;
+			}
+			Logger::error( 'WCPOS: the order update failed in the database and was rolled back: ' . ( '' !== $failed ? $failed : $wpdb->last_error ) );
+			return new WP_Error( 'wcpos_order_update_failed', 'The order update could not be saved; retry.', array( 'status' => 503 ) );
 		} finally {
-			if ( ! $written ) {
+			remove_filter( 'query', $watch, PHP_INT_MAX );
+			if ( $written ) {
+				self::forget_cached( $id );
+			} else {
 				( new Sync_Journal() )->flush_pending_order_updates();
 				if ( false === $wpdb->query( $rollback ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
 					Logger::error( 'WCPOS: the refused order update could not be rolled back: ' . $wpdb->last_error );
 				}
+				Sync_Journal::release( false );
 				wp_cache_flush();
 			}
-			Sync_Journal::release( $written );
+			Fiscal_Record_Store::release_held_locks();
+		}
+	}
+
+	/**
+	 * Drop what a reader may have cached of the order between WooCommerce's own invalidation, inside the
+	 * transaction, and its commit: the order, its lines, their products and its coupons.
+	 *
+	 * @param int $id Order id.
+	 */
+	private static function forget_cached( int $id ): void {
+		global $wpdb;
+		clean_post_cache( $id );
+		wp_cache_delete( 'order-items-' . $id, 'orders' );
+		wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
+		\WC_Cache_Helper::invalidate_cache_group( 'orders' );
+		\WC_Cache_Helper::invalidate_cache_group( 'coupons' );
+		$items = $wpdb->get_results( $wpdb->prepare( "SELECT order_item_id, order_item_type, order_item_name FROM {$wpdb->prefix}woocommerce_order_items WHERE order_id = %d", $id ) );
+		foreach ( $items as $item ) {
+			wp_cache_delete( 'item-' . $item->order_item_id, 'order-items' );
+			wp_cache_delete( (int) $item->order_item_id, 'order_item_meta' );
+			foreach ( array( '_product_id', '_variation_id' ) as $key ) {
+				$product_id = (int) wc_get_order_item_meta( (int) $item->order_item_id, $key );
+				if ( $product_id > 0 ) {
+					clean_post_cache( $product_id );
+					\WC_Cache_Helper::invalidate_cache_group( 'product_' . $product_id );
+				}
+			}
+			$coupon_id = 'coupon' === $item->order_item_type ? wc_get_coupon_id_by_code( $item->order_item_name ) : 0;
+			if ( $coupon_id > 0 ) {
+				clean_post_cache( $coupon_id );
+			}
 		}
 	}
 

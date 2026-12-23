@@ -47,13 +47,22 @@ final class Sync_Journal {
 	private static ?Request_Write_Queue $pending_updates = null;
 
 	/**
-	 * Rows written while an order update's transaction is open, or null when rows are not held.
+	 * Rows written while an order update's transaction is open, by hold key, or null when rows are not held.
 	 *
-	 * A row inserted inside a transaction takes its sequence at the insert but becomes visible at
-	 * the commit, so a reader whose checkpoint passed a higher sequence committed meanwhile would
-	 * never see it. Held rows are inserted after the commit, or dropped with a rollback.
+	 * A row inserted early in a transaction takes its sequence at the insert but becomes visible at the
+	 * commit, so a reader whose checkpoint passed a higher sequence committed meanwhile would never see it.
+	 * Held rows are inserted as the transaction's last statements, just before its commit, so they commit
+	 * with it and take their sequences when they become visible. Each keeps the table of the site it was
+	 * written for. A rollback drops them, except announcements from wcpos_invalidate (origin `invalidate`):
+	 * the change they announce is not one the rollback undoes, so they are inserted after it.
 	 */
 	private static ?array $held = null;
+
+	/** Last hold key issued; never reused, so a marker from an earlier hold cannot name a later row. */
+	private static int $held_key = 0;
+
+	/** Sequences of released rows, by hold key, so a dedup marker can still remove its row. */
+	private static array $released = array();
 
 	/** Hold the rows written from now until release(); see $held. */
 	public static function hold(): void {
@@ -61,16 +70,18 @@ final class Sync_Journal {
 	}
 
 	/**
-	 * Insert the held rows (after a commit) or drop them (after a rollback), and stop holding.
+	 * Insert the held rows (before a commit) or only the invalidations among them (after a rollback).
 	 *
-	 * @param bool $insert Whether the held rows are inserted.
+	 * @param bool $commit Whether the transaction they were written in commits.
 	 */
-	public static function release( bool $insert ): void {
-		$rows       = $insert ? (array) self::$held : array();
+	public static function release( bool $commit ): void {
+		global $wpdb;
+		$rows       = (array) self::$held;
 		self::$held = null;
-		$journal    = new self();
-		foreach ( $rows as $row ) {
-			$journal->insert_row( $row );
+		foreach ( $rows as $key => list( $table, $row ) ) {
+			if ( ( $commit || 'invalidate' === $row['origin'] ) && false !== $wpdb->insert( $table, $row, array( '%s', '%d', '%d', '%s', '%s', '%s', '%s' ) ) ) {
+				self::$released[ $key ] = (int) $wpdb->insert_id;
+			}
 		}
 	}
 
@@ -83,10 +94,25 @@ final class Sync_Journal {
 	private function insert_row( array $row ): bool {
 		global $wpdb;
 		if ( null !== self::$held ) {
-			self::$held[] = $row;
+			self::$held[ ++self::$held_key ] = array( $this->table_name(), $row );
 			return true;
 		}
 		return false !== $wpdb->insert( $this->table_name(), $row, array( '%s', '%d', '%d', '%s', '%s', '%s', '%s' ) );
+	}
+
+	/**
+	 * A dedup marker as it stands now: a held row's -key while it is held, its sequence once released, and
+	 * nothing once it was dropped.
+	 *
+	 * @param string $dedup_key Dedup key.
+	 * @return mixed Null when nothing is recorded.
+	 */
+	private function recorded( string $dedup_key ) {
+		$marker = $this->recorded_this_request[ $dedup_key ] ?? null;
+		if ( is_int( $marker ) && $marker < 0 && ! isset( self::$held[ -$marker ] ) ) {
+			return self::$released[ -$marker ] ?? null;
+		}
+		return $marker;
 	}
 
 	/**
@@ -778,16 +804,15 @@ final class Sync_Journal {
 		$dedup_key = null;
 		if ( 'customer' === $object_type ) {
 			$dedup_key = ( $dedup ? '' : 'persisted:' ) . $object_id . ':' . ( '' !== $dedup_namespace ? $dedup_namespace : ( $deleted ? 'delete' : 'update' ) );
-			if ( isset( $this->recorded_this_request[ $dedup_key ] ) ) {
+			$recorded = $this->recorded( $dedup_key );
+			if ( null !== $recorded ) {
 				if ( $dedup ) {
 					return; // a pre-persist duplicate carries no new state
 				}
-				$recorded = (int) $this->recorded_this_request[ $dedup_key ];
-				if ( $recorded < 0 ) {
-					// A held row (see $held), recorded as -1 - its index.
-					unset( self::$held[ -1 - $recorded ] );
+				if ( (int) $recorded < 0 ) {
+					unset( self::$held[ - (int) $recorded ] );
 				} else {
-					$wpdb->delete( $this->table_name(), array( 'sequence' => $recorded ), array( '%d' ) );
+					$wpdb->delete( $this->table_name(), array( 'sequence' => (int) $recorded ), array( '%d' ) );
 				}
 			}
 		}
@@ -805,8 +830,7 @@ final class Sync_Journal {
 			)
 		);
 		if ( null !== $dedup_key ) {
-			$held_at = null !== self::$held ? array_key_last( self::$held ) : null;
-			$this->recorded_this_request[ $dedup_key ] = $dedup ? true : ( null !== $held_at ? -1 - $held_at : (int) $wpdb->insert_id );
+			$this->recorded_this_request[ $dedup_key ] = null !== self::$held ? -self::$held_key : ( $dedup ? true : (int) $wpdb->insert_id );
 		}
 		self::$request_write_ms += ( microtime( true ) - $started ) * 1000;
 	}
