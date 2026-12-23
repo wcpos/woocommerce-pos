@@ -253,21 +253,34 @@ class Order_Writer extends Null_Writer {
 	 */
 	private static function undone_when_refused( int $id, callable $write ) {
 		global $wpdb;
-		$nested = '0' === (string) $wpdb->get_var( 'SELECT @@SESSION.autocommit' );
+		// Binary logging by statement refuses a READ COMMITTED write (error 1665): there the update stays at the
+		// session's level, and a snapshot conflict fails the save like any other failed statement. Read once.
+		static $statement_log = null;
+		$statement_log = $statement_log ?? '1' === (string) $wpdb->get_var( "SELECT @@log_bin = 1 AND @@SESSION.binlog_format = 'STATEMENT'" );
+		$nested        = '0' === (string) $wpdb->get_var( 'SELECT @@SESSION.autocommit' );
 		list( $begin, $commit, $rollback ) = $nested
 			? array( 'SAVEPOINT wcpos_order_update', 'RELEASE SAVEPOINT wcpos_order_update', 'ROLLBACK TO SAVEPOINT wcpos_order_update' )
 			: array( 'START TRANSACTION', 'COMMIT', 'ROLLBACK' );
-		if ( ( ! $nested && false === $wpdb->query( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' ) ) || false === $wpdb->query( $begin ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+		// A row an earlier save owed lands now, outside this update's hold.
+		( new Sync_Journal() )->flush_pending_order_updates();
+		if ( ( ! $nested && ! $statement_log && false === $wpdb->query( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' ) ) || false === $wpdb->query( $begin ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
 			Logger::error( 'WCPOS: the order update runs without a transaction: ' . $wpdb->last_error );
 			return $write();
 		}
-		$before = self::cached_with( $id );
-		$failed = '';
-		$watch  = static function ( $sql ) use ( $wpdb, &$failed ) {
+		$before     = self::cached_with( $id );
+		$connection = self::connection_id( $wpdb );
+		$failed     = '';
+		// wpdb reconnects and reruns a statement after a lost connection: that statement commits on its own, and
+		// the transaction it belonged to is gone, so a changed connection fails the save before the next write.
+		$watch = static function ( $sql ) use ( $wpdb, $connection, &$failed ) {
 			if ( '' === $failed && '' !== $wpdb->last_error && 0 !== stripos( ltrim( $wpdb->last_query ), 'SET TRANSACTION' ) ) {
 				$failed = $wpdb->last_error;
 			}
-			return '' !== $failed && preg_match( '/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', (string) $sql ) ? '' : $sql;
+			$writes = 1 === preg_match( '/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', (string) $sql );
+			if ( '' === $failed && $writes && self::connection_id( $wpdb ) !== $connection ) {
+				$failed = 'The database connection was lost during the update.';
+			}
+			return '' !== $failed && $writes ? '' : $sql;
 		};
 		add_filter( 'query', $watch, PHP_INT_MAX );
 		Sync_Journal::hold();
@@ -280,7 +293,7 @@ class Order_Writer extends Null_Writer {
 				Sync_Journal::release( true );
 			}
 			$watch( '' );
-			$written = ! $refused && '' === $failed && false !== $wpdb->query( $commit ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+			$written = ! $refused && '' === $failed && false !== $wpdb->query( $commit ) && self::connection_id( $wpdb ) === $connection; // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
 			if ( $written || $refused ) {
 				return $response;
 			}
@@ -301,6 +314,22 @@ class Order_Writer extends Null_Writer {
 			}
 			Fiscal_Record_Store::release_held_locks();
 		}
+	}
+
+	/**
+	 * The database connection's thread id, which changes when wpdb reconnects.
+	 *
+	 * @param \wpdb $wpdb Database.
+	 */
+	private static function connection_id( \wpdb $wpdb ): int {
+		$dbh = \Closure::bind(
+			static function ( \wpdb $db ) {
+				return $db->dbh;
+			},
+			null,
+			\wpdb::class
+		)( $wpdb );
+		return $dbh instanceof \mysqli ? (int) mysqli_thread_id( $dbh ) : 0; // phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_thread_id -- wpdb has no accessor for its connection's id.
 	}
 
 	/**

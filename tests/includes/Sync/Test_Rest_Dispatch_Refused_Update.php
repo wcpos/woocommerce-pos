@@ -394,8 +394,10 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 			remove_filter( 'query', $as_if );
 		}
 
-		$rc = 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED';
-		$this->assertSame( array( 'SELECT @@SESSION.autocommit', $rc, 'START TRANSACTION', 'ROLLBACK', 'SELECT @@SESSION.autocommit', $rc, 'START TRANSACTION', 'COMMIT' ), $issued );
+		global $wpdb;
+		// A server logging by statement keeps the session's isolation level (it refuses READ COMMITTED writes).
+		$rc = '1' === (string) $wpdb->get_var( "SELECT @@log_bin = 1 AND @@SESSION.binlog_format = 'STATEMENT'" ) ? array() : array( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' );
+		$this->assertSame( array_merge( array( 'SELECT @@SESSION.autocommit' ), $rc, array( 'START TRANSACTION', 'ROLLBACK', 'SELECT @@SESSION.autocommit' ), $rc, array( 'START TRANSACTION', 'COMMIT' ) ), $issued );
 		$this->assertSame( 200, $accepted->get_status(), wp_json_encode( $accepted->get_data() ) );
 		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
 		$this->assertSame( array( 'added-ok' ), array_values( wc_get_order( $order_id )->get_coupon_codes() ) );
@@ -528,7 +530,9 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 	/** A journal row written while a refused update runs is dropped with it. */
 	public function test_a_refused_update_leaves_no_journal_row(): void {
 		$order_id = $this->open_sale( array() );
-		$head     = $this->journal->head_sequence();
+		// The create's request ends here: its owed order row is written.
+		$this->journal->flush_pending_order_updates();
+		$head = $this->journal->head_sequence();
 		$inside   = function () {
 			$this->journal->record( 'product', $this->product->get_id(), false );
 		};
@@ -963,5 +967,26 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
 		$this->assertSame( array(), array_values( wc_get_order( $order_id )->get_coupon_codes() ) );
 		$this->assertSame( 0, ( new WC_Coupon( 'kept-ok' ) )->get_usage_count() );
+	}
+
+	/** A row an earlier save of another order owed is written before the update's hold, so a refusal keeps it. */
+	public function test_a_refused_update_keeps_the_row_another_order_owed(): void {
+		global $wpdb;
+		$order_id = $this->open_sale( array() );
+		$this->journal->flush_pending_order_updates();
+		$other = wc_create_order();
+		$other->save();
+		$other->set_customer_note( 'saved before the update' );
+		$other->save();
+		$count = function () use ( $wpdb, $other ): int {
+			return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$this->journal->table_name()} WHERE object_type = 'order' AND object_id = %d", $other->get_id() ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Known internal table name.
+		};
+		$written = $count();
+
+		$response = $this->push( 'update', $this->quantity_edit( $order_id, array( 'expired' ) ), $this->order_revision( $order_id ) );
+		$this->journal->flush_pending_order_updates();
+
+		$this->assertSame( 400, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( $written + 1, $count() );
 	}
 }
