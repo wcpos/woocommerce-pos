@@ -935,4 +935,33 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
 		$this->assertSame( 10, $this->stock() );
 	}
+
+	/** A coupon the update removes has its usage given back inside it; a reader's earlier copy is not served after. */
+	public function test_a_coupon_the_update_removed_is_not_served_stale(): void {
+		global $wp_object_cache;
+		$order_id = $this->open_sale( array( 'kept-ok' ) );
+		$this->assertSame( 1, ( new WC_Coupon( 'kept-ok' ) )->get_usage_count() );
+		$stale   = array_diff_key( $wp_object_cache->cache, array_flip( array( 'options', 'site-options', 'transient', 'site-transient' ) ) );
+		$reprime = static function ( $sql ) use ( $stale ) {
+			if ( 'RELEASE SAVEPOINT wcpos_order_update' === $sql ) {
+				foreach ( $stale as $group => $keys ) {
+					foreach ( $keys as $key => $value ) {
+						wp_cache_set( $key, $value, $group );
+					}
+				}
+			}
+			return $sql;
+		};
+		add_filter( 'query', $reprime );
+
+		try {
+			$response = $this->push( 'update', array( 'coupon_lines' => array() ), $this->order_revision( $order_id ) );
+		} finally {
+			remove_filter( 'query', $reprime );
+		}
+
+		$this->assertSame( 200, $response->get_status(), wp_json_encode( $response->get_data() ) );
+		$this->assertSame( array(), array_values( wc_get_order( $order_id )->get_coupon_codes() ) );
+		$this->assertSame( 0, ( new WC_Coupon( 'kept-ok' ) )->get_usage_count() );
+	}
 }
