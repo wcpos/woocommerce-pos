@@ -145,7 +145,15 @@ final class Closure_Store {
 	 * @param string $id Session UUID.
 	 */
 	public function for_session( string $id ): ?array {
-		return $this->list( array( 'session_id' => $id ) )[0] ?? null;
+		$closure = $this->list( array( 'session_id' => $id ) )[0] ?? null;
+		if ( $closure ) {
+			return $closure;
+		}
+		$session = ( new Register_Session_Store() )->get( $id );
+		if ( empty( $session['joined_session_id'] ) ) {
+			return null;
+		}
+		return $this->list( array( 'session_id' => $session['joined_session_id'] ) )[0] ?? null;
 	}
 
 	/** Latest numbered document, independently of a till's clock.
@@ -550,7 +558,7 @@ final class Closure_Store {
 		$sessions = new Register_Session_Store();
 		$session = $sessions->get( $fields['session_id'] );
 		// The session row is the provenance: a register its repository no longer holds still closes.
-		if ( ! $session || ! in_array( $session['status'], array( 'counting', 'closed' ), true ) ) {
+		if ( ! $session || ! empty( $session['joined_session_id'] ) || ! in_array( $session['status'], array( 'counting', 'closed' ), true ) ) {
 			Logger::warning(
 				'Register closure refused: session missing, or status is not counting or closed',
 				array(
@@ -558,7 +566,7 @@ final class Closure_Store {
 					'session_id' => $fields['session_id'],
 					'register_id' => $session['register_id'] ?? null,
 					'status' => $session['status'] ?? null,
-					'field' => ! $session ? 'session_id' : 'status',
+					'field' => ! $session ? 'session_id' : ( $session['joined_session_id'] ? 'joined_session_id' : 'status' ),
 				)
 			);
 			return new \WP_Error( 'wcpos_closure_session_invalid', __( 'The session cannot be closed.', 'woocommerce-pos' ), array( 'status' => 409 ) );
@@ -778,8 +786,10 @@ final class Closure_Store {
 			}
 			$fields['received_at_gmt'] = current_time( 'mysql', true );
 			$table = ( new Fiscal_Record_Store() )->table_name();
-			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned fiscal table.
-			$receipts = $wpdb->get_row( $wpdb->prepare( "SELECT MIN(id) AS first_receipt_id, MAX(id) AS last_receipt_id FROM {$table} WHERE session_id = %s AND type = 'sale'", $session['id'] ), ARRAY_A );
+			$session_ids = $sessions->member_ids( $session['id'] );
+			$placeholders = implode( ', ', array_fill( 0, count( $session_ids ), '%s' ) );
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned fiscal table and generated placeholders.
+			$receipts = $wpdb->get_row( $wpdb->prepare( "SELECT MIN(id) AS first_receipt_id, MAX(id) AS last_receipt_id FROM {$table} WHERE session_id IN ({$placeholders}) AND type = 'sale'", $session_ids ), ARRAY_A );
 			if ( null === $receipts ) {
 				$deferred = array(
 					'Closure receipt read failed.',

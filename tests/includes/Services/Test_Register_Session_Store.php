@@ -18,7 +18,7 @@ class Test_Register_Session_Store extends WCPOS_REST_Unit_Test_Case {
 	use Closure_Test_Fixture;
 
 	/** The session columns a read returned before closures folded into the session row. */
-	public const SESSION_KEYS = array( 'id', 'register_id', 'store_id', 'status', 'opened_at_gmt', 'business_day', 'opened_by', 'expected_float', 'counted_float', 'opening_variance', 'counting_started_at_gmt', 'counting_by', 'float_source', 'carried_from_closure_id', 'closed_at_gmt', 'closed_by', 'approved_by', 'approved_counted', 'approved_expected', 'counted', 'closure_id', 'created_at_gmt' );
+	public const SESSION_KEYS = array( 'id', 'register_id', 'store_id', 'status', 'opened_at_gmt', 'business_day', 'opened_by', 'expected_float', 'counted_float', 'opening_variance', 'counting_started_at_gmt', 'counting_by', 'float_source', 'carried_from_closure_id', 'joined_session_id', 'closed_at_gmt', 'closed_by', 'approved_by', 'approved_counted', 'approved_expected', 'counted', 'closure_id', 'created_at_gmt' );
 
 	/** Carry provenance persists; ordinary openings have none. */
 	public function test_create_persists_float_source_and_carried_from_closure_id(): void {
@@ -291,6 +291,7 @@ class Test_Register_Session_Store extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( 'wcpos_session_transition_refused', $error->get_error_code() );
 		$this->assertSame( array( 'cash' => '101.0000' ), $row['counted'] );
 		$fields['expected_float'] = null;
+		$fields['id'] = wp_generate_uuid4();
 		$this->assertNull( $store->create( $fields )['opening_variance'] );
 	}
 	/** A read the table cannot answer (a column a stalled upgrade has not added) throws; it is never an empty list. */

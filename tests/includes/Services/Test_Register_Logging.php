@@ -208,6 +208,11 @@ class Test_Register_Logging extends WCPOS_REST_Unit_Test_Case {
 				array(
 					'id' => wp_generate_uuid4(),
 					'register_id' => $session['register_id'],
+					'store_id' => 456,
+					'opened_at_gmt' => '2026-09-11 08:00:00',
+					'opened_by' => get_current_user_id(),
+					'expected_float' => null,
+					'counted_float' => '100',
 				)
 			)
 		);
