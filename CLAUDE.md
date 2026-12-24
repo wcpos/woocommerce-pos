@@ -116,7 +116,7 @@ Four live trunks since 2026-12-22 (`next` was deleted on 2026-11-03 and re-cut f
 
 - **`main`** — the WCPOS 2.1 line, this branch: `2.1.0-beta.1` now. dev-free runs it. 2.1 work branches from `origin/main` and targets `main`; a `main` merge never reaches a released 2.0 build by itself. `release.yml` on a push here creates a draft prerelease while the header version carries `-beta`.
 - **`2.0.x`** — the released-2.0 patch lane, cut from `main` on 2026-12-22; the `2.0.x` plugin releases ship from here. A fix for a fault in a released 2.0 build is its own PR: branch from `origin/2.0.x` and target `2.0.x`. A fix 2.1 also needs is re-applied to `main` through a PR of its own.
-- **`1.11.x`** — the stable patch line for merchants still on 1.11. A 1.11 fix branches from `origin/1.11.x` and targets `1.11.x`; it has no dev site (Paul, 2026-11-01). A fix 2.0 also needs is re-applied to `main` through a PR of its own.
+- **`1.11.x`** — the stable patch line for merchants still on 1.11. A 1.11 fix branches from `origin/1.11.x` and targets `1.11.x`; it has no dev site (Paul, 2026-11-01). A fix the released 2.0 builds also need is re-applied to `2.0.x` through a PR of its own, and to `main` through another when 2.1 needs it too.
 - **`next`** — the development lane for work that ships after 2.0.x: v2.2.0 cashier permissions (roadmap#599) and v2.1.0 fiscal compliance (Paul, 2026-11-23: *"All work on permissions and fiscal compliance should be done on the next branch"*). That work branches from `origin/next` and targets `next`.
 
 Never commit directly to a trunk — branch off the right one in a worktree and target the PR's base at the same lane. When the lane is not explicit, ask "main, 2.0.x, next or 1.11.x?" rather than defaulting.
