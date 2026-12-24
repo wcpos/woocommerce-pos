@@ -11,6 +11,7 @@ namespace WCPOS\WooCommercePOS\Payments;
 
 use WC_Order;
 use WC_Payment_Gateway;
+use WCPOS\WooCommercePOS\Gateways;
 use WP_REST_Request;
 
 /**
@@ -26,6 +27,27 @@ abstract class Abstract_POS_Gateway extends WC_Payment_Gateway implements Gatewa
 		add_filter( 'wcpos_payment_gateway_provider_data', array( $this, 'wcpos_provider_data' ), 10, 3 );
 		add_filter( 'wcpos_payment_gateway_bootstrap', array( $this, 'wcpos_bootstrap' ), 10, 4 );
 		add_filter( 'wcpos_process_checkout_action_' . $this->id, array( $this, 'wcpos_process_checkout_action' ), 10, 5 );
+	}
+
+	/**
+	 * Refuse a form payment that does not come from a cashier.
+	 *
+	 * @param int $order_id The order being paid.
+	 *
+	 * @return array|null The gateway's failure result, or null when a cashier is paying.
+	 */
+	protected function refuse_without_cashier( int $order_id ): ?array {
+		if ( Gateways::is_cashier_request( $order_id ) ) {
+			return null;
+		}
+
+		/* translators: Checkout error shown when a payment method requires a cashier. */
+		wc_add_notice( __( 'This payment method can only be used by a cashier.', 'woocommerce-pos' ), 'error' );
+
+		return array(
+			'result'   => 'failure',
+			'redirect' => '',
+		);
 	}
 
 	/**
