@@ -20,11 +20,14 @@ use WP_REST_Request;
  * @covers \WCPOS\WooCommercePOS\API\V2\Changes_Controller
  */
 class Test_Changes_Tick extends Sync_REST_Store_Test_Case {
+	use \WCPOS\WooCommercePOS\Tests\Sync\Journal_Anchor_Trait;
+
 	/**
 	 * Enable v2 routes before REST initialization and authenticate a cashier.
 	 */
 	public function setUp(): void {
 		parent::setUp();
+		$this->anchor_journal();
 
 		wp_set_current_user( $this->factory->user->create( array( 'role' => 'cashier' ) ) );
 	}
