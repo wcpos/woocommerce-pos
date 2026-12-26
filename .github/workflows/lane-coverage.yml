@@ -23,10 +23,12 @@ on:
   pull_request:
     branches:
       - main
+      - 2.0.x
       - next
   push:
     branches:
       - main
+      - 2.0.x
       - next
     paths:
       - "tests/**"
