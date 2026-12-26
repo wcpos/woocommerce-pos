@@ -275,11 +275,12 @@ class Tax_Id_Writer {
 
 		foreach ( $plan['updates'] as $meta_key => $meta_value ) {
 			$user_key = ltrim( (string) $meta_key, '_' );
-			update_user_meta( $user_id, $user_key, $meta_value );
+			// update_user_meta() unslashes the value it is given.
+			update_user_meta( $user_id, $user_key, wp_slash( $meta_value ) );
 		}
 
 		if ( ! empty( $canonical ) ) {
-			update_user_meta( $user_id, Tax_Id_Reader::CANONICAL_META_KEY, wp_json_encode( array_values( $canonical ) ) );
+			update_user_meta( $user_id, Tax_Id_Reader::CANONICAL_META_KEY, wp_slash( wp_json_encode( array_values( $canonical ) ) ) );
 		} else {
 			delete_user_meta( $user_id, Tax_Id_Reader::CANONICAL_META_KEY );
 		}
@@ -291,7 +292,7 @@ class Tax_Id_Writer {
 		}
 
 		if ( ! empty( $plan['verified'] ) ) {
-			update_user_meta( $user_id, self::VERIFIED_META_KEY, $plan['verified'] );
+			update_user_meta( $user_id, self::VERIFIED_META_KEY, wp_slash( $plan['verified'] ) );
 		} else {
 			delete_user_meta( $user_id, self::VERIFIED_META_KEY );
 		}
