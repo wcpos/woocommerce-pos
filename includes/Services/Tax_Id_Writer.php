@@ -231,7 +231,25 @@ class Tax_Id_Writer {
 			$order->delete_meta_data( self::VERIFIED_META_KEY );
 		}
 
+		// Posts storage adds a new row through add_metadata(), which unslashes, and WooCommerce
+		// slashes strings only, so new arrays are slashed here for the save. Existing rows and
+		// HPOS store the value as given.
+		$slashed = array();
+		if ( ! Order_Meta_Store::hpos() ) {
+			foreach ( $order->get_meta_data() as $meta ) {
+				if ( \in_array( $meta->key, array( '_eu_vat_data', self::VERIFIED_META_KEY ), true ) && empty( $meta->id ) && \is_array( $meta->value ) ) {
+					$slashed[]   = array( $meta, $meta->value );
+					$meta->value = wp_slash( $meta->value );
+				}
+			}
+		}
+
 		$order->save();
+
+		foreach ( $slashed as list( $meta, $value ) ) {
+			$meta->value = $value;
+			$meta->apply_changes();
+		}
 
 		return $plan;
 	}

@@ -1412,6 +1412,81 @@ class Test_Templates_Controller extends WCPOS_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * One engine saved by wp_insert_post() alone, and one whose content is written again raw.
+	 *
+	 * @return array<string,array{0:string}>
+	 */
+	public static function copied_template_engines(): array {
+		return array(
+			'legacy-php' => array( 'legacy-php' ),
+			'logicless'  => array( 'logicless' ),
+		);
+	}
+
+	/**
+	 * A copy keeps the backslashes in the title, content and description.
+	 *
+	 * @dataProvider copied_template_engines
+	 *
+	 * @param string $engine Template engine.
+	 */
+	public function test_copy_template_with_backslashes_keeps_text_identical( string $engine ): void {
+		// Arrange.
+		$source = array(
+			'title'       => 'Till\\1',
+			'content'     => 'legacy-php' === $engine
+				? '<?php echo esc_html( \\strtoupper( \'a\\b\' ) ); ?>'
+				: '<p>C:\\receipts {{order.number}}</p>',
+			'description' => 'Desk\\2',
+		);
+
+		$source_id = $this->create_template( 'Source' );
+		update_post_meta( $source_id, '_template_engine', $engine );
+		if ( 'legacy-php' === $engine ) {
+			update_post_meta( $source_id, '_template_output_type', 'html' );
+			update_post_meta( $source_id, '_template_language', 'php' );
+		}
+		wp_update_post(
+			wp_slash(
+				array(
+					'ID'           => $source_id,
+					'post_title'   => $source['title'],
+					'post_content' => $source['content'],
+				)
+			)
+		);
+		update_post_meta( $source_id, '_template_description', wp_slash( $source['description'] ) );
+		$this->assertSame( $source, $this->read_template_text( $source_id ), 'The source before copying.' );
+
+		// Act.
+		$response = $this->server->dispatch( $this->wp_rest_post_request( '/wcpos/v2/templates/' . $source_id . '/copy' ) );
+
+		// Assert.
+		$this->assertSame( 201, $response->get_status() );
+		$this->assertSame(
+			array_merge( $source, array( 'title' => 'Copy of Till\\1' ) ),
+			$this->read_template_text( $response->get_data()['id'] )
+		);
+	}
+
+	/**
+	 * The stored title, content and description of a template.
+	 *
+	 * @param int $post_id Template post ID.
+	 *
+	 * @return array<string,string>
+	 */
+	private function read_template_text( int $post_id ): array {
+		$post = get_post( $post_id );
+
+		return array(
+			'title'       => $post->post_title,
+			'content'     => $post->post_content,
+			'description' => get_post_meta( $post_id, '_template_description', true ),
+		);
+	}
+
+	/**
 	 * Test install gallery template via API.
 	 */
 	public function test_install_gallery_template_via_api(): void {
