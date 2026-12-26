@@ -819,8 +819,8 @@ class Templates_Controller extends WP_REST_Controller {
 		$new_post_id = wp_insert_post(
 			array(
 				/* translators: %s: original template title */
-				'post_title'   => sprintf( __( 'Copy of %s', 'woocommerce-pos' ), $source_post->post_title ),
-				'post_content' => $source_post->post_content,
+				'post_title'   => wp_slash( sprintf( __( 'Copy of %s', 'woocommerce-pos' ), $source_post->post_title ) ),
+				'post_content' => wp_slash( $source_post->post_content ),
 				'post_status'  => 'draft',
 				'post_type'    => 'wcpos_template',
 				'menu_order'   => $source_post->menu_order,
@@ -854,7 +854,7 @@ class Templates_Controller extends WP_REST_Controller {
 		foreach ( $meta_keys as $meta_key ) {
 			$value = get_post_meta( $id, $meta_key, true );
 			if ( '' !== $value ) {
-				update_post_meta( $new_post_id, $meta_key, $value );
+				update_post_meta( $new_post_id, $meta_key, wp_slash( $value ) );
 			}
 		}
 
