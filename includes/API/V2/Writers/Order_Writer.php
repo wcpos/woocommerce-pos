@@ -17,6 +17,7 @@ use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
 use WCPOS\WooCommercePOS\Payments\Contract\Money;
 use WCPOS\WooCommercePOS\Payments\Contract\Order_Lock;
 use WCPOS\WooCommercePOS\Payments\Contract\Sale_State;
+use WCPOS\WooCommercePOS\Services\Fiscal_Record_Store;
 use WCPOS\WooCommercePOS\Services\Fiscal_Record_Writers;
 use WCPOS\WooCommercePOS\Services\Order_Notes;
 use WCPOS\WooCommercePOS\Services\Order_Write_Intent;
@@ -32,6 +33,7 @@ use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
 use WCPOS\WooCommercePOS\Sync\Order_Serializer;
 use WCPOS\WooCommercePOS\Sync\Order_Write_Payload;
 use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
+use WCPOS\WooCommercePOS\Sync\Sync_Journal;
 use WP_Error;
 use WP_REST_Response;
 use const WCPOS\WooCommercePOS\VERSION;
@@ -206,12 +208,175 @@ class Order_Writer extends Null_Writer {
 		$payload = $prepared['payload'];
 		$declared['requested_status'] = isset( $payload['status'] ) ? (string) $payload['status'] : '';
 		$prepared['context']          = $declared;
-		return Order_Write_Intent::open(
-			$declared,
-			function () use ( $prepared, $forward ) {
-				return $this->forward_with_reserved_stock( $prepared, $forward );
+		$write                        = function () use ( $declared, $prepared, $forward ) {
+			return Order_Write_Intent::open(
+				$declared,
+				function () use ( $prepared, $forward ) {
+					return $this->forward_with_reserved_stock( $prepared, $forward );
+				}
+			);
+		};
+		if ( 'update' !== $declared['operation'] ) {
+			return $write();
+		}
+		return self::undone_when_refused(
+			(int) $declared['id'],
+			static function () use ( $declared, $write ) {
+				// D5: written before the status moves, and undone with the update when it is refused.
+				$order   = empty( $declared['reopens'] ) ? null : wc_get_order( $declared['id'] );
+				$adopted = $order instanceof \WC_Order ? self::adopt_original_tender( $order ) : null;
+				return $adopted ?? $write();
 			}
 		);
+	}
+
+	/**
+	 * Run an update so a refusal leaves the order exactly as it was (ruled 2026-12-23).
+	 *
+	 * wc/v3 saves a line posted with its id while it prepares the order and saves the order again when it
+	 * recalculates the totals; only then does it check the coupons (and, after the first line, the customer
+	 * and the lines after it). The update runs in one READ COMMITTED transaction (that transaction only),
+	 * committed when it is written and rolled back when it is refused: at REPEATABLE READ, MariaDB's
+	 * snapshot isolation fails a write to a row another till committed meanwhile, and WooCommerce does not
+	 * check. With autocommit off a transaction is already open (the test framework's), so the update nests
+	 * in it as a savepoint. A statement that fails inside the transaction fails the whole save: the writes
+	 * after it are not sent, so none can commit on its own after a deadlock ends the transaction, and the
+	 * till is told to retry. The one failure expected is WooCommerce's compatibility sync setting its own
+	 * isolation level, which the database refuses inside a transaction, so the sync opens no transaction
+	 * of its own and cannot commit this one early. Journal rows (Sync_Journal::$held) are inserted just
+	 * before the commit and fiscal sequence locks are kept until after it. An accepted update then drops
+	 * what a reader may have cached from before its commit; a refused one flushes the object cache, which
+	 * holds what the refused write cached.
+	 *
+	 * @param int      $id    Order id.
+	 * @param callable $write The update.
+	 * @return mixed The update's response.
+	 */
+	private static function undone_when_refused( int $id, callable $write ) {
+		global $wpdb;
+		// Binary logging by statement refuses a READ COMMITTED write (error 1665): there the update stays at the
+		// session's level, and a snapshot conflict fails the save like any other failed statement. Read once.
+		static $statement_log = null;
+		$statement_log = $statement_log ?? '1' === (string) $wpdb->get_var( "SELECT @@log_bin = 1 AND @@SESSION.binlog_format = 'STATEMENT'" );
+		$nested        = '0' === (string) $wpdb->get_var( 'SELECT @@SESSION.autocommit' );
+		list( $begin, $commit, $rollback ) = $nested
+			? array( 'SAVEPOINT wcpos_order_update', 'RELEASE SAVEPOINT wcpos_order_update', 'ROLLBACK TO SAVEPOINT wcpos_order_update' )
+			: array( 'START TRANSACTION', 'COMMIT', 'ROLLBACK' );
+		// A row an earlier save owed lands now, outside this update's hold.
+		( new Sync_Journal() )->flush_pending_order_updates();
+		if ( ( ! $nested && ! $statement_log && false === $wpdb->query( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' ) ) || false === $wpdb->query( $begin ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+			Logger::error( 'WCPOS: the order update runs without a transaction: ' . $wpdb->last_error );
+			return $write();
+		}
+		$connection = self::connection_id( $wpdb );
+		$before     = self::cached_with( $id );
+		$failed     = '';
+		// wpdb reconnects and reruns a statement after a lost connection: that statement commits on its own, and
+		// the transaction it belonged to is gone, so a changed connection fails the save before the next write.
+		$watch = static function ( $sql ) use ( $wpdb, $connection, &$failed ) {
+			if ( '' === $failed && '' !== $wpdb->last_error && 0 !== stripos( ltrim( $wpdb->last_query ), 'SET TRANSACTION' ) ) {
+				$failed = $wpdb->last_error;
+			}
+			$writes = 1 === preg_match( '/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', (string) $sql );
+			if ( '' === $failed && $writes && self::connection_id( $wpdb ) !== $connection ) {
+				$failed = 'The database connection was lost during the update.';
+			}
+			return '' !== $failed && $writes ? '' : $sql;
+		};
+		add_filter( 'query', $watch, PHP_INT_MAX );
+		Sync_Journal::hold();
+		Fiscal_Record_Store::hold_locks();
+		$written = false;
+		try {
+			$response = $write();
+			$refused  = is_wp_error( $response ) || ( $response instanceof WP_REST_Response && $response->is_error() );
+			if ( ! $refused ) {
+				Sync_Journal::release( true );
+			}
+			$watch( '' );
+			$written = ! $refused && '' === $failed && false !== $wpdb->query( $commit ) && self::connection_id( $wpdb ) === $connection; // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+			if ( $written || $refused ) {
+				return $response;
+			}
+			Logger::error( 'WCPOS: the order update failed in the database and was rolled back: ' . ( '' !== $failed ? $failed : $wpdb->last_error ) );
+			return new WP_Error( 'wcpos_order_update_failed', 'The order update could not be saved; retry.', array( 'status' => 503 ) );
+		} finally {
+			remove_filter( 'query', $watch, PHP_INT_MAX );
+			if ( $written ) {
+				Sync_Journal::confirm();
+				self::forget_cached( $id, $before );
+			} else {
+				( new Sync_Journal() )->flush_pending_order_updates();
+				if ( false === $wpdb->query( $rollback ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- A fixed transaction statement.
+					Logger::error( 'WCPOS: the refused order update could not be rolled back: ' . $wpdb->last_error );
+				}
+				Sync_Journal::release( false );
+				wp_cache_flush();
+			}
+			Fiscal_Record_Store::release_held_locks();
+		}
+	}
+
+	/**
+	 * The database connection's thread id, which changes when wpdb reconnects.
+	 *
+	 * @param \wpdb $wpdb Database.
+	 */
+	private static function connection_id( \wpdb $wpdb ): int {
+		$dbh = \Closure::bind(
+			static function ( \wpdb $db ) {
+				return $db->dbh;
+			},
+			null,
+			\wpdb::class
+		)( $wpdb );
+		return $dbh instanceof \mysqli ? (int) mysqli_thread_id( $dbh ) : 0; // phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_thread_id -- wpdb has no accessor for its connection's id.
+	}
+
+	/**
+	 * The lines, products and coupon codes an order holds, read from the database.
+	 *
+	 * @param int $id Order id.
+	 * @return array{0: int[], 1: int[], 2: string[]} Line ids, product ids, coupon codes.
+	 */
+	private static function cached_with( int $id ): array {
+		global $wpdb;
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT i.order_item_id, i.order_item_type, i.order_item_name, m.meta_value FROM {$wpdb->prefix}woocommerce_order_items i LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta m ON m.order_item_id = i.order_item_id AND m.meta_key IN ( '_product_id', '_variation_id' ) WHERE i.order_id = %d", $id ) );
+		$with = array( array(), array(), array() );
+		foreach ( is_array( $rows ) ? $rows : array() as $row ) {
+			$with[0][] = (int) $row->order_item_id;
+			$with[1][] = (int) $row->meta_value;
+			if ( 'coupon' === $row->order_item_type ) {
+				$with[2][] = (string) $row->order_item_name;
+			}
+		}
+		return $with;
+	}
+
+	/**
+	 * Drop what a reader may have cached between WooCommerce's own invalidation, inside the transaction,
+	 * and its commit: the order, and the lines, products and coupons it held before or after the update
+	 * (a removed coupon's usage and a re-bound line's old product move too).
+	 *
+	 * @param int   $id     Order id.
+	 * @param array $before What cached_with() read before the update.
+	 */
+	private static function forget_cached( int $id, array $before ): void {
+		clean_post_cache( $id );
+		wp_cache_delete( 'order-items-' . $id, 'orders' );
+		wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $id );
+		\WC_Cache_Helper::invalidate_cache_group( 'orders' );
+		\WC_Cache_Helper::invalidate_cache_group( 'coupons' );
+		$after = self::cached_with( $id );
+		foreach ( array_unique( array_merge( $before[0], $after[0] ) ) as $item_id ) {
+			wp_cache_delete( 'item-' . $item_id, 'order-items' );
+			wp_cache_delete( $item_id, 'order_item_meta' );
+		}
+		$coupons = array_map( 'wc_get_coupon_id_by_code', array_unique( array_merge( $before[2], $after[2] ) ) );
+		foreach ( array_unique( array_filter( array_merge( $before[1], $after[1], $coupons ) ) ) as $post_id ) {
+			clean_post_cache( $post_id );
+			\WC_Cache_Helper::invalidate_cache_group( 'product_' . $post_id );
+		}
 	}
 
 	/**
@@ -888,9 +1053,6 @@ class Order_Writer extends Null_Writer {
 		$reopens       = $state && $state->reopens( (string) ( $forward['status'] ?? '' ) );
 		$context['reopens'] = $reopens;
 		$refusal       = $state ? $this->money_gate( $order, $state, $forward, $lines_changed ) : null;
-		if ( null === $refusal && $reopens ) {
-			$refusal = self::adopt_original_tender( $order );
-		}
 		if ( null !== $refusal ) {
 			return $refusal;
 		}
