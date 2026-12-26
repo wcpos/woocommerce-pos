@@ -1459,7 +1459,7 @@ class Test_Templates_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( $source, $this->read_template_text( $source_id ), 'The source before copying.' );
 
 		// Act.
-		$response = $this->server->dispatch( $this->wp_rest_post_request( '/wcpos/v1/templates/' . $source_id . '/copy' ) );
+		$response = $this->server->dispatch( $this->wp_rest_post_request( '/wcpos/v2/templates/' . $source_id . '/copy' ) );
 
 		// Assert.
 		$this->assertSame( 201, $response->get_status() );
