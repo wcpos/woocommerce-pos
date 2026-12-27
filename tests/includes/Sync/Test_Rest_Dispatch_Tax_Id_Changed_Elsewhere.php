@@ -83,16 +83,51 @@ class Test_Rest_Dispatch_Tax_Id_Changed_Elsewhere extends Sync_REST_Store_Test_C
 	}
 
 	/**
-	 * Create the record through the route with the till's number.
+	 * The two collections that carry tax IDs.
+	 *
+	 * @return array<string,array{0:string}>
+	 */
+	public static function collections(): array {
+		return array(
+			'orders'    => array( 'orders' ),
+			'customers' => array( 'customers' ),
+		);
+	}
+
+	/**
+	 * The first number from the till does not replace one already in the key the merchant chose in the settings.
+	 *
+	 * @dataProvider collections
 	 *
 	 * @param string $collection orders or customers.
+	 */
+	public function test_first_update_leaves_a_number_in_the_merchants_own_key( string $collection ): void {
+		// Arrange.
+		update_option( 'woocommerce_pos_settings_tax_ids', array( 'write_map' => array( 'eu_vat' => '_my_vat_field' ) ) );
+		$id = $this->create_through_the_till( $collection, array() );
+		$this->change_as_another_plugin( $collection, $id, '_my_vat_field' );
+
+		// Act.
+		$response = $this->send( $collection, 'update', array( 'tax_ids' => array( self::vat( self::OURS ) ) ), $this->revision( $collection, $id ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$this->assertSame( self::FOREIGN, $this->stored_number( $collection, $id, '_my_vat_field' ) );
+		$this->assertSame( array( self::FOREIGN ), array_column( $response->get_data()['document']['tax_ids'], 'value' ) );
+	}
+
+	/**
+	 * Create the record through the route.
+	 *
+	 * @param string                               $collection orders or customers.
+	 * @param array<int,array<string,string>>|null $tax_ids    List the till sends, its own number by default.
 	 *
 	 * @return int Record ID.
 	 */
-	private function create_through_the_till( string $collection ): int {
+	private function create_through_the_till( string $collection, ?array $tax_ids = null ): int {
 		$payload = array(
 			'billing' => array( 'country' => 'DE' ),
-			'tax_ids' => array( self::vat( self::OURS ) ),
+			'tax_ids' => $tax_ids ?? array( self::vat( self::OURS ) ),
 		);
 		if ( 'customers' === $collection ) {
 			$payload['email'] = 'changed-elsewhere@example.test';
@@ -100,24 +135,25 @@ class Test_Rest_Dispatch_Tax_Id_Changed_Elsewhere extends Sync_REST_Store_Test_C
 		$response = $this->send( $collection, 'create', $payload );
 		$this->assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 		$id = (int) $response->get_data()['document']['id'];
-		$this->assertSame( self::OURS, $this->stored_number( $collection, $id ) );
+		$this->assertSame( null === $tax_ids ? self::OURS : '', $this->stored_number( $collection, $id ) );
 
 		return $id;
 	}
 
 	/**
-	 * Save a different number to the same key.
+	 * Save the other plugin's number.
 	 *
 	 * @param string $collection orders or customers.
 	 * @param int    $id         Record ID.
+	 * @param string $key        Order meta key; customers hold it without the leading underscore.
 	 */
-	private function change_as_another_plugin( string $collection, int $id ): void {
+	private function change_as_another_plugin( string $collection, int $id, string $key = '_billing_vat_number' ): void {
 		if ( 'customers' === $collection ) {
-			update_user_meta( $id, 'billing_vat_number', self::FOREIGN );
+			update_user_meta( $id, ltrim( $key, '_' ), self::FOREIGN );
 			return;
 		}
 		$order = wc_get_order( $id );
-		$order->update_meta_data( '_billing_vat_number', self::FOREIGN );
+		$order->update_meta_data( $key, self::FOREIGN );
 		$order->save();
 	}
 
@@ -126,13 +162,14 @@ class Test_Rest_Dispatch_Tax_Id_Changed_Elsewhere extends Sync_REST_Store_Test_C
 	 *
 	 * @param string $collection orders or customers.
 	 * @param int    $id         Record ID.
+	 * @param string $key        Order meta key; customers hold it without the leading underscore.
 	 *
 	 * @return mixed
 	 */
-	private function stored_number( string $collection, int $id ) {
+	private function stored_number( string $collection, int $id, string $key = '_billing_vat_number' ) {
 		return 'customers' === $collection
-			? get_user_meta( $id, 'billing_vat_number', true )
-			: wc_get_order( $id )->get_meta( '_billing_vat_number', true );
+			? get_user_meta( $id, ltrim( $key, '_' ), true )
+			: wc_get_order( $id )->get_meta( $key, true );
 	}
 
 	/**
@@ -149,7 +186,7 @@ class Test_Rest_Dispatch_Tax_Id_Changed_Elsewhere extends Sync_REST_Store_Test_C
 			return Revision::compute( Meta_Normalizer::normalize( $response->get_data() ) );
 		}
 
-		return Order_Serializer::canonical_revision( ( new Order_Serializer() )->serialize_order( $id, new WP_REST_Request() ) );
+		return Order_Serializer::canonical_revision( Meta_Normalizer::normalize( Order_Serializer::compared_read( $id )->get_data() ) );
 	}
 
 	/**

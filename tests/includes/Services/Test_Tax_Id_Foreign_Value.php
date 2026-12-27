@@ -32,6 +32,9 @@ class Test_Tax_Id_Foreign_Value extends WC_REST_Unit_Test_Case {
 		Tax_Id_Types::TYPE_BR_CPF => '_billing_cpf',
 	);
 
+	/** A key the merchant chose, which the reader does not know, so the till never saw what it holds. */
+	private const OWN_KEY_MAP = array( Tax_Id_Types::TYPE_EU_VAT => '_my_vat_field' );
+
 	/**
 	 * The two records that carry tax IDs.
 	 *
@@ -121,6 +124,48 @@ class Test_Tax_Id_Foreign_Value extends WC_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * The first number written to a key the merchant chose does not replace one already there.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_first_write_to_the_merchants_own_key_leaves_a_number_already_there( string $record ): void {
+		// Arrange.
+		$id = $this->create_record( $record );
+		$this->set_raw( $record, $id, '_my_vat_field', self::FOREIGN );
+
+		// Act.
+		$this->write( $record, $id, array( $this->vat( self::OURS ) ), self::OWN_KEY_MAP );
+
+		// Assert.
+		$this->assertSame( self::FOREIGN, $this->raw( $record, $id, '_my_vat_field' ) );
+		$this->assertSame( array( self::FOREIGN ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * Later writes leave it too: another number, then an empty list.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_later_writes_to_the_merchants_own_key_leave_a_number_already_there( string $record ): void {
+		// Arrange.
+		$id = $this->create_record( $record );
+		$this->set_raw( $record, $id, '_my_vat_field', self::FOREIGN );
+		$this->write( $record, $id, array( $this->vat( self::OURS ) ), self::OWN_KEY_MAP );
+
+		// Act.
+		$this->write( $record, $id, array( $this->vat( self::NEWER ) ), self::OWN_KEY_MAP );
+		$this->write( $record, $id, array(), self::OWN_KEY_MAP );
+
+		// Assert.
+		$this->assertSame( self::FOREIGN, $this->raw( $record, $id, '_my_vat_field' ) );
+		$this->assertSame( array( self::FOREIGN ), $this->read_values( $record, $id ) );
+	}
+
+	/**
 	 * A record whose VAT number WCPOS wrote and another plugin then changed.
 	 *
 	 * @param string $record Record type.
@@ -158,13 +203,14 @@ class Test_Tax_Id_Foreign_Value extends WC_REST_Unit_Test_Case {
 	 * @param string                         $record  Record type.
 	 * @param int                            $id      Record ID.
 	 * @param array<int,array<string,mixed>> $tax_ids Tax ID list.
+	 * @param array<string,string>           $map     Type to meta key.
 	 *
 	 * @return array<string,mixed> The writer's plan.
 	 */
-	private function write( string $record, int $id, array $tax_ids ): array {
+	private function write( string $record, int $id, array $tax_ids, array $map = self::WRITE_MAP ): array {
 		return 'customer' === $record
-			? ( new Tax_Id_Writer() )->write_for_user( $id, $tax_ids, self::WRITE_MAP )
-			: ( new Tax_Id_Writer() )->write_for_order( wc_get_order( $id ), $tax_ids, self::WRITE_MAP );
+			? ( new Tax_Id_Writer() )->write_for_user( $id, $tax_ids, $map )
+			: ( new Tax_Id_Writer() )->write_for_order( wc_get_order( $id ), $tax_ids, $map );
 	}
 
 	/**
