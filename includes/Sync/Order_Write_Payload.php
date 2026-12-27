@@ -340,6 +340,9 @@ final class Order_Write_Payload {
 		}
 		$payload = $this->reconcile_order_item_ids( $order, $payload );
 		$payload = $this->without_internal_item_meta( $order, $payload );
+		if ( $order && is_array( $payload['tax_ids'] ?? null ) && is_array( $payload['meta_data'] ?? null ) ) {
+			$payload['meta_data'] = Tax_Id_Writer::without_tax_id_rows( $payload['meta_data'], $payload['tax_ids'], $order->get_meta_data(), false );
+		}
 		$payload = $this->hydrate_line_identity_from_stored( $order, $payload );
 		$payload = $this->sanitize_order_wc_payload( $payload );
 		// Runs last for the same load-bearing reason as for_update: inspect the forwarded identity.

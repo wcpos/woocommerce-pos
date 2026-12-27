@@ -62,6 +62,9 @@ class Customer_Writer extends Null_Writer {
 	/** Prepare a customer update. */
 	public function prepare_update( array $meta, int $id, array $payload, callable $validate_tax_ids ) {
 		$error = $validate_tax_ids( $payload );
+		if ( ! is_wp_error( $error ) && is_array( $payload['tax_ids'] ?? null ) && is_array( $payload['meta_data'] ?? null ) ) {
+			$payload['meta_data'] = Tax_Id_Writer::without_tax_id_rows( $payload['meta_data'], $payload['tax_ids'], ( new \WC_Customer( $id ) )->get_meta_data(), true );
+		}
 		return is_wp_error( $error ) ? $error : parent::prepare_update( $meta, $id, $this->prepare_payload( $payload ), $validate_tax_ids );
 	}
 
