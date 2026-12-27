@@ -744,12 +744,18 @@ class Test_Rest_Dispatch_Refused_Coupon extends Sync_REST_Store_Test_Case {
 		}
 	}
 
-	/** A completed sale reopened with a line edit re-spreads the recorded discount over the new lines: its name stays. */
+	/**
+	 * A completed sale reopened with a line edit re-spreads the recorded discount over the new lines: its name stays.
+	 * The sale has no money taken (a paid one is refunded, not reopened).
+	 */
 	public function test_reopen_and_edit_that_re_spreads_keeps_the_name(): void {
 		$this->expired( 'offline10' );
 		list( $id, $payload, $first ) = $this->offline_sale( $this->claimed( 'offline10', '1.6' ) );
 		$this->assertSame( 200, $first->get_status(), wp_json_encode( $first->get_data() ) );
 		wc_get_order( $id )->update_status( 'completed' );
+		$order = wc_get_order( $id );
+		$order->set_date_paid( null );
+		$order->save();
 
 		$payload['status']                    = 'pos-open';
 		$payload['line_items'][0]['quantity'] = 2;
