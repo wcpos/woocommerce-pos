@@ -50,7 +50,7 @@ class Tax_Id_Reader {
 	 */
 	const HANDLER_AELIA_EU_VAT = '__aelia_eu_vat__';
 
-	/** The types a generic VAT key and Aelia's array hold. */
+	/** The types a number in a generic VAT key or Aelia's array is read as. */
 	private const VAT_TYPES = array( Tax_Id_Types::TYPE_EU_VAT, Tax_Id_Types::TYPE_GB_VAT );
 
 	/**
@@ -287,7 +287,8 @@ class Tax_Id_Reader {
 	}
 
 	/**
-	 * Whether a meta key is known to hold numbers of this type.
+	 * Whether WCPOS may have written a number of this type to a meta key. A key without
+	 * a type of its own is shared by every type that has no key of its own.
 	 *
 	 * @param string $type     Tax ID type.
 	 * @param string $meta_key Order-style meta key.
@@ -295,12 +296,13 @@ class Tax_Id_Reader {
 	 * @return bool
 	 */
 	private static function type_fits_key( string $type, string $meta_key ): bool {
-		$handler = self::ORDER_FALLBACK_KEYS[ $meta_key ] ?? '';
-		if ( self::HANDLER_AELIA_EU_VAT === $handler || self::HANDLER_GENERIC_VAT === $handler ) {
-			return \in_array( $type, self::VAT_TYPES, true );
+		$handler = self::ORDER_FALLBACK_KEYS[ $meta_key ] ?? self::HANDLER_GENERIC_VAT;
+		if ( self::HANDLER_AELIA_EU_VAT !== $handler && self::HANDLER_GENERIC_VAT !== $handler ) {
+			return $type === $handler;
 		}
 
-		return $type === $handler;
+		// `other` has a key in the table, but the default write map sends it to the shared VAT key.
+		return Tax_Id_Types::TYPE_OTHER === $type || ! \in_array( $type, self::ORDER_FALLBACK_KEYS, true );
 	}
 
 	/**

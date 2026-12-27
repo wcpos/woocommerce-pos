@@ -9,6 +9,7 @@ namespace WCPOS\WooCommercePOS\Tests\Services;
 
 use WC_REST_Unit_Test_Case;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Reader;
+use WCPOS\WooCommercePOS\Services\Tax_Id_Settings;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Types;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Writer;
 
@@ -25,6 +26,12 @@ class Test_Tax_Id_Foreign_Value extends WC_REST_Unit_Test_Case {
 	private const OURS    = 'DE111111111';
 	private const FOREIGN = 'DE888888888';
 	private const NEWER   = 'FR22222222222';
+
+	/** A number the default write map sends to the same key as a VAT number. */
+	private const OTHER = array(
+		'type'  => Tax_Id_Types::TYPE_OTHER,
+		'value' => '12345',
+	);
 
 	private const WRITE_MAP = array(
 		Tax_Id_Types::TYPE_EU_VAT => '_billing_vat_number',
@@ -451,6 +458,122 @@ class Test_Tax_Id_Foreign_Value extends WC_REST_Unit_Test_Case {
 		$this->assertSame( array(), $plan['left'] );
 		$this->assertSame( self::OURS, $this->raw( $record, $id, '_billing_vat_number' ) );
 		$this->assertSame( array( self::OURS ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * The till deletes the changed number and sends only the other one, which stays in the list.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_write_without_the_changed_number_keeps_the_other_sent_entry( string $record ): void {
+		// Arrange.
+		$map = Tax_Id_Settings::default_write_map();
+		$id  = $this->create_record( $record );
+		$this->write( $record, $id, array( $this->vat( self::OURS ), self::OTHER ), $map );
+		$this->set_raw( $record, $id, '_billing_vat_number', self::FOREIGN );
+
+		// Act.
+		$plan = $this->write( $record, $id, array( self::OTHER ), $map );
+
+		// Assert.
+		$this->assertSame( array( '_billing_vat_number' => self::FOREIGN ), $plan['left'] );
+		$this->assertSame( self::FOREIGN, $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->assertSame( array( self::FOREIGN, '12345' ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * The order of the till's list does not decide which number is dropped.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_write_in_another_order_keeps_the_other_sent_entry( string $record ): void {
+		// Arrange.
+		$map = Tax_Id_Settings::default_write_map();
+		$id  = $this->create_record( $record );
+		$this->write( $record, $id, array( $this->vat( self::OURS ), self::OTHER ), $map );
+		$this->set_raw( $record, $id, '_billing_vat_number', self::FOREIGN );
+
+		// Act.
+		$plan = $this->write( $record, $id, array( self::OTHER, $this->vat( self::OURS ) ), $map );
+
+		// Assert.
+		$this->assertSame( array( '_billing_vat_number' => self::FOREIGN ), $plan['left'] );
+		$this->assertSame( self::FOREIGN, $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->assertSame( array( self::FOREIGN, '12345' ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * A first write of two numbers to the merchant's own key loses neither the second one nor the one already there.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_first_write_to_the_merchants_own_key_keeps_both_sent_entries( string $record ): void {
+		// Arrange.
+		$map = array(
+			Tax_Id_Types::TYPE_EU_VAT => '_my_vat_field',
+			Tax_Id_Types::TYPE_GB_VAT => '_my_vat_field',
+		);
+		$gb  = array(
+			'type'    => Tax_Id_Types::TYPE_GB_VAT,
+			'value'   => 'GB222222222',
+			'country' => 'GB',
+		);
+		$id  = $this->create_record( $record );
+		$this->set_raw( $record, $id, '_my_vat_field', self::FOREIGN );
+
+		// Act.
+		$first       = $this->write( $record, $id, array( $this->vat( self::OURS ), $gb ), $map );
+		$raw_first   = $this->raw( $record, $id, '_my_vat_field' );
+		$shown_first = $this->read_list( $record, $id );
+		$second      = $this->write( $record, $id, $shown_first, $map );
+
+		// Assert.
+		$this->assertSame( array( '_my_vat_field' => self::FOREIGN ), $first['left'] );
+		$this->assertSame( self::FOREIGN, $raw_first );
+		$this->assertSame( array( self::FOREIGN, 'GB222222222' ), array_column( $shown_first, 'value' ) );
+		$this->assertSame( array(), $second['left'] );
+		$this->assertSame( self::FOREIGN, $this->raw( $record, $id, '_my_vat_field' ) );
+		$this->assertSame( array( self::FOREIGN, 'GB222222222' ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * The changed number takes the place of the entry WCPOS wrote to the key, here the ABN.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_read_changed_number_replaces_the_entry_written_to_the_key( string $record ): void {
+		// Arrange.
+		$map  = Tax_Id_Settings::default_write_map();
+		$list = array(
+			array(
+				'type'  => Tax_Id_Types::TYPE_AU_ABN,
+				'value' => '51824753556',
+			),
+			$this->vat( self::OURS ),
+		);
+		$id   = $this->create_record( $record );
+		$this->write( $record, $id, $list, $map );
+		$this->assertSame( '51824753556', $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->set_raw( $record, $id, '_billing_vat_number', '53004085616' );
+
+		// Act.
+		$shown = $this->read_list( $record, $id );
+		$plan  = $this->write( $record, $id, $list, $map );
+
+		// Assert.
+		$this->assertSame( array( '53004085616', self::OURS ), array_column( $shown, 'value' ) );
+		$this->assertSame( array( Tax_Id_Types::TYPE_AU_ABN, Tax_Id_Types::TYPE_EU_VAT ), array_column( $shown, 'type' ) );
+		$this->assertSame( array( '_billing_vat_number' => '53004085616' ), $plan['left'] );
+		$this->assertSame( '53004085616', $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->assertSame( array( '53004085616', self::OURS ), $this->read_values( $record, $id ) );
 	}
 
 	/**

@@ -249,9 +249,16 @@ class Tax_Id_Writer {
 			}
 		}
 
-		foreach ( array_keys( $left ) as $meta_key ) {
+		// Drop the number the till sent for a changed key. A number that only shared the key stays in the list.
+		foreach ( array_intersect_key( $changed, $left ) as $meta_key => $change ) {
+			$others = array();
+			foreach ( $stored as $index => $entry ) {
+				if ( $index !== $change['entry'] ) {
+					$others[] = $entry['type'] . '|' . $entry['value'];
+				}
+			}
 			foreach ( $incoming as $index => $entry ) {
-				if ( ( $map[ $entry['type'] ] ?? '' ) === $meta_key ) {
+				if ( ( $map[ $entry['type'] ] ?? '' ) === $meta_key && ! \in_array( $entry['type'] . '|' . $sent[ $index ]['value'], $others, true ) ) {
 					unset( $incoming[ $index ] );
 					break;
 				}
