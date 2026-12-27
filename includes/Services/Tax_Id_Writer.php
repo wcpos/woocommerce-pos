@@ -13,6 +13,8 @@
  *   - Ownership tracking: meta keys WCPOS wrote on this object are recorded in
  *     `_wcpos_tax_ids_owned_keys`. Used to safely strip on uninstall without
  *     touching keys owned by other plugins.
+ *   - A key whose number WCPOS did not write is never updated or deleted. It
+ *     is named in the plan's `left` element and in the log.
  *   - Verification metadata: when present, mirrored into the
  *     `_wcpos_tax_ids_verified` sidecar.
  *
@@ -25,6 +27,7 @@
 namespace WCPOS\WooCommercePOS\Services;
 
 use WC_Abstract_Order;
+use WCPOS\WooCommercePOS\Logger;
 
 /**
  * Tax_Id_Writer class.
@@ -187,34 +190,185 @@ class Tax_Id_Writer {
 	}
 
 	/**
+	 * Decide what a write changes, leaving every key whose number WCPOS did not write.
+	 *
+	 * @param array<int,mixed>          $tax_ids     Raw TaxId[] input.
+	 * @param null|array<string,string> $write_map   Caller-supplied map, if any.
+	 * @param mixed                     $raw_stored  Stored `_wcpos_tax_ids` value.
+	 * @param mixed                     $raw_owned   Stored `_wcpos_tax_ids_owned_keys` value.
+	 * @param callable                  $read        Reads the value a write to an order-style key would replace.
+	 * @param null|callable             $read_shadow Customers only: reads the underscored variant of the key.
+	 *
+	 * @return array{plan:array{updates:array<string,mixed>,owned:array<int,string>,verified:array<int,array<string,mixed>>,left:array<string,string>},list:null|array<int,array<string,mixed>>,clear:array<int,string>}
+	 *         list: the list to store, null to delete it. clear: owned keys to delete.
+	 */
+	private static function plan_write( array $tax_ids, $write_map, $raw_stored, $raw_owned, callable $read, $read_shadow = null ): array {
+		$incoming = self::normalize_input( $tax_ids );
+		$map      = self::resolve_write_map( $incoming, $write_map );
+		$sent     = self::canonicalize_for_storage( $incoming );
+		$stored   = Tax_Id_Reader::parse_canonical( $raw_stored );
+		$owned    = array_filter(
+			(array) $raw_owned,
+			static function ( $meta_key ) {
+				return \is_string( $meta_key ) && '' !== $meta_key;
+			}
+		);
+
+		if ( null !== $read_shadow ) {
+			// Both spellings are one customer field, so keep the owned one. Only the exact `_eu_vat_data` holds Aelia's array, so never change to or from it.
+			foreach ( array_diff( $map, $owned, array( '_eu_vat_data' ) ) as $type => $mapped_key ) {
+				foreach ( array_diff( $owned, array( '_eu_vat_data' ) ) as $meta_key ) {
+					if ( ltrim( $meta_key, '_' ) === ltrim( $mapped_key, '_' ) ) {
+						$map[ $type ] = $meta_key;
+					}
+				}
+			}
+		}
+
+		$current = array();
+		$changed = array();
+		if ( null !== $stored ) {
+			foreach ( $owned as $meta_key ) {
+				$current[ $meta_key ] = $read( $meta_key );
+				if ( '' === $current[ $meta_key ] && null !== $read_shadow ) {
+					$current[ $meta_key ] = $read_shadow( $meta_key );
+				}
+			}
+			$changed = Tax_Id_Reader::changed_keys( $stored, $current );
+		}
+
+		$left    = array();
+		$records = array();
+		foreach ( $changed as $meta_key => $change ) {
+			if ( array() === Tax_Id_Reader::changed_keys( $sent, array( $meta_key => $current[ $meta_key ] ) ) ) {
+				continue; // The till sent this number back, so the key counts as ours from now on.
+			}
+			$left[ $meta_key ] = $change['number'];
+			if ( null !== $change['entry'] ) {
+				$records[ $change['entry'] ] = $stored[ $change['entry'] ];
+			}
+		}
+
+		// The till never saw what a key outside the reader's list held before the first write to it.
+		$known = array_merge( $stored ?? array(), $sent );
+		foreach ( array_keys( self::build_updates( $incoming, $map )['updates'] ) as $meta_key ) {
+			// The reader looks up customer meta without the underscore, so there both spellings are the same key. It never shows a plain number in `eu_vat_data`.
+			$reader_key = null === $read_shadow || 'eu_vat_data' === $meta_key ? $meta_key : '_' . ltrim( $meta_key, '_' );
+			if ( \in_array( $meta_key, $owned, true ) || isset( Tax_Id_Reader::ORDER_FALLBACK_KEYS[ $reader_key ] ) ) {
+				continue;
+			}
+			foreach ( Tax_Id_Reader::changed_keys( $known, array( $meta_key => $read( $meta_key ) ) ) as $change ) {
+				$left[ $meta_key ] = $change['number'];
+			}
+		}
+
+		// Drop the number the till sent for a changed key, the stale one if it is there. A number that only shared the key stays.
+		foreach ( array_intersect_key( $changed, $left ) as $meta_key => $change ) {
+			$others = array();
+			$record = null === $change['entry'] ? '' : $stored[ $change['entry'] ]['type'] . '|' . $stored[ $change['entry'] ]['value'];
+			$drop   = null;
+			foreach ( $stored as $index => $entry ) {
+				if ( $index !== $change['entry'] ) {
+					$others[] = $entry['type'] . '|' . $entry['value'];
+				}
+			}
+			foreach ( $incoming as $index => $entry ) {
+				$number = $entry['type'] . '|' . $sent[ $index ]['value'];
+				if ( ( $map[ $entry['type'] ] ?? '' ) === $meta_key && ( $number === $record || ( null === $drop && ! \in_array( $number, $others, true ) ) ) ) {
+					$drop = $index;
+				}
+			}
+			if ( null !== $drop ) {
+				unset( $incoming[ $drop ] );
+			}
+		}
+
+		$untouched       = $changed + $left;
+		$plan            = self::build_updates( $incoming, $map );
+		$plan['updates'] = array_diff_key( $plan['updates'], $untouched );
+		$plan['owned']   = array_values( array_unique( array_merge( $plan['owned'], array_keys( $untouched ) ) ) );
+
+		// Keep what WCPOS wrote to a changed key on record, so the same stale list gets the same answer again.
+		krsort( $records );
+		$list = self::canonicalize_for_storage( $incoming );
+		foreach ( $records as $record ) {
+			$same = array_filter(
+				$list,
+				static function ( $entry ) use ( $record ) {
+					return $entry['type'] === $record['type'] && $entry['value'] === $record['value'];
+				}
+			);
+			if ( array() === $same ) {
+				array_unshift( $list, $record );
+			}
+		}
+
+		$clear = array_values( array_diff( $owned, $plan['owned'] ) );
+		if ( null !== $stored && null !== $read_shadow ) {
+			foreach ( $clear as $meta_key ) {
+				foreach ( Tax_Id_Reader::changed_keys( $stored, array( $meta_key => $read_shadow( $meta_key ) ) ) as $change ) {
+					$left[ $meta_key ] = $change['number'];
+				}
+			}
+		}
+		$plan['left'] = $left;
+
+		return array(
+			'plan'  => $plan,
+			// An empty list is stored too while a key is left, or the next write could not tell that it changed.
+			'list'  => array() === $list && array() === $untouched ? null : $list,
+			'clear' => $clear,
+		);
+	}
+
+	/**
+	 * Log each key that was left as another plugin saved it. The number is never logged.
+	 *
+	 * @param string               $record Either `order` or `customer`.
+	 * @param int                  $id     Record ID.
+	 * @param array<string,string> $left   Order-style meta key => number left in place.
+	 */
+	private static function log_left( string $record, int $id, array $left ): void {
+		foreach ( array_keys( $left ) as $meta_key ) {
+			Logger::warning(
+				sprintf( 'WCPOS %s #%d: the tax ID in %s was saved by another plugin, so it was left as it is.', $record, $id, $meta_key ),
+				array( $record . '_id' => $id )
+			);
+		}
+	}
+
+	/**
 	 * Persist the given TaxId[] list onto a WooCommerce order.
 	 *
 	 * @param WC_Abstract_Order         $order     Order.
 	 * @param array<int,mixed>          $tax_ids   Raw TaxId[] input.
 	 * @param null|array<string,string> $write_map Optional override; defaults to detector.
 	 *
-	 * @return array{updates:array<string,mixed>,owned:array<int,string>,verified:array<int,array<string,mixed>>}
+	 * @return array{updates:array<string,mixed>,owned:array<int,string>,verified:array<int,array<string,mixed>>,left:array<string,string>}
 	 */
 	public function write_for_order( WC_Abstract_Order $order, array $tax_ids, $write_map = null ): array {
-		$normalized = self::normalize_input( $tax_ids );
-		$map        = self::resolve_write_map( $normalized, $write_map );
-		$canonical  = self::canonicalize_for_storage( $normalized );
-
-		$plan = self::build_updates( $normalized, $map );
+		$write = self::plan_write(
+			$tax_ids,
+			$write_map,
+			$order->get_meta( Tax_Id_Reader::CANONICAL_META_KEY, true ),
+			$order->get_meta( self::OWNED_KEYS_META_KEY, true ),
+			static function ( string $meta_key ) use ( $order ) {
+				return $order->get_meta( $meta_key, true );
+			}
+		);
+		$plan  = $write['plan'];
 
 		// Wipe stale keys we previously owned but no longer need.
-		$previous_owned = (array) $order->get_meta( self::OWNED_KEYS_META_KEY, true );
-		$to_clear       = array_diff( $previous_owned, $plan['owned'] );
-		foreach ( $to_clear as $stale_key ) {
-			$order->delete_meta_data( (string) $stale_key );
+		foreach ( $write['clear'] as $stale_key ) {
+			$order->delete_meta_data( $stale_key );
 		}
 
 		foreach ( $plan['updates'] as $meta_key => $meta_value ) {
 			$order->update_meta_data( (string) $meta_key, $meta_value );
 		}
 
-		if ( ! empty( $canonical ) ) {
-			$order->update_meta_data( Tax_Id_Reader::CANONICAL_META_KEY, wp_json_encode( array_values( $canonical ) ) );
+		if ( null !== $write['list'] ) {
+			$order->update_meta_data( Tax_Id_Reader::CANONICAL_META_KEY, wp_json_encode( $write['list'] ) );
 		} else {
 			$order->delete_meta_data( Tax_Id_Reader::CANONICAL_META_KEY );
 		}
@@ -251,6 +405,8 @@ class Tax_Id_Writer {
 			$meta->apply_changes();
 		}
 
+		self::log_left( 'order', $order->get_id(), $plan['left'] );
+
 		return $plan;
 	}
 
@@ -264,7 +420,7 @@ class Tax_Id_Writer {
 	 * @param array<int,mixed>          $tax_ids   Raw TaxId[] input.
 	 * @param null|array<string,string> $write_map Optional override.
 	 *
-	 * @return array{updates:array<string,mixed>,owned:array<int,string>,verified:array<int,array<string,mixed>>}
+	 * @return array{updates:array<string,mixed>,owned:array<int,string>,verified:array<int,array<string,mixed>>,left:array<string,string>}
 	 */
 	public function write_for_user( int $user_id, array $tax_ids, $write_map = null ): array {
 		if ( $user_id <= 0 ) {
@@ -272,23 +428,31 @@ class Tax_Id_Writer {
 				'updates'  => array(),
 				'owned'    => array(),
 				'verified' => array(),
+				'left'     => array(),
 			);
 		}
 
-		$normalized = self::normalize_input( $tax_ids );
-		$map        = self::resolve_write_map( $normalized, $write_map );
-		$canonical  = self::canonicalize_for_storage( $normalized );
-
-		$plan = self::build_updates( $normalized, $map );
+		$write = self::plan_write(
+			$tax_ids,
+			$write_map,
+			get_user_meta( $user_id, Tax_Id_Reader::CANONICAL_META_KEY, true ),
+			get_user_meta( $user_id, self::OWNED_KEYS_META_KEY, true ),
+			static function ( string $meta_key ) use ( $user_id ) {
+				return get_user_meta( $user_id, ltrim( $meta_key, '_' ), true );
+			},
+			static function ( string $meta_key ) use ( $user_id ) {
+				return get_user_meta( $user_id, $meta_key, true );
+			}
+		);
+		$plan  = $write['plan'];
 
 		// Wipe stale keys we previously owned but no longer need (user meta variant).
-		$previous_owned = (array) get_user_meta( $user_id, self::OWNED_KEYS_META_KEY, true );
-		$to_clear       = array_diff( $previous_owned, $plan['owned'] );
-		foreach ( $to_clear as $stale_key ) {
-			$user_key = ltrim( (string) $stale_key, '_' );
-			delete_user_meta( $user_id, $user_key );
-			// Some plugins keep an underscore-prefixed shadow; clear it too.
-			delete_user_meta( $user_id, (string) $stale_key );
+		foreach ( $write['clear'] as $stale_key ) {
+			delete_user_meta( $user_id, ltrim( $stale_key, '_' ) );
+			// Some plugins keep an underscore-prefixed shadow; clear it too, unless it holds their own number.
+			if ( ! isset( $plan['left'][ $stale_key ] ) ) {
+				delete_user_meta( $user_id, $stale_key );
+			}
 		}
 
 		foreach ( $plan['updates'] as $meta_key => $meta_value ) {
@@ -297,8 +461,8 @@ class Tax_Id_Writer {
 			update_user_meta( $user_id, $user_key, wp_slash( $meta_value ) );
 		}
 
-		if ( ! empty( $canonical ) ) {
-			update_user_meta( $user_id, Tax_Id_Reader::CANONICAL_META_KEY, wp_slash( wp_json_encode( array_values( $canonical ) ) ) );
+		if ( null !== $write['list'] ) {
+			update_user_meta( $user_id, Tax_Id_Reader::CANONICAL_META_KEY, wp_slash( wp_json_encode( $write['list'] ) ) );
 		} else {
 			delete_user_meta( $user_id, Tax_Id_Reader::CANONICAL_META_KEY );
 		}
@@ -315,6 +479,8 @@ class Tax_Id_Writer {
 			delete_user_meta( $user_id, self::VERIFIED_META_KEY );
 		}
 
+		self::log_left( 'customer', $user_id, $plan['left'] );
+
 		return $plan;
 	}
 
@@ -326,7 +492,7 @@ class Tax_Id_Writer {
 	 * @param WC_Abstract_Order $order   Order being created.
 	 * @param int               $user_id Customer ID.
 	 *
-	 * @return array{updates:array<string,mixed>,owned:array<int,string>,verified:array<int,array<string,mixed>>}
+	 * @return array{updates:array<string,mixed>,owned:array<int,string>,verified:array<int,array<string,mixed>>,left:array<string,string>}
 	 */
 	public function snapshot_from_user_to_order( WC_Abstract_Order $order, int $user_id ): array {
 		if ( $user_id <= 0 ) {
@@ -334,6 +500,7 @@ class Tax_Id_Writer {
 				'updates'  => array(),
 				'owned'    => array(),
 				'verified' => array(),
+				'left'     => array(),
 			);
 		}
 
@@ -344,6 +511,7 @@ class Tax_Id_Writer {
 				'updates'  => array(),
 				'owned'    => array(),
 				'verified' => array(),
+				'left'     => array(),
 			);
 		}
 
