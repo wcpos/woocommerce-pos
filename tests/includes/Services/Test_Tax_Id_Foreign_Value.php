@@ -713,6 +713,62 @@ class Test_Tax_Id_Foreign_Value extends WC_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * The reader never shows a plain number in `eu_vat_data`, so the first write leaves it.
+	 */
+	public function test_first_write_to_a_customer_key_named_eu_vat_data_leaves_a_plain_number(): void {
+		// Arrange.
+		$id = $this->create_record( 'customer' );
+		update_user_meta( $id, 'eu_vat_data', self::FOREIGN );
+		$this->assertSame( array(), $this->read_values( 'customer', $id ) );
+
+		// Act.
+		$plan = $this->write( 'customer', $id, array( $this->vat( self::OURS ) ), array( Tax_Id_Types::TYPE_EU_VAT => 'eu_vat_data' ) );
+
+		// Assert.
+		$this->assertSame( array( 'eu_vat_data' => self::FOREIGN ), $plan['left'] );
+		$this->assertSame( self::FOREIGN, get_user_meta( $id, 'eu_vat_data', true ) );
+	}
+
+	/**
+	 * After the setting changes from Aelia's key to `eu_vat_data`, the number is stored as plain text.
+	 */
+	public function test_write_customer_key_changed_from_the_aelia_key_stores_a_string(): void {
+		// Arrange.
+		$id = $this->create_record( 'customer' );
+		$this->write( 'customer', $id, array( $this->vat( self::OURS ) ), array( Tax_Id_Types::TYPE_EU_VAT => '_eu_vat_data' ) );
+
+		// Act.
+		$plan = $this->write( 'customer', $id, array( $this->vat( self::NEWER ) ), array( Tax_Id_Types::TYPE_EU_VAT => 'eu_vat_data' ) );
+
+		// Assert.
+		$this->assertSame( array(), $plan['left'] );
+		$this->assertSame( self::NEWER, get_user_meta( $id, 'eu_vat_data', true ) );
+	}
+
+	/**
+	 * An Aelia array whose country is an array still shows its number. PHPUnit fails on the conversion warning.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_read_aelia_country_that_is_an_array_shows_the_number( string $record ): void {
+		// Arrange.
+		$id      = $this->create_record( $record );
+		$foreign = array(
+			'vat_number' => self::FOREIGN,
+			'country'    => array( 'DE' ),
+		);
+		$this->set_raw( $record, $id, '_eu_vat_data', $foreign );
+
+		// Act.
+		$values = $this->read_values( $record, $id );
+
+		// Assert.
+		$this->assertSame( array( self::FOREIGN ), $values );
+	}
+
+	/**
 	 * A record whose VAT number WCPOS wrote and another plugin then changed.
 	 *
 	 * @param string $record Record type.

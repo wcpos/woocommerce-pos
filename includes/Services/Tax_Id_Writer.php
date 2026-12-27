@@ -215,9 +215,9 @@ class Tax_Id_Writer {
 		);
 
 		if ( null !== $read_shadow ) {
-			// Both spellings are one customer field, so keep the owned one. Only the exact `_eu_vat_data` gets Aelia's array.
+			// Both spellings are one customer field, so keep the owned one. Only the exact `_eu_vat_data` holds Aelia's array, so never change to or from it.
 			foreach ( array_diff( $map, $owned, array( '_eu_vat_data' ) ) as $type => $mapped_key ) {
-				foreach ( $owned as $meta_key ) {
+				foreach ( array_diff( $owned, array( '_eu_vat_data' ) ) as $meta_key ) {
 					if ( ltrim( $meta_key, '_' ) === ltrim( $mapped_key, '_' ) ) {
 						$map[ $type ] = $meta_key;
 					}
@@ -252,8 +252,8 @@ class Tax_Id_Writer {
 		// The till never saw what a key outside the reader's list held before the first write to it.
 		$known = array_merge( $stored ?? array(), $sent );
 		foreach ( array_keys( self::build_updates( $incoming, $map )['updates'] ) as $meta_key ) {
-			// The reader looks up customer meta without the underscore, so there both spellings are the same key.
-			$reader_key = null === $read_shadow ? $meta_key : '_' . ltrim( $meta_key, '_' );
+			// The reader looks up customer meta without the underscore, so there both spellings are the same key. It never shows a plain number in `eu_vat_data`.
+			$reader_key = null === $read_shadow || 'eu_vat_data' === $meta_key ? $meta_key : '_' . ltrim( $meta_key, '_' );
 			if ( \in_array( $meta_key, $owned, true ) || isset( Tax_Id_Reader::ORDER_FALLBACK_KEYS[ $reader_key ] ) ) {
 				continue;
 			}

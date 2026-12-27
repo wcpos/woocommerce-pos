@@ -445,7 +445,7 @@ class Tax_Id_Reader {
 			return null;
 		}
 
-		$country = isset( $raw['country'] ) ? strtoupper( (string) $raw['country'] ) : null;
+		$country = isset( $raw['country'] ) && is_scalar( $raw['country'] ) ? strtoupper( (string) $raw['country'] ) : null;
 		$type    = ( null !== $country && 'GB' === $country ) ? Tax_Id_Types::TYPE_GB_VAT : Tax_Id_Types::TYPE_EU_VAT;
 
 		$tax_id = self::build_tax_id( $type, $value );
