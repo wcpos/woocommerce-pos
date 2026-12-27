@@ -72,7 +72,8 @@ class Test_Sync_Journal_Attribute_Changes extends Sync_Store_Test_Case {
 	public function tearDown(): void {
 		Sync_Journal::reset_request_state();
 		$this->remove_observer_callbacks( array( $this->journal ) );
-		foreach ( get_taxonomies() as $taxonomy ) {
+		// By key: WooCommerce before 11.4 registers a renamed attribute as an alias that keeps its old name.
+		foreach ( array_keys( $GLOBALS['wp_taxonomies'] ) as $taxonomy ) {
 			if ( 0 === strpos( $taxonomy, 'pa_fit' ) ) {
 				unregister_taxonomy( $taxonomy );
 				unset( $GLOBALS['wc_product_attributes'][ $taxonomy ] );
