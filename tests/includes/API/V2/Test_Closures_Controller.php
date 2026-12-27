@@ -1126,6 +1126,124 @@ class Test_Closures_Controller extends WCPOS_REST_Unit_Test_Case {
 		$this->assertNull( ( new Closure_Store() )->get( $body['id'] ) );
 	}
 
+	/** Open a second session on a busy register: refused, and saved as joined to the open one.
+	 *
+	 * @param array $open Session on the register.
+	 */
+	private function join( array $open ): array {
+		$store = new Register_Session_Store();
+		$id = wp_generate_uuid4();
+		$error = $store->create(
+			array(
+				'id' => $id,
+				'register_id' => $open['register_id'],
+				'store_id' => $open['store_id'],
+				'opened_at_gmt' => '2026-09-11 08:30:00',
+				'opened_by' => get_current_user_id(),
+				'expected_float' => null,
+				'counted_float' => '50',
+			)
+		);
+		$this->assertWPError( $error );
+		$this->assertSame( 'wcpos_session_already_open', $error->get_error_code() );
+		$row = $store->get( $id );
+		$this->assertSame( $open['id'], $row['joined_session_id'] );
+		return $row;
+	}
+
+	/** Every state the joined drawer can be in when the refused till sends its closure. */
+	public static function provide_drawer_states(): array {
+		return array(
+			'open' => array( 'open' ),
+			'counting' => array( 'counting' ),
+			'closed' => array( 'closed' ),
+			'gone' => array( 'gone' ),
+		);
+	}
+
+	/** A joined session never gets a closure of its own.
+	 *
+	 * @dataProvider provide_drawer_states
+	 * @param string $state State of the session on the register.
+	 */
+	public function test_closure_create_for_a_joined_session_is_refused_in_every_drawer_state( string $state ): void {
+		global $wpdb;
+		$sessions = new Register_Session_Store();
+		$store = new Closure_Store();
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		if ( 'gone' === $state ) {
+			$wpdb->delete( $sessions->table_name(), array( 'id' => $open['id'] ) );
+		} elseif ( 'open' !== $state ) {
+			$counting = array(
+				'status' => 'counting',
+				'counting_started_at_gmt' => '2026-09-11 11:00:00',
+			);
+			$open = $sessions->transition( $open, $counting );
+			if ( 'closed' === $state ) {
+				$this->assertSame( 201, $this->post( 'closures', $this->body( $open ) )->get_status() );
+			}
+		}
+		$this->assertSame( 'gone' === $state ? null : $state, $sessions->get( $open['id'] )['status'] ?? null );
+		$before = $store->list( array( 'register_id' => $open['register_id'] ) );
+		$this->assertSame( 'closed' === $state ? array( $open['id'] ) : array(), array_column( $before, 'session_id' ) );
+
+		$body = $this->body( $joined );
+		$response = $this->post( 'closures', $body );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'wcpos_closure_session_invalid', $response->get_data()['code'] );
+		$this->assertNull( $store->get( $body['id'] ) );
+		$this->assertSame( $before, $store->list( array( 'register_id' => $open['register_id'] ) ) );
+		$this->assertSame( $joined, $sessions->get( $joined['id'] ) );
+	}
+
+	/** The till used number 1 for the joined session's closure, so the drawer's own closure is number 2. */
+	public function test_closure_two_is_accepted_when_the_joined_sessions_number_one_never_arrived(): void {
+		$open = $this->closure_session( null, 'open' );
+		$this->closure_ledger( $this->join( $open ) );
+		$counting = array(
+			'status' => 'counting',
+			'counting_started_at_gmt' => '2026-09-11 11:00:00',
+		);
+		$open = ( new Register_Session_Store() )->transition( $open, $counting );
+		$tenders = array(
+			'cash' => '150.0000',
+			'card' => '30.0000',
+		);
+		$totals = array(
+			'period_sales_total' => '80.0000',
+			'period_refunds_total' => '0.0000',
+			'perpetual_sales_total' => '80.0000',
+			'perpetual_refunds_total' => '0.0000',
+		);
+		$sent = $totals + array_fill_keys( array( 'till_expected', 'counted' ), $tenders );
+		$response = $this->post( 'closures', array_merge( $this->body( $open, 2 ), $sent ) );
+		$this->assertSame( 201, $response->get_status() );
+		$row = $response->get_data();
+		$this->assertSame( 2, $row['number'] );
+		$this->assertNull( $row['printed_number'] );
+		$this->assertSame( $tenders, $row['expected'] );
+		foreach ( $totals as $key => $total ) {
+			$this->assertSame( $total, $row[ $key ], $key );
+		}
+		$this->assertNull( $row['findings'] );
+
+		$store = new Closure_Store();
+		$this->assertSame( array( $row['id'] ), array_column( $store->list( array( 'register_id' => $open['register_id'] ) ), 'id' ) );
+		$health = array(
+			'closure_gaps' => array(
+				array(
+					'after' => 0,
+					'before' => 2,
+					'missing' => 1,
+				),
+			),
+			'closure_conflicts' => array(),
+			'closure_total_mismatches' => array(),
+		);
+		$this->assertSame( $health, $store->health( $open['register_id'] ) );
+	}
+
 	/** Creation uses one authorization decision for the session and returned row. */
 	public function test_closure_create_resolves_store_reach_once(): void {
 		$body = $this->body( $this->closure_session() );

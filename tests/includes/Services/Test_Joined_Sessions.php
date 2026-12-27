@@ -545,6 +545,47 @@ class Test_Joined_Sessions extends WCPOS_REST_Unit_Test_Case {
 		$this->assertSame( array(), $records );
 	}
 
+	/** What can happen to the drawer a joined session belongs to before its closure arrives. */
+	public static function provide_drawer_counting_or_gone(): array {
+		return array(
+			'counting' => array( 'counting' ),
+			'gone' => array( 'gone' ),
+		);
+	}
+
+	/** The refusal does not depend on the state of the session that was joined.
+	 *
+	 * @dataProvider provide_drawer_counting_or_gone
+	 * @param string $state State of the session on the register.
+	 */
+	public function test_closure_for_a_joined_session_is_refused_with_its_drawer_counting_or_gone( string $state ): void {
+		global $wpdb;
+		$sessions = new Register_Session_Store();
+		$open = $this->closure_session( null, 'open' );
+		$joined = $this->join( $open );
+		if ( 'gone' === $state ) {
+			$wpdb->delete( $sessions->table_name(), array( 'id' => $open['id'] ) );
+			$this->assertNull( $sessions->get( $open['id'] ) );
+		} else {
+			$counting = array(
+				'status' => 'counting',
+				'counting_started_at_gmt' => '2026-09-11 11:00:00',
+			);
+			$sessions->transition( $open, $counting );
+			$this->assertSame( 'counting', $sessions->get( $open['id'] )['status'] );
+		}
+
+		$store = new Closure_Store();
+		$fields = $this->closure_fields( $joined );
+		$error = $store->create( $fields );
+		$this->assertWPError( $error );
+		$this->assertSame( 'wcpos_closure_session_invalid', $error->get_error_code() );
+		$this->assertSame( 409, $error->get_error_data()['status'] );
+		$this->assertNull( $store->get( $fields['id'] ) );
+		$this->assertSame( array(), $store->list( array( 'register_id' => $open['register_id'] ) ) );
+		$this->assertSame( $joined, $sessions->get( $joined['id'] ) );
+	}
+
 	/** Occupy the target after carry's preflight so the opening itself is refused. */
 	public function test_carry_to_a_busy_register_saves_no_joined_session(): void {
 		$source = $this->closure_session( null, 'open' );
