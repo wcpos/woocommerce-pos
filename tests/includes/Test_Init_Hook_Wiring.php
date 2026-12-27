@@ -34,7 +34,7 @@ use WC_Unit_Test_Case;
 class Test_Init_Hook_Wiring extends WC_Unit_Test_Case {
 	/**
 	 * Every hook name the constructor registers ONLY when the sync schema latch
-	 * is set. Derived from `Sync_Journal::register_hooks()` (33 names, `shutdown`
+	 * is set. Derived from `Sync_Journal::register_hooks()` (36 names, `shutdown`
 	 * included), `Integrity_Digest::register_hooks()` (22, all a subset of the journal's),
 	 * `Visibility_Observer::register_hooks()` (9: four per watched option plus the
 	 * shared generic `delete_option`),
@@ -74,6 +74,7 @@ class Test_Init_Hook_Wiring extends WC_Unit_Test_Case {
 		'updated_term_meta',
 		'user_register',
 		'wcpos_sync_journal_purge',
+		'woocommerce_attribute_updated',
 		'woocommerce_before_trash_order',
 		'woocommerce_created_customer',
 		'woocommerce_new_coupon',

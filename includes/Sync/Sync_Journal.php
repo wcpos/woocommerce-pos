@@ -46,6 +46,19 @@ final class Sync_Journal {
 	 */
 	private static ?Request_Write_Queue $pending_updates = null;
 
+	/** Most post ids one INSERT ... SELECT names. */
+	private const ATTRIBUTE_FLUSH_CHUNK = 5000;
+
+	/**
+	 * Attribute changes owed a journal row, by blog id and kind, values as keys:
+	 * `reordered` and `renamed` term ids, `taxonomies` edited, `products` that had
+	 * a deleted term. One drag moves many terms of the same products, so the rows
+	 * are written once at the end of the request.
+	 *
+	 * @var array<int, array<string, array<int|string, true>>>
+	 */
+	private static array $pending_attribute_changes = array();
+
 	/**
 	 * Option-name prefix for the per-object-type lossy-prune watermarks.
 	 *
@@ -215,6 +228,17 @@ final class Sync_Journal {
 	 * @param int[] $ids Product / variation post ids.
 	 */
 	public function append_catalogue_tombstones( array $ids ): bool {
+		return $this->append_catalogue_rows( $ids, true, 'visibility-seed' );
+	}
+
+	/**
+	 * Append one row per product / variation id, in a single statement.
+	 *
+	 * @param int[]  $ids     Product / variation post ids.
+	 * @param bool   $deleted Whether the rows are tombstones. Live rows skip posts the till cannot fetch.
+	 * @param string $origin  Row origin.
+	 */
+	private function append_catalogue_rows( array $ids, bool $deleted, string $origin ): bool {
 		global $wpdb;
 
 		$ids = array_values(
@@ -232,22 +256,30 @@ final class Sync_Journal {
 		}
 
 		$now          = gmdate( 'Y-m-d H:i:s' );
-		$placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		$placeholders = self::placeholders( $ids );
+		$status       = $deleted ? '' : " AND p.post_status NOT IN ('trash','auto-draft')";
 
 		return false !== $wpdb->query(
 			$wpdb->prepare(
 				'INSERT INTO ' . $this->table_name()
 				. ' (object_type, object_id, deleted, revision, modified_gmt, origin, created_gmt)'
 				. " SELECT CASE p.post_type WHEN 'product_variation' THEN 'variation' ELSE 'product' END,"
-				. " p.ID, 1, '', %s, 'visibility-seed', %s"
+				. " p.ID, %d, '', %s, %s, %s"
 				. " FROM {$wpdb->posts} p"
 				. " WHERE p.post_type IN ('product','product_variation') AND p.ID IN ({$placeholders})" // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- %d placeholder list generated from count(); the ids are bound below.
-				. ' ORDER BY p.ID',
+				. $status . ' ORDER BY p.ID',
+				$deleted ? 1 : 0,
 				$now,
+				$origin,
 				$now,
 				...$ids
 			)
 		);
+	}
+
+	/** One prepare() placeholder per value, comma separated. */
+	private static function placeholders( array $values, string $format = '%d' ): string {
+		return implode( ',', array_fill( 0, count( $values ), $format ) );
 	}
 
 	public function register_hooks(): void {
@@ -265,10 +297,11 @@ final class Sync_Journal {
 		add_action( 'woocommerce_tax_rate_deleted', array( $this, 'record_tax_rate_deleted' ), 10, 1 );
 		add_action( 'created_term', array( $this, 'record_term_created' ), 10, 3 );
 		add_action( 'edited_term', array( $this, 'record_term_edited' ), 10, 3 );
-		add_action( 'delete_term', array( $this, 'record_term_deleted' ), 10, 3 );
-		add_action( 'added_term_meta', array( $this, 'record_term_meta_change' ), 10, 2 );
-		add_action( 'updated_term_meta', array( $this, 'record_term_meta_change' ), 10, 2 );
-		add_action( 'deleted_term_meta', array( $this, 'record_term_meta_deleted' ), 10, 2 );
+		add_action( 'delete_term', array( $this, 'record_term_deleted' ), 10, 5 );
+		add_action( 'added_term_meta', array( $this, 'record_term_meta_change' ), 10, 3 );
+		add_action( 'updated_term_meta', array( $this, 'record_term_meta_change' ), 10, 3 );
+		add_action( 'deleted_term_meta', array( $this, 'record_term_meta_deleted' ), 10, 3 );
+		add_action( 'woocommerce_attribute_updated', array( $this, 'record_attribute_updated' ), 10, 2 );
 		add_action( 'user_register', array( $this, 'record_customer_created' ), 10, 1 );
 		add_action( 'woocommerce_created_customer', array( $this, 'record_customer_created_persisted' ), 10, 1 );
 		add_action( 'woocommerce_new_customer', array( $this, 'record_customer_created_persisted' ), 10, 1 );
@@ -287,6 +320,7 @@ final class Sync_Journal {
 		// save those trigger must still find the slot open. Zero accepted args:
 		// do_action( 'shutdown' ) passes an empty string otherwise.
 		add_action( 'shutdown', array( $this, 'flush_pending_order_updates_at_shutdown' ), PHP_INT_MAX, 0 );
+		add_action( 'shutdown', array( $this, 'flush_pending_attribute_changes' ), PHP_INT_MAX, 0 );
 		add_action( 'woocommerce_before_trash_order', array( $this, 'record_order_deleted' ), 10, 1 );
 		add_action( 'woocommerce_before_delete_order', array( $this, 'record_order_deleted' ), 10, 1 );
 		add_action( 'woocommerce_untrash_order', array( $this, 'record_cot_order_untrashed' ), 10, 1 );
@@ -464,11 +498,107 @@ final class Sync_Journal {
 	}
 
 	public function record_term_edited( int $term_id, int $tt_id, string $taxonomy ): void {
+		if ( self::is_attribute_taxonomy( $taxonomy ) ) {
+			self::owe_attribute_change( 'renamed', $term_id );
+		}
 		$this->record_term_change( $term_id, $taxonomy, 'update' );
 	}
 
-	public function record_term_deleted( int $term_id, int $tt_id, string $taxonomy ): void {
+	/** Only `$object_ids` still names the products: the relations are gone when this fires. */
+	public function record_term_deleted( int $term_id, int $tt_id, string $taxonomy, $deleted_term = null, $object_ids = array() ): void {
+		if ( self::is_attribute_taxonomy( $taxonomy ) ) {
+			foreach ( (array) $object_ids as $object_id ) {
+				self::owe_attribute_change( 'products', (int) $object_id );
+			}
+		}
 		$this->record_term_change( $term_id, $taxonomy, 'delete' );
+	}
+
+	/** Record a saved global attribute: its label, slug or default sort order may have changed. */
+	public function record_attribute_updated( int $attribute_id, $data = array() ): void {
+		if ( isset( $data['attribute_name'] ) ) {
+			self::owe_attribute_change( 'taxonomies', wc_attribute_taxonomy_name( $data['attribute_name'] ) );
+		}
+	}
+
+	/** By prefix: a renamed attribute's taxonomy may not be registered yet in the same request. */
+	private static function is_attribute_taxonomy( string $taxonomy ): bool {
+		return 0 === strpos( $taxonomy, 'pa_' );
+	}
+
+	/**
+	 * Remember one attribute change until {@see flush_pending_attribute_changes()}.
+	 *
+	 * @param string     $kind  See {@see $pending_attribute_changes}.
+	 * @param int|string $value Term id, taxonomy or product id.
+	 */
+	private static function owe_attribute_change( string $kind, $value ): void {
+		self::$pending_attribute_changes[ get_current_blog_id() ][ $kind ][ $value ] = true;
+	}
+
+	/** Write one row for every product and variation the owed attribute changes reach. */
+	public function flush_pending_attribute_changes(): void {
+		$pending                         = self::$pending_attribute_changes;
+		self::$pending_attribute_changes = array();
+		foreach ( $pending as $blog => $changes ) {
+			$switch = is_multisite() && get_current_blog_id() !== $blog;
+			if ( $switch ) {
+				switch_to_blog( $blog );
+			}
+			try {
+				foreach ( array_chunk( $this->attribute_change_post_ids( $changes ), self::ATTRIBUTE_FLUSH_CHUNK ) as $ids ) {
+					$this->append_catalogue_rows( $ids, false, 'hook' );
+				}
+			} finally {
+				if ( $switch ) {
+					restore_current_blog();
+				}
+			}
+		}
+	}
+
+	/**
+	 * The posts one blog's owed attribute changes reach, each id once.
+	 *
+	 * @param array<string, array<int|string, true>> $changes Owed changes by kind.
+	 * @return int[]
+	 */
+	private function attribute_change_post_ids( array $changes ): array {
+		global $wpdb;
+
+		// A changed name reaches the variations too: the till matches a variation to
+		// its product by option name, so refreshing only the product breaks the match.
+		$products = array_keys( $changes['products'] ?? array() );
+		$renames  = array(
+			array( 'tt.term_id', '%d', array_keys( $changes['renamed'] ?? array() ) ),
+			array( 'tt.taxonomy', '%s', array_keys( $changes['taxonomies'] ?? array() ) ),
+		);
+		foreach ( $renames as list( $column, $format, $values ) ) {
+			if ( array() !== $values ) {
+				$sql      = "SELECT DISTINCT tr.object_id FROM {$wpdb->term_relationships} tr"
+					. " JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id"
+					. " WHERE {$column} IN (" . self::placeholders( $values, $format ) . ')';
+				$products = array_merge( $products, $wpdb->get_col( $wpdb->prepare( $sql, $values ) ) );
+			}
+		}
+		$ids = $products;
+		foreach ( array_chunk( $products, self::ATTRIBUTE_FLUSH_CHUNK ) as $parents ) {
+			$sql = "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'product_variation' AND post_parent IN (" . self::placeholders( $parents ) . ')';
+			$ids = array_merge( $ids, $wpdb->get_col( $wpdb->prepare( $sql, $parents ) ) );
+		}
+
+		// A product with one term of the attribute has no order to get wrong.
+		$reordered = array_keys( $changes['reordered'] ?? array() );
+		if ( array() !== $reordered ) {
+			$sql = "SELECT DISTINCT tr.object_id FROM {$wpdb->term_relationships} tr"
+				. " JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id"
+				. " JOIN {$wpdb->term_relationships} other_tr ON other_tr.object_id = tr.object_id AND other_tr.term_taxonomy_id <> tr.term_taxonomy_id"
+				. " JOIN {$wpdb->term_taxonomy} other_tt ON other_tt.term_taxonomy_id = other_tr.term_taxonomy_id AND other_tt.taxonomy = tt.taxonomy"
+				. ' WHERE tt.term_id IN (' . self::placeholders( $reordered ) . ')';
+			$ids = array_merge( $ids, $wpdb->get_col( $wpdb->prepare( $sql, $reordered ) ) );
+		}
+
+		return array_values( array_unique( array_map( 'intval', $ids ) ) );
 	}
 
 	private function record_term_change( int $term_id, string $taxonomy, string $change_type ): void {
@@ -479,19 +609,22 @@ final class Sync_Journal {
 	}
 
 	/** Record added or updated metadata for a tracked term. */
-	public function record_term_meta_change( int $meta_id, int $term_id ): void {
-		$this->record_term_representation_change( $term_id );
+	public function record_term_meta_change( int $meta_id, int $term_id, $meta_key = '' ): void {
+		$this->record_term_representation_change( $term_id, $meta_key );
 	}
 
 	/** Record deleted metadata for a tracked term. */
-	public function record_term_meta_deleted( array $meta_ids, int $term_id ): void {
-		$this->record_term_representation_change( $term_id );
+	public function record_term_meta_deleted( array $meta_ids, int $term_id, $meta_key = '' ): void {
+		$this->record_term_representation_change( $term_id, $meta_key );
 	}
 
 	/** Resolve a meta hook's term and record it only when tracked. */
-	private function record_term_representation_change( int $term_id ): void {
+	private function record_term_representation_change( int $term_id, $meta_key ): void {
 		$term = get_term( $term_id );
 		if ( is_object( $term ) && isset( $term->taxonomy ) ) {
+			if ( 'order' === $meta_key && self::is_attribute_taxonomy( (string) $term->taxonomy ) ) {
+				self::owe_attribute_change( 'reordered', $term_id );
+			}
 			$this->record_term_change( $term_id, (string) $term->taxonomy, 'update' );
 		}
 	}
@@ -596,7 +729,8 @@ final class Sync_Journal {
 	 * @internal
 	 */
 	public static function reset_request_state(): void {
-		self::$pending_updates = null;
+		self::$pending_updates           = null;
+		self::$pending_attribute_changes = array();
 	}
 
 	/** Bind the first journal instance to the request's shared queue. */
