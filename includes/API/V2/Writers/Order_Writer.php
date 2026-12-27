@@ -324,10 +324,11 @@ class Order_Writer extends Null_Writer {
 		$this->order_payload->persist_tax_ids( $id, $payload, true );
 	}
 
-	/** Persist till metadata, tax IDs, reassignment, and email changes after update. */
-	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): void {
+	/** Persist till metadata, tax IDs, reassignment, and email changes after update, naming each tax ID left as it was. */
+	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): array {
 		$this->stamp_order_till_meta( $id, $payload );
-		$this->order_payload->persist_tax_ids( $id, $payload, false );
+		$left = array();
+		$this->order_payload->persist_tax_ids( $id, $payload, false, $left );
 		$this->persist_cashier_store_reassignment( $id, $current, $response_data, $context );
 		$this->persist_sale_day_correction( $id, $current, $response_data, $context );
 		if ( ! empty( $context['frozen_addresses'] ) ) {
@@ -349,6 +350,16 @@ class Order_Writer extends Null_Writer {
 		}
 		$this->report_kept_selling_changes( $id, $context['selling_refused'] ?? array() );
 		$this->report_selling_corrections( $id, $context['selling_corrections'] ?? array() );
+
+		$refused = array();
+		foreach ( $left as $number ) {
+			$refused[] = array(
+				'code'    => 'wcpos_tax_id_saved_elsewhere',
+				'message' => Order_Notes::tax_id_left_message( $number ),
+				'kept'    => false,
+			);
+		}
+		return $refused;
 	}
 
 	/** Log each open-sale price correction when its internal note is new. */

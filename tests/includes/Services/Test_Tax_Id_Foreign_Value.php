@@ -166,6 +166,294 @@ class Test_Tax_Id_Foreign_Value extends WC_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * A till that saves the other plugin's number back takes it over, so it can clear it later.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_write_list_with_the_current_number_makes_it_ours( string $record ): void {
+		// Arrange.
+		$id = $this->create_record_changed_by_another_plugin( $record );
+
+		// Act.
+		$plan           = $this->write( $record, $id, array( $this->vat( self::FOREIGN ) ) );
+		$after_the_save = $this->raw( $record, $id, '_billing_vat_number' );
+		$cleared        = $this->write( $record, $id, array() );
+
+		// Assert.
+		$this->assertSame( array(), $plan['left'] );
+		$this->assertSame( self::FOREIGN, $after_the_save );
+		$this->assertSame( array(), $cleared['left'] );
+		$this->assertSame( '', $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->assertSame( array(), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * Both records with our number re-saved in another format.
+	 *
+	 * @return array<string,array{0:string,1:string}>
+	 */
+	public static function other_formats(): array {
+		$cases = array();
+		foreach ( array( 'order', 'customer' ) as $record ) {
+			$cases[ $record . ' without country prefix' ] = array( $record, '111111111' );
+			$cases[ $record . ' with spaces' ]            = array( $record, 'de 111 111 111' );
+		}
+
+		return $cases;
+	}
+
+	/**
+	 * Our own number in another format is still ours.
+	 *
+	 * @dataProvider other_formats
+	 *
+	 * @param string $record Record type.
+	 * @param string $value  The number as the other plugin saved it.
+	 */
+	public function test_write_empty_list_clears_our_number_saved_in_another_format( string $record, string $value ): void {
+		// Arrange.
+		$id = $this->create_record_changed_by_another_plugin( $record );
+		$this->set_raw( $record, $id, '_billing_vat_number', $value );
+
+		// Act.
+		$plan = $this->write( $record, $id, array() );
+
+		// Assert.
+		$this->assertSame( array(), $plan['left'] );
+		$this->assertSame( '', $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->assertSame( array(), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * A key the other plugin emptied holds nothing to protect.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_write_after_another_plugin_emptied_the_key_works_as_before( string $record ): void {
+		// Arrange.
+		$id = $this->create_record_changed_by_another_plugin( $record );
+		$this->set_raw( $record, $id, '_billing_vat_number', '' );
+
+		// Act.
+		$plan = $this->write( $record, $id, array( $this->vat( self::NEWER ) ) );
+
+		// Assert.
+		$this->assertSame( array(), $plan['left'] );
+		$this->assertSame( self::NEWER, $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->assertSame( array( self::NEWER ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * The Aelia array is left whole, with the fields WCPOS does not know.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_write_empty_list_leaves_a_changed_eu_vat_data_array( string $record ): void {
+		// Arrange.
+		$map     = array( Tax_Id_Types::TYPE_EU_VAT => '_eu_vat_data' );
+		$foreign = array(
+			'vat_number'   => '888888888',
+			'country'      => 'DE',
+			'is_valid'     => true,
+			'company_name' => 'Example GmbH',
+			'request_date' => '2026-12-01',
+		);
+		$id      = $this->create_record( $record );
+		$this->write( $record, $id, array( $this->vat( self::OURS ) ), $map );
+		$this->set_raw( $record, $id, '_eu_vat_data', $foreign );
+
+		// Act.
+		$plan = $this->write( $record, $id, array(), $map );
+
+		// Assert.
+		$this->assertSame( array( '_eu_vat_data' => '888888888' ), $plan['left'] );
+		$this->assertSame( $foreign, $this->raw( $record, $id, '_eu_vat_data' ) );
+		$this->assertSame( array( '888888888' ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * Only the key another plugin changed is left; the other one is cleared.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_write_empty_list_clears_only_the_key_that_is_still_ours( string $record ): void {
+		// Arrange.
+		$id  = $this->create_record( $record );
+		$cpf = array(
+			'type'  => Tax_Id_Types::TYPE_BR_CPF,
+			'value' => '12345678909',
+		);
+		$this->write( $record, $id, array( $this->vat( self::OURS ), $cpf ) );
+		$this->assertSame( '12345678909', $this->raw( $record, $id, '_billing_cpf' ) );
+		$this->set_raw( $record, $id, '_billing_vat_number', self::FOREIGN );
+
+		// Act.
+		$plan = $this->write( $record, $id, array() );
+
+		// Assert.
+		$this->assertSame( array( '_billing_vat_number' => self::FOREIGN ), $plan['left'] );
+		$this->assertSame( self::FOREIGN, $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->assertSame( '', $this->raw( $record, $id, '_billing_cpf' ) );
+		$this->assertSame( array( self::FOREIGN ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * An ABN kept in a VAT key is still shown as an ABN after the change.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_read_changed_number_keeps_the_type_wcpos_wrote( string $record ): void {
+		// Arrange.
+		$id  = $this->create_record( $record );
+		$abn = array(
+			'type'  => Tax_Id_Types::TYPE_AU_ABN,
+			'value' => '51824753556',
+			'label' => 'Business number',
+		);
+		$this->write( $record, $id, array( $abn ), array( Tax_Id_Types::TYPE_AU_ABN => '_billing_vat_number' ) );
+		$this->set_raw( $record, $id, '_billing_vat_number', '53004085616' );
+
+		// Act.
+		$list = $this->read_list( $record, $id );
+
+		// Assert.
+		$this->assertCount( 1, $list );
+		$this->assertSame( Tax_Id_Types::TYPE_AU_ABN, $list[0]['type'] );
+		$this->assertSame( '53004085616', $list[0]['value'] );
+		$this->assertSame( 'AU', $list[0]['country'] );
+		$this->assertSame( 'Business number', $list[0]['label'] );
+	}
+
+	/**
+	 * The underscored copy of a customer key is only deleted when it holds our number.
+	 */
+	public function test_write_empty_list_leaves_a_foreign_underscored_customer_key(): void {
+		// Arrange.
+		$id = $this->create_record( 'customer' );
+		$this->write( 'customer', $id, array( $this->vat( self::OURS ) ) );
+		update_user_meta( $id, '_billing_vat_number', self::FOREIGN );
+
+		// Act.
+		$plan = $this->write( 'customer', $id, array() );
+
+		// Assert.
+		$this->assertSame( array( '_billing_vat_number' => self::FOREIGN ), $plan['left'] );
+		$this->assertSame( '', get_user_meta( $id, 'billing_vat_number', true ) );
+		$this->assertSame( self::FOREIGN, get_user_meta( $id, '_billing_vat_number', true ) );
+	}
+
+	/**
+	 * A key the merchant chose behaves the same when WCPOS wrote it first.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_changed_number_in_the_merchants_own_key_is_shown_and_left( string $record ): void {
+		// Arrange.
+		$id = $this->create_record( $record );
+		$this->write( $record, $id, array( $this->vat( self::OURS ) ), self::OWN_KEY_MAP );
+		$this->assertSame( self::OURS, $this->raw( $record, $id, '_my_vat_field' ) );
+		$this->set_raw( $record, $id, '_my_vat_field', self::FOREIGN );
+
+		// Act.
+		$shown = $this->read_values( $record, $id );
+		$plan  = $this->write( $record, $id, array(), self::OWN_KEY_MAP );
+
+		// Assert.
+		$this->assertSame( array( self::FOREIGN ), $shown );
+		$this->assertSame( array( '_my_vat_field' => self::FOREIGN ), $plan['left'] );
+		$this->assertSame( self::FOREIGN, $this->raw( $record, $id, '_my_vat_field' ) );
+		$this->assertSame( array( self::FOREIGN ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * A second number that shares the changed key stays in the list, in its place.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_read_changed_number_keeps_the_other_stored_entries( string $record ): void {
+		// Arrange.
+		$id   = $this->create_record( $record );
+		$list = array(
+			$this->vat( self::OURS ),
+			array(
+				'type'    => Tax_Id_Types::TYPE_GB_VAT,
+				'value'   => 'GB222222222',
+				'country' => 'GB',
+			),
+		);
+		$this->write( $record, $id, $list );
+		$this->set_raw( $record, $id, '_billing_vat_number', self::FOREIGN );
+
+		// Act.
+		$shown = $this->read_values( $record, $id );
+		$this->write( $record, $id, $list );
+
+		// Assert.
+		$this->assertSame( array( self::FOREIGN, 'GB222222222' ), $shown );
+		$this->assertSame( self::FOREIGN, $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->assertSame( array( self::FOREIGN, 'GB222222222' ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * The merchant's own key already holding the number the till sends is no conflict.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_first_write_of_the_number_already_in_the_merchants_own_key_reports_nothing( string $record ): void {
+		// Arrange.
+		$id = $this->create_record( $record );
+		$this->set_raw( $record, $id, '_my_vat_field', self::OURS );
+
+		// Act.
+		$plan  = $this->write( $record, $id, array( $this->vat( self::OURS ) ), self::OWN_KEY_MAP );
+		$shown = $this->read_values( $record, $id );
+		$this->write( $record, $id, array(), self::OWN_KEY_MAP );
+
+		// Assert.
+		$this->assertSame( array(), $plan['left'] );
+		$this->assertSame( array( self::OURS ), $shown );
+		$this->assertSame( '', $this->raw( $record, $id, '_my_vat_field' ) );
+	}
+
+	/**
+	 * The till was shown the number in a key the reader knows, so its first write replaces it.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_first_write_to_a_key_the_till_was_shown_replaces_its_number( string $record ): void {
+		// Arrange.
+		$id = $this->create_record( $record );
+		$this->set_raw( $record, $id, '_billing_vat_number', self::FOREIGN );
+		$this->assertSame( array( self::FOREIGN ), $this->read_values( $record, $id ) );
+
+		// Act.
+		$plan = $this->write( $record, $id, array( $this->vat( self::OURS ) ) );
+
+		// Assert.
+		$this->assertSame( array(), $plan['left'] );
+		$this->assertSame( self::OURS, $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->assertSame( array( self::OURS ), $this->read_values( $record, $id ) );
+	}
+
+	/**
 	 * A record whose VAT number WCPOS wrote and another plugin then changed.
 	 *
 	 * @param string $record Record type.
@@ -222,11 +510,21 @@ class Test_Tax_Id_Foreign_Value extends WC_REST_Unit_Test_Case {
 	 * @return array<int,string>
 	 */
 	private function read_values( string $record, int $id ): array {
-		$list = 'customer' === $record
+		return array_column( $this->read_list( $record, $id ), 'value' );
+	}
+
+	/**
+	 * The list the reader gives the till.
+	 *
+	 * @param string $record Record type.
+	 * @param int    $id     Record ID.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	private function read_list( string $record, int $id ): array {
+		return 'customer' === $record
 			? ( new Tax_Id_Reader() )->read_for_user( $id )
 			: ( new Tax_Id_Reader() )->read_for_order( wc_get_order( $id ) );
-
-		return array_column( $list, 'value' );
 	}
 
 	/**

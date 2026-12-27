@@ -80,6 +80,7 @@ class Test_Rest_Dispatch_Tax_Id_Changed_Elsewhere extends Sync_REST_Store_Test_C
 		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 		$this->assertSame( self::FOREIGN, $this->stored_number( $collection, $id ) );
 		$this->assertSame( array( self::FOREIGN ), array_column( $response->get_data()['document']['tax_ids'], 'value' ) );
+		$this->assertSame( array( $this->refusal( $collection ) ), $response->get_data()['refused'] ?? null );
 	}
 
 	/**
@@ -114,6 +115,70 @@ class Test_Rest_Dispatch_Tax_Id_Changed_Elsewhere extends Sync_REST_Store_Test_C
 		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 		$this->assertSame( self::FOREIGN, $this->stored_number( $collection, $id, '_my_vat_field' ) );
 		$this->assertSame( array( self::FOREIGN ), array_column( $response->get_data()['document']['tax_ids'], 'value' ) );
+		$this->assertSame( array( $this->refusal( $collection ) ), $response->get_data()['refused'] ?? null );
+	}
+
+	/**
+	 * An ordinary edit of our own number is stored and reports nothing.
+	 *
+	 * @dataProvider collections
+	 *
+	 * @param string $collection orders or customers.
+	 */
+	public function test_update_of_an_unchanged_tax_id_reports_nothing( string $collection ): void {
+		// Arrange.
+		$id = $this->create_through_the_till( $collection );
+
+		// Act.
+		$response = $this->send( $collection, 'update', array( 'tax_ids' => array( self::vat( 'FR22222222222' ) ) ), $this->revision( $collection, $id ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$this->assertArrayNotHasKey( 'refused', $response->get_data() );
+		$this->assertSame( 'FR22222222222', $this->stored_number( $collection, $id ) );
+	}
+
+	/**
+	 * A till that keeps sending its old number adds one internal note, not one per save.
+	 */
+	public function test_repeated_order_update_adds_one_internal_note(): void {
+		// Arrange.
+		$id = $this->create_through_the_till( 'orders' );
+		$this->change_as_another_plugin( 'orders', $id );
+
+		// Act.
+		foreach ( array( 'first', 'second' ) as $save ) {
+			$response = $this->send( 'orders', 'update', array( 'tax_ids' => array( self::vat( self::OURS ) ) ), $this->revision( 'orders', $id ) );
+			$this->assertSame( 200, $response->get_status(), $save . ' save: ' . (string) wp_json_encode( $response->get_data() ) );
+		}
+
+		// Assert.
+		$message = $this->refusal( 'orders' )['message'];
+		$notes   = array_values(
+			array_filter(
+				wc_get_order_notes( array( 'order_id' => $id ) ),
+				static function ( $note ) use ( $message ) {
+					return $message === $note->content;
+				}
+			)
+		);
+		$this->assertCount( 1, $notes );
+		$this->assertFalse( $notes[0]->customer_note );
+	}
+
+	/**
+	 * The entry the answer carries for the number that was left.
+	 *
+	 * @param string $collection orders or customers.
+	 *
+	 * @return array{code:string,message:string,kept:bool}
+	 */
+	private function refusal( string $collection ): array {
+		return array(
+			'code'    => 'wcpos_tax_id_saved_elsewhere',
+			'message' => 'Another plugin saved the tax ID ' . self::FOREIGN . ' on this ' . ( 'orders' === $collection ? 'order' : 'customer' ) . ', so WCPOS left it as it is.',
+			'kept'    => false,
+		);
 	}
 
 	/**

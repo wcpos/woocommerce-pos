@@ -9,6 +9,7 @@ namespace WCPOS\WooCommercePOS\Sync;
 
 use WC_Order_Item_Product;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Services\Order_Notes;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
 use WCPOS\WooCommercePOS\Services\Refused_Coupon;
@@ -453,17 +454,24 @@ final class Order_Write_Payload {
 	 * @param int   $id        Saved order ID.
 	 * @param array $payload   Original order document; an empty tax_ids array clears IDs.
 	 * @param bool  $is_create Whether to snapshot when tax_ids is absent.
+	 * @param array $left      Receives the numbers left because another plugin saved them, by meta key.
 	 * @return array|null Stored tax IDs, or null when the order does not exist.
 	 */
-	public function persist_tax_ids( int $id, array $payload, bool $is_create ): ?array {
+	public function persist_tax_ids( int $id, array $payload, bool $is_create, array &$left = array() ): ?array {
+		$left  = array();
 		$order = wc_get_order( $id );
 		if ( ! $order ) {
 			return null;
 		}
 		if ( is_array( $payload['tax_ids'] ?? null ) ) {
-			( new Tax_Id_Writer() )->write_for_order( $order, $payload['tax_ids'] );
+			$left = ( new Tax_Id_Writer() )->write_for_order( $order, $payload['tax_ids'] )['left'];
 		} elseif ( $is_create && $order->get_customer_id() > 0 ) {
-			( new Tax_Id_Writer() )->snapshot_from_user_to_order( $order, $order->get_customer_id() );
+			$left = ( new Tax_Id_Writer() )->snapshot_from_user_to_order( $order, $order->get_customer_id() )['left'];
+		}
+		if ( $order instanceof \WC_Order ) {
+			foreach ( $left as $number ) {
+				Order_Notes::add_tax_id_left_note( $order, $number );
+			}
 		}
 		return ( new Tax_Id_Reader() )->read_for_order( $order );
 	}
