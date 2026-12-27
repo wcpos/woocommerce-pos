@@ -241,7 +241,9 @@ class Tax_Id_Writer {
 		// The till never saw what a key outside the reader's list held before the first write to it.
 		$known = array_merge( $stored ?? array(), $sent );
 		foreach ( array_keys( self::build_updates( $incoming, $map )['updates'] ) as $meta_key ) {
-			if ( \in_array( $meta_key, $owned, true ) || isset( Tax_Id_Reader::ORDER_FALLBACK_KEYS[ $meta_key ] ) ) {
+			// The reader looks up customer meta without the underscore, so there both spellings are the same key.
+			$reader_key = null === $read_shadow ? $meta_key : '_' . ltrim( $meta_key, '_' );
+			if ( \in_array( $meta_key, $owned, true ) || isset( Tax_Id_Reader::ORDER_FALLBACK_KEYS[ $reader_key ] ) ) {
 				continue;
 			}
 			foreach ( Tax_Id_Reader::changed_keys( $known, array( $meta_key => $read( $meta_key ) ) ) as $change ) {
@@ -249,19 +251,24 @@ class Tax_Id_Writer {
 			}
 		}
 
-		// Drop the number the till sent for a changed key. A number that only shared the key stays in the list.
+		// Drop the number the till sent for a changed key, the stale one if it is there. A number that only shared the key stays.
 		foreach ( array_intersect_key( $changed, $left ) as $meta_key => $change ) {
 			$others = array();
+			$record = null === $change['entry'] ? '' : $stored[ $change['entry'] ]['type'] . '|' . $stored[ $change['entry'] ]['value'];
+			$drop   = null;
 			foreach ( $stored as $index => $entry ) {
 				if ( $index !== $change['entry'] ) {
 					$others[] = $entry['type'] . '|' . $entry['value'];
 				}
 			}
 			foreach ( $incoming as $index => $entry ) {
-				if ( ( $map[ $entry['type'] ] ?? '' ) === $meta_key && ! \in_array( $entry['type'] . '|' . $sent[ $index ]['value'], $others, true ) ) {
-					unset( $incoming[ $index ] );
-					break;
+				$number = $entry['type'] . '|' . $sent[ $index ]['value'];
+				if ( ( $map[ $entry['type'] ] ?? '' ) === $meta_key && ( $number === $record || ( null === $drop && ! \in_array( $number, $others, true ) ) ) ) {
+					$drop = $index;
 				}
+			}
+			if ( null !== $drop ) {
+				unset( $incoming[ $drop ] );
 			}
 		}
 

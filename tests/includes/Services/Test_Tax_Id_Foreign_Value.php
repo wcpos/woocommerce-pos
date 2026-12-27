@@ -577,6 +577,85 @@ class Test_Tax_Id_Foreign_Value extends WC_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * A new number sent in front of the stale one is kept, and the stale one is dropped.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_write_new_number_before_the_stale_one_keeps_the_new_number( string $record ): void {
+		// Arrange.
+		$id = $this->create_record_changed_by_another_plugin( $record );
+
+		// Act.
+		$plan = $this->write( $record, $id, array( $this->vat( self::NEWER ), $this->vat( self::OURS ) ) );
+
+		// Assert.
+		$this->assertSame( array( '_billing_vat_number' => self::FOREIGN ), $plan['left'] );
+		$this->assertSame( self::FOREIGN, $this->raw( $record, $id, '_billing_vat_number' ) );
+		$this->assertEqualsCanonicalizing( array( self::FOREIGN, self::NEWER ), $this->read_values( $record, $id ) );
+	}
+
+	/**
+	 * An Aelia array whose number is itself an array holds no number. PHPUnit fails on the conversion warning.
+	 *
+	 * @dataProvider records
+	 *
+	 * @param string $record Record type.
+	 */
+	public function test_read_aelia_number_that_is_an_array_shows_no_such_number( string $record ): void {
+		// Arrange.
+		$id = $this->create_record( $record );
+		$this->write( $record, $id, array( $this->vat( self::OURS ) ), array( Tax_Id_Types::TYPE_EU_VAT => '_eu_vat_data' ) );
+		$foreign = array(
+			'vat_number' => array( '888888888' ),
+			'country'    => 'DE',
+		);
+		$this->set_raw( $record, $id, '_eu_vat_data', $foreign );
+
+		// Act.
+		$values = $this->read_values( $record, $id );
+
+		// Assert.
+		$this->assertNotContains( 'ARRAY', $values );
+	}
+
+	/**
+	 * The reader shows a customer key saved without its underscore, so the first write replaces its number.
+	 */
+	public function test_first_write_to_a_customer_key_without_underscore_replaces_the_shown_number(): void {
+		// Arrange.
+		$id = $this->create_record( 'customer' );
+		update_user_meta( $id, 'billing_vat_number', self::FOREIGN );
+		$this->assertSame( array( self::FOREIGN ), $this->read_values( 'customer', $id ) );
+
+		// Act.
+		$plan = $this->write( 'customer', $id, array( $this->vat( self::OURS ) ), array( Tax_Id_Types::TYPE_EU_VAT => 'billing_vat_number' ) );
+
+		// Assert.
+		$this->assertSame( array(), $plan['left'] );
+		$this->assertSame( self::OURS, get_user_meta( $id, 'billing_vat_number', true ) );
+		$this->assertSame( array( self::OURS ), $this->read_values( 'customer', $id ) );
+	}
+
+	/**
+	 * On an order the same key is one the reader does not know, so its number stays.
+	 */
+	public function test_first_write_to_an_order_key_without_underscore_leaves_the_number(): void {
+		// Arrange.
+		$id = $this->create_record( 'order' );
+		$this->set_raw( 'order', $id, 'billing_vat_number', self::FOREIGN );
+		$this->assertSame( array(), $this->read_values( 'order', $id ) );
+
+		// Act.
+		$plan = $this->write( 'order', $id, array( $this->vat( self::OURS ) ), array( Tax_Id_Types::TYPE_EU_VAT => 'billing_vat_number' ) );
+
+		// Assert.
+		$this->assertSame( array( 'billing_vat_number' => self::FOREIGN ), $plan['left'] );
+		$this->assertSame( self::FOREIGN, $this->raw( 'order', $id, 'billing_vat_number' ) );
+	}
+
+	/**
 	 * A record whose VAT number WCPOS wrote and another plugin then changed.
 	 *
 	 * @param string $record Record type.

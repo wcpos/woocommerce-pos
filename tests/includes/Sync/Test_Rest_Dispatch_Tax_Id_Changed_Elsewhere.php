@@ -9,6 +9,7 @@
 
 namespace WCPOS\WooCommercePOS\Tests\Sync;
 
+use WCPOS\WooCommercePOS\Services\Tax_Id_Detector;
 use WCPOS\WooCommercePOS\Sync\Api;
 use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
 use WCPOS\WooCommercePOS\Sync\Order_Serializer;
@@ -32,6 +33,7 @@ class Test_Rest_Dispatch_Tax_Id_Changed_Elsewhere extends Sync_REST_Store_Test_C
 	 */
 	public function setUp(): void {
 		parent::setUp();
+		Tax_Id_Detector::reset_request_state();
 		wp_set_current_user( $this->factory->user->create( array( 'role' => 'administrator' ) ) );
 		$_SERVER['HTTP_X_WCPOS'] = '1';
 	}
@@ -41,6 +43,7 @@ class Test_Rest_Dispatch_Tax_Id_Changed_Elsewhere extends Sync_REST_Store_Test_C
 	 */
 	public function tearDown(): void {
 		unset( $_SERVER['HTTP_X_WCPOS'] );
+		Tax_Id_Detector::reset_request_state();
 		parent::tearDown();
 	}
 
@@ -105,6 +108,7 @@ class Test_Rest_Dispatch_Tax_Id_Changed_Elsewhere extends Sync_REST_Store_Test_C
 	public function test_first_update_leaves_a_number_in_the_merchants_own_key( string $collection ): void {
 		// Arrange.
 		update_option( 'woocommerce_pos_settings_tax_ids', array( 'write_map' => array( 'eu_vat' => '_my_vat_field' ) ) );
+		Tax_Id_Detector::reset_request_state(); // The write map is cached per request.
 		$id = $this->create_through_the_till( $collection, array() );
 		$this->change_as_another_plugin( $collection, $id, '_my_vat_field' );
 

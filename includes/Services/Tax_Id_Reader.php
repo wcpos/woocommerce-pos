@@ -440,7 +440,7 @@ class Tax_Id_Reader {
 			return null;
 		}
 
-		$value = isset( $raw['vat_number'] ) ? (string) $raw['vat_number'] : '';
+		$value = isset( $raw['vat_number'] ) && is_scalar( $raw['vat_number'] ) ? (string) $raw['vat_number'] : '';
 		if ( '' === $value ) {
 			return null;
 		}
