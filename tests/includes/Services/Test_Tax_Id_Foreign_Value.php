@@ -656,6 +656,63 @@ class Test_Tax_Id_Foreign_Value extends WC_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * The key setting before and after the merchant changed its spelling.
+	 *
+	 * @return array<string,array{0:string,1:string}>
+	 */
+	public static function key_spellings(): array {
+		return array(
+			'underscore removed' => array( '_billing_vat_number', 'billing_vat_number' ),
+			'underscore added'   => array( 'billing_vat_number', '_billing_vat_number' ),
+		);
+	}
+
+	/**
+	 * Both spellings are the same customer field, so a new spelling does not overwrite the other plugin's number.
+	 *
+	 * @dataProvider key_spellings
+	 *
+	 * @param string $before Key WCPOS wrote first.
+	 * @param string $after  Key in the setting now.
+	 */
+	public function test_write_customer_key_in_another_spelling_leaves_a_value_another_plugin_wrote( string $before, string $after ): void {
+		// Arrange.
+		$id = $this->create_record( 'customer' );
+		$this->write( 'customer', $id, array( $this->vat( self::OURS ) ), array( Tax_Id_Types::TYPE_EU_VAT => $before ) );
+		update_user_meta( $id, 'billing_vat_number', self::FOREIGN );
+
+		// Act.
+		$plan = $this->write( 'customer', $id, array( $this->vat( self::NEWER ) ), array( Tax_Id_Types::TYPE_EU_VAT => $after ) );
+
+		// Assert.
+		$this->assertSame( array( self::FOREIGN ), array_values( $plan['left'] ) );
+		$this->assertSame( self::FOREIGN, get_user_meta( $id, 'billing_vat_number', true ) );
+		$this->assertSame( array( self::FOREIGN ), $this->read_values( 'customer', $id ) );
+	}
+
+	/**
+	 * Our own number is still replaced after the setting changed its spelling.
+	 *
+	 * @dataProvider key_spellings
+	 *
+	 * @param string $before Key WCPOS wrote first.
+	 * @param string $after  Key in the setting now.
+	 */
+	public function test_write_customer_key_in_another_spelling_replaces_our_number( string $before, string $after ): void {
+		// Arrange.
+		$id = $this->create_record( 'customer' );
+		$this->write( 'customer', $id, array( $this->vat( self::OURS ) ), array( Tax_Id_Types::TYPE_EU_VAT => $before ) );
+
+		// Act.
+		$plan = $this->write( 'customer', $id, array( $this->vat( self::NEWER ) ), array( Tax_Id_Types::TYPE_EU_VAT => $after ) );
+
+		// Assert.
+		$this->assertSame( array(), $plan['left'] );
+		$this->assertSame( self::NEWER, get_user_meta( $id, 'billing_vat_number', true ) );
+		$this->assertSame( array( self::NEWER ), $this->read_values( 'customer', $id ) );
+	}
+
+	/**
 	 * A record whose VAT number WCPOS wrote and another plugin then changed.
 	 *
 	 * @param string $record Record type.

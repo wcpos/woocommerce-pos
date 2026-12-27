@@ -214,6 +214,17 @@ class Tax_Id_Writer {
 			}
 		);
 
+		if ( null !== $read_shadow ) {
+			// Both spellings are one customer field, so keep the owned one. Only the exact `_eu_vat_data` gets Aelia's array.
+			foreach ( array_diff( $map, $owned, array( '_eu_vat_data' ) ) as $type => $mapped_key ) {
+				foreach ( $owned as $meta_key ) {
+					if ( ltrim( $meta_key, '_' ) === ltrim( $mapped_key, '_' ) ) {
+						$map[ $type ] = $meta_key;
+					}
+				}
+			}
+		}
+
 		$current = array();
 		$changed = array();
 		if ( null !== $stored ) {
