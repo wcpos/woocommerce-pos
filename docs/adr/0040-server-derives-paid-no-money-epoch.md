@@ -87,6 +87,13 @@ needs no new concept.
    a refund allocation is `pending` at the provider. Those are locks on money in motion, not
    money rules. A fully paid sale reopened and closed unchanged is still paid. Whether the till
    closes it before the cashier has finished editing is the app's trigger, not a server concept.
+   *Amended 2026-12-27 (#3146, on the ruling in #3184):* a paid sale is refunded, never reopened.
+   The till has applied that since v2.0.4 (`isPaidSale`, wcpos/monorepo#3951), and the push lane
+   now refuses a reopen of a paid sale with 422 `wcpos_reopen_paid` (`Sale_State::paid_sale()`),
+   after the money-in-motion locks. The store has to judge the sale because a stale re-anchored
+   Re-open and a deliberate one are identical on the wire. A reopen still runs, with every payment
+   counting, for a closed sale that is not paid by that rule: no money taken, its only captured row
+   reversed, or completed into a configured `on-hold` or `pending` status.
 4. *Line edits need an editable status first.* A pushed change to line, fee, shipping, coupon or
    tax lines on an order WooCommerce's `is_editable()` refuses (every paid, completed, cancelled,
    refunded or failed status, not only the paid ones) is refused with `reopen_required`. This is
