@@ -1,0 +1,204 @@
+<?php
+/**
+ * Route-dispatch pins for a tax ID another plugin changed after the till saved it (TallyUI#3407).
+ *
+ * These drive the real push routes and read storage back on a fresh record.
+ *
+ * @package WCPOS\WooCommercePOS\Tests\Sync
+ */
+
+namespace WCPOS\WooCommercePOS\Tests\Sync;
+
+use WCPOS\WooCommercePOS\Sync\Api;
+use WCPOS\WooCommercePOS\Sync\Meta_Normalizer;
+use WCPOS\WooCommercePOS\Sync\Order_Serializer;
+use WCPOS\WooCommercePOS\Sync\Revision;
+use WP_REST_Request;
+
+/**
+ * An update from the till never deletes or overwrites a number WCPOS did not write.
+ *
+ * @internal
+ *
+ * @covers \WCPOS\WooCommercePOS\API\V2\Write_Controller
+ */
+class Test_Rest_Dispatch_Tax_Id_Changed_Elsewhere extends Sync_REST_Store_Test_Case {
+	private const REC     = '7c1d9e2f-3a5b-4c7d-8e9f-0a1b2c3d4e5f';
+	private const OURS    = 'DE111111111';
+	private const FOREIGN = 'DE888888888';
+
+	/**
+	 * Mark the request as the till's, which the customer read filter needs.
+	 */
+	public function setUp(): void {
+		parent::setUp();
+		wp_set_current_user( $this->factory->user->create( array( 'role' => 'administrator' ) ) );
+		$_SERVER['HTTP_X_WCPOS'] = '1';
+	}
+
+	/**
+	 * Clear the request header.
+	 */
+	public function tearDown(): void {
+		unset( $_SERVER['HTTP_X_WCPOS'] );
+		parent::tearDown();
+	}
+
+	/**
+	 * What the till can send after the change: nothing, another number, or its old copy.
+	 *
+	 * @return array<string,array{0:string,1:array<int,array<string,string>>}>
+	 */
+	public static function updates(): array {
+		$cases = array();
+		foreach ( array( 'orders', 'customers' ) as $collection ) {
+			$cases[ $collection . ' empty list' ]   = array( $collection, array() );
+			$cases[ $collection . ' other number' ] = array( $collection, array( self::vat( 'FR22222222222' ) ) );
+			$cases[ $collection . ' old number' ]   = array( $collection, array( self::vat( self::OURS ) ) );
+		}
+
+		return $cases;
+	}
+
+	/**
+	 * The other plugin's number survives the update and the till gets it back.
+	 *
+	 * @dataProvider updates
+	 *
+	 * @param string                          $collection orders or customers.
+	 * @param array<int,array<string,string>> $tax_ids    List the till sends.
+	 */
+	public function test_update_leaves_a_tax_id_another_plugin_changed( string $collection, array $tax_ids ): void {
+		// Arrange.
+		$id = $this->create_through_the_till( $collection );
+		$this->change_as_another_plugin( $collection, $id );
+
+		// Act.
+		$response = $this->send( $collection, 'update', array( 'tax_ids' => $tax_ids ), $this->revision( $collection, $id ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$this->assertSame( self::FOREIGN, $this->stored_number( $collection, $id ) );
+		$this->assertSame( array( self::FOREIGN ), array_column( $response->get_data()['document']['tax_ids'], 'value' ) );
+	}
+
+	/**
+	 * Create the record through the route with the till's number.
+	 *
+	 * @param string $collection orders or customers.
+	 *
+	 * @return int Record ID.
+	 */
+	private function create_through_the_till( string $collection ): int {
+		$payload = array(
+			'billing' => array( 'country' => 'DE' ),
+			'tax_ids' => array( self::vat( self::OURS ) ),
+		);
+		if ( 'customers' === $collection ) {
+			$payload['email'] = 'changed-elsewhere@example.test';
+		}
+		$response = $this->send( $collection, 'create', $payload );
+		$this->assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$id = (int) $response->get_data()['document']['id'];
+		$this->assertSame( self::OURS, $this->stored_number( $collection, $id ) );
+
+		return $id;
+	}
+
+	/**
+	 * Save a different number to the same key.
+	 *
+	 * @param string $collection orders or customers.
+	 * @param int    $id         Record ID.
+	 */
+	private function change_as_another_plugin( string $collection, int $id ): void {
+		if ( 'customers' === $collection ) {
+			update_user_meta( $id, 'billing_vat_number', self::FOREIGN );
+			return;
+		}
+		$order = wc_get_order( $id );
+		$order->update_meta_data( '_billing_vat_number', self::FOREIGN );
+		$order->save();
+	}
+
+	/**
+	 * The number now stored.
+	 *
+	 * @param string $collection orders or customers.
+	 * @param int    $id         Record ID.
+	 *
+	 * @return mixed
+	 */
+	private function stored_number( string $collection, int $id ) {
+		return 'customers' === $collection
+			? get_user_meta( $id, 'billing_vat_number', true )
+			: wc_get_order( $id )->get_meta( '_billing_vat_number', true );
+	}
+
+	/**
+	 * The revision the till holds after pulling the current record.
+	 *
+	 * @param string $collection orders or customers.
+	 * @param int    $id         Record ID.
+	 *
+	 * @return string
+	 */
+	private function revision( string $collection, int $id ): string {
+		if ( 'customers' === $collection ) {
+			$response = rest_do_request( new WP_REST_Request( 'GET', '/wc/v3/customers/' . $id ) );
+			return Revision::compute( Meta_Normalizer::normalize( $response->get_data() ) );
+		}
+
+		return Order_Serializer::canonical_revision( ( new Order_Serializer() )->serialize_order( $id, new WP_REST_Request() ) );
+	}
+
+	/**
+	 * Send one mutation to the real route.
+	 *
+	 * @param string      $collection    orders or customers.
+	 * @param string      $operation     create or update.
+	 * @param array       $payload       Document fields.
+	 * @param string|null $base_revision Revision for an update.
+	 *
+	 * @return \WP_REST_Response
+	 */
+	private function send( string $collection, string $operation, array $payload, ?string $base_revision = null ) {
+		$payload['meta_data'] = array(
+			array(
+				'key'   => '_woocommerce_pos_uuid',
+				'value' => self::REC,
+			),
+		);
+		$request = $this->wp_rest_post_request( '/' . Api::ROUTE_NAMESPACE . '/push/' . $collection );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body(
+			(string) wp_json_encode(
+				array(
+					'mutationId'   => wp_generate_uuid4(),
+					'operation'    => $operation,
+					'collection'   => $collection,
+					'recordId'     => self::REC,
+					'baseRevision' => $base_revision,
+					'payload'      => $payload,
+				)
+			)
+		);
+
+		return $this->server->dispatch( $request );
+	}
+
+	/**
+	 * An EU VAT entry as the till sends it.
+	 *
+	 * @param string $value VAT number with its country prefix.
+	 *
+	 * @return array<string,string>
+	 */
+	private static function vat( string $value ): array {
+		return array(
+			'type'    => 'eu_vat',
+			'value'   => $value,
+			'country' => substr( $value, 0, 2 ),
+		);
+	}
+}
