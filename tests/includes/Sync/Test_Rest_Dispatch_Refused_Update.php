@@ -142,6 +142,31 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 		return $order->get_id();
 	}
 
+	/** A completed sale no money was taken for (no paid date, transaction id or ledger row): it still reopens (#3146). */
+	private function unpaid_completed_sale(): int {
+		$order = wc_get_order( $this->completed_sale( '' ) );
+		$order->set_date_paid( null );
+		$order->save();
+		$this->assertNull( wc_get_order( $order->get_id() )->get_date_paid( 'edit' ) );
+
+		return $order->get_id();
+	}
+
+	/** A sale a gateway paid outside the ledger, On hold (the money has not arrived): it still reopens (#3146) and adopts the tender. */
+	private function on_hold_gateway_paid_sale(): int {
+		$order = wc_create_order();
+		$order->add_product( $this->product, 2 );
+		$order->set_created_via( 'woocommerce-pos' );
+		$order->set_payment_method( 'bacs' );
+		$order->calculate_totals();
+		$order->update_meta_data( Pos_Uuid::META_KEY, self::REC );
+		$order->set_date_paid( time() - HOUR_IN_SECONDS );
+		$order->set_status( 'on-hold' );
+		$order->save();
+
+		return $order->get_id();
+	}
+
 	protected static function coupon_lines( array $codes ): array {
 		return array_map(
 			static function ( $code ) {
@@ -257,9 +282,9 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 		$this->assert_refused_and_unchanged( $response, 'woocommerce_rest_invalid_coupon', $before, $order_id );
 	}
 
-	/** wc/v3 moves a completed sale's stock while it prepares the line, before the coupon is refused. */
+	/** wc/v3 moves an unpaid completed sale's stock while it prepares the line, before the coupon is refused. */
 	public function test_refused_reopen_leaves_the_stock_and_the_order_as_they_were(): void {
-		$order_id = $this->completed_sale( '' );
+		$order_id = $this->unpaid_completed_sale();
 		$before   = $this->stored( $order_id );
 
 		$response = $this->push(
@@ -283,7 +308,7 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 
 	/** A reopen adopts a gateway's tender onto the ledger before wc/v3 writes; a refusal keeps no row. */
 	public function test_refused_reopen_of_a_gateway_paid_sale_adopts_no_tender(): void {
-		$order_id = $this->completed_sale( 'bacs' );
+		$order_id = $this->on_hold_gateway_paid_sale();
 		$before   = $this->stored( $order_id );
 
 		$response = $this->push(
@@ -908,7 +933,7 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 	 */
 	public function test_the_product_a_line_was_rebound_from_is_not_served_stale(): void {
 		global $wp_object_cache;
-		$order_id = $this->completed_sale( '' );
+		$order_id = $this->unpaid_completed_sale();
 		$other    = ProductHelper::create_simple_product(
 			array(
 				'regular_price'  => 10,
