@@ -854,6 +854,21 @@ class Test_Rest_Dispatch_Refused_Update extends Sync_REST_Store_Test_Case {
 		$this->assertCount( 1, $this->journal->page( array( 'customer' ), $head, 10 )['rows'] );
 	}
 
+	/** A row inserted for a commit that then fails does not count as recorded. */
+	public function test_a_row_a_failed_commit_took_back_does_not_suppress_the_next_one(): void {
+		global $wpdb;
+		$head = $this->journal->head_sequence();
+		Sync_Journal::hold();
+		$this->journal->record( 'customer', 4244, false );
+		$wpdb->query( 'SAVEPOINT wcpos_failed_commit' );
+		Sync_Journal::release( true );
+		$wpdb->query( 'ROLLBACK TO SAVEPOINT wcpos_failed_commit' );
+		Sync_Journal::release( false );
+		$this->journal->record( 'customer', 4244, false );
+
+		$this->assertCount( 1, $this->journal->page( array( 'customer' ), $head, 10 )['rows'] );
+	}
+
 	/** An invalidation announced during an update whose commit fails is published after the rollback. */
 	public function test_an_invalidation_survives_a_failed_commit(): void {
 		$order_id = $this->open_sale( array() );

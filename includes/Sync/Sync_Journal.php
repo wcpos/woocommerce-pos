@@ -77,7 +77,7 @@ final class Sync_Journal {
 	/** Sequences of released rows, by hold key, so a dedup marker can still remove its row. */
 	private static array $released = array();
 
-	/** Invalidations inserted before a commit that has not been confirmed: republished if it rolls back. */
+	/** Rows inserted before a commit that has not been confirmed: if it rolls back, their markers go and invalidations are republished. */
 	private static array $unconfirmed = array();
 
 	/** Hold the rows written from now until release(); see $held. */
@@ -103,9 +103,10 @@ final class Sync_Journal {
 		self::$held        = null;
 		self::$unconfirmed = array();
 		foreach ( $rows as $key => list( $table, $row ) ) {
-			if ( $commit && 'invalidate' === $row['origin'] ) {
+			if ( $commit ) {
 				self::$unconfirmed[ $key ] = array( $table, $row );
 			}
+			unset( self::$released[ $key ] );
 			if ( ( $commit || 'invalidate' === $row['origin'] ) && false !== $wpdb->insert( $table, $row, array( '%s', '%d', '%d', '%s', '%s', '%s', '%s' ) ) ) {
 				self::$released[ $key ] = (int) $wpdb->insert_id;
 			}
