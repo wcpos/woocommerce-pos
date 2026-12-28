@@ -354,11 +354,11 @@ class Tax_Id_Detector {
 		try {
 			$scan = self::infer_from_recent_orders();
 		} catch ( \Throwable $e ) {
-			$scan     = array();
-			$lifetime = HOUR_IN_SECONDS;
+			set_transient( self::ORDER_SCAN_TRANSIENT, array(), HOUR_IN_SECONDS );
 			Logger::warning( 'Tax ID order scan failed: ' . $e->getMessage() );
+			return array();
 		}
-		set_transient( self::ORDER_SCAN_TRANSIENT, $scan, $lifetime ?? 0 );
+		set_transient( self::ORDER_SCAN_TRANSIENT, $scan );
 		return $scan;
 	}
 
