@@ -162,23 +162,25 @@ class Test_Site extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
-	/** A v1 POS request also refills a missing scan. */
-	public function test_tax_id_meta_keys_v1_request_refills_the_scan(): void {
+	/** Both v1 and v2 POS requests refill a missing scan. */
+	public function test_tax_id_meta_keys_v1_and_v2_requests_refill_the_scan(): void {
 		Tax_Id_Detector::reset_request_state();
-		delete_transient( 'wcpos_tax_id_order_scan' );
 
 		// Arrange.
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
 		try {
 			$this->assertTrue( current_user_can( 'access_woocommerce_pos' ) );
-			$request = $this->wp_rest_get_request( '/wcpos/v1/settings' );
-			$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
+			foreach ( array( '/wcpos/v1/settings', '/wcpos/v2/status' ) as $route ) {
+				delete_transient( 'wcpos_tax_id_order_scan' );
+				$request = $this->wp_rest_get_request( $route );
+				$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ), $route );
 
-			// Act.
-			apply_filters( 'rest_pre_serve_request', false, new WP_REST_Response(), $request, $this->silent_server() ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook.
+				// Act.
+				apply_filters( 'rest_pre_serve_request', false, new WP_REST_Response(), $request, $this->silent_server() ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook.
 
-			// Assert.
-			$this->assertIsArray( get_transient( 'wcpos_tax_id_order_scan' ) );
+				// Assert.
+				$this->assertIsArray( get_transient( 'wcpos_tax_id_order_scan' ), $route );
+			}
 		} finally {
 			wp_set_current_user( 0 );
 			delete_transient( 'wcpos_tax_id_order_scan' );
