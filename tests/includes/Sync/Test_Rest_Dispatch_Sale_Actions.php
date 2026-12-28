@@ -1141,4 +1141,97 @@ class Test_Rest_Dispatch_Sale_Actions extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
 		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
 	}
+
+	/** The uuid meta plus one `_pos_store` entry, as the till's order sheet sends it. */
+	private function store_meta( string $store ): array {
+		return array(
+			'meta_data' => array_merge(
+				$this->uuid_meta(),
+				array(
+					array(
+						'key'   => '_pos_store',
+						'value' => $store,
+					),
+				)
+			),
+		);
+	}
+
+	/** The order's "POS store changed" notes. */
+	private function store_change_notes( int $order_id ): array {
+		return array_values(
+			array_filter(
+				array_map( static fn( $note ) => $note->content, wc_get_order_notes( array( 'order_id' => $order_id ) ) ),
+				static fn( $content ) => 0 === strpos( $content, 'POS store changed' )
+			)
+		);
+	}
+
+	private function reattributions( int $order_id ): array {
+		return ( new \WCPOS\WooCommercePOS\Services\Fiscal_Record_Store() )->list(
+			array(
+				'order_id' => $order_id,
+				'type'     => 'reattribution',
+			)
+		);
+	}
+
+	public function test_store_zero_on_an_order_without_a_store_is_not_a_store_change(): void {
+		// Arrange: a Free order carries no `_pos_store`; the till's order sheet sends '0' (the default store).
+		$order_id = $this->make_order( 'pos-open', 1 );
+		$this->assertFalse( wc_get_order( $order_id )->meta_exists( '_pos_store' ) );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'cancelled', $this->store_meta( '0' ) );
+
+		// Assert: the status change applies, the store is left as it was and no note says it moved.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
+		$this->assertSame( array(), $this->store_change_notes( $order_id ) );
+		$this->assertFalse( wc_get_order( $order_id )->meta_exists( '_pos_store' ) );
+	}
+
+	public function test_store_zero_on_a_paid_sale_without_a_store_writes_no_reattribution(): void {
+		// Arrange.
+		$order_id = $this->completed_sale();
+		$this->assertFalse( wc_get_order( $order_id )->meta_exists( '_pos_store' ) );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'completed', $this->store_meta( '0' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'completed', wc_get_order( $order_id )->get_status() );
+		$this->assertSame( array(), $this->reattributions( $order_id ) );
+		$this->assertSame( array(), $this->store_change_notes( $order_id ) );
+		$this->assertFalse( wc_get_order( $order_id )->meta_exists( '_pos_store' ) );
+	}
+
+	public function test_a_real_store_change_on_a_paid_sale_still_notes_and_reattributes(): void {
+		// Arrange.
+		$order_id = $this->completed_sale();
+		$order    = wc_get_order( $order_id );
+		$order->update_meta_data( '_pos_store', '12' );
+		$order->save();
+
+		// Act.
+		$response = $this->push_status( $order_id, 'completed', $this->store_meta( '13' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( '13', wc_get_order( $order_id )->get_meta( '_pos_store' ) );
+		$this->assertSame( array( 'POS store changed from Store #12 to Store #13.' ), $this->store_change_notes( $order_id ) );
+		$records = $this->reattributions( $order_id );
+		$this->assertCount( 1, $records );
+		$this->assertSame(
+			array(
+				array(
+					'field' => 'store',
+					'from'  => '12',
+					'to'    => '13',
+				),
+			),
+			$records[0]['payload']['changes']
+		);
+	}
 }

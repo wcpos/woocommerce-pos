@@ -7,6 +7,7 @@
 
 namespace WCPOS\WooCommercePOS\Tests\Services;
 
+use WCPOS\WooCommercePOS\Logger;
 use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Detector;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Settings;
@@ -368,6 +369,51 @@ class Test_Tax_Id_Detector extends Tax_Id_Detector_Storage_Test_Case {
 		} finally {
 			remove_filter( 'woocommerce_order_query_args', $fail );
 			delete_option( 'woocommerce_pos_settings_tax_ids' );
+		}
+	}
+
+	/** A broken logging filter must not cause another scan on the next request. */
+	public function test_cached_order_scan_that_throws_is_stored_before_logging(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		Logger::reset_dedup_state();
+		$scans     = 0;
+		$fail_scan = static function () use ( &$scans ) {
+			++$scans;
+			throw new \Error( 'broken order filter' );
+		};
+		$log_error = new \Error( 'broken logging filter' );
+		$fail_log  = static function () use ( $log_error ) {
+			throw $log_error;
+		};
+		add_filter( 'woocommerce_order_query_args', $fail_scan );
+		add_filter( 'wcpos_logging', $fail_log );
+		try {
+			// Act.
+			$caught = null;
+			try {
+				Tax_Id_Detector::cached_order_scan();
+			} catch ( \Error $e ) {
+				$caught = $e;
+			}
+
+			// Assert.
+			$this->assertSame( $log_error, $caught );
+			$this->assertSame( array(), get_transient( 'wcpos_tax_id_order_scan' ) );
+			$timeout = (int) get_option( '_transient_timeout_wcpos_tax_id_order_scan' );
+			$this->assertGreaterThan( time(), $timeout );
+			$this->assertLessThanOrEqual( time() + HOUR_IN_SECONDS, $timeout );
+			$this->assertSame( array(), Tax_Id_Detector::cached_order_scan() );
+			$this->assertSame( 1, $scans );
+		} finally {
+			remove_filter( 'wcpos_logging', $fail_log );
+			remove_filter( 'woocommerce_order_query_args', $fail_scan );
+			Logger::reset_dedup_state();
+			wp_set_current_user( 0 );
+			delete_transient( 'wcpos_tax_id_order_scan' );
 		}
 	}
 

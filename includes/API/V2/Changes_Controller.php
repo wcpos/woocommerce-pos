@@ -216,9 +216,11 @@ final class Changes_Controller extends WP_REST_Controller {
 		// The catalogue-only `all` stream and the narrowed streams explicitly name
 		// their object types — products span TWO of them in the one
 		// global sequence. The page's `head` is read after the rows, which is the
-		// head this envelope must carry (see its use below). The orders stream holds
-		// back: its rows and head stop before a number an open transaction may commit.
-		$page = $this->journal->page( $stream_types, $since, $limit, $is_orders );
+		// head this envelope must carry (see its use below). Every stream holds back: its
+		// rows and head stop before a number an open transaction may commit. The v2 order
+		// update writes catalogue rows inside its transaction, so a catalogue cursor that
+		// passed such a number would never see the row when it commits.
+		$page = $this->journal->page( $stream_types, $since, $limit, true );
 		$rows = $page['rows'];
 
 		// Orders have their own row path; the catalogue loop below only moves their cursor.

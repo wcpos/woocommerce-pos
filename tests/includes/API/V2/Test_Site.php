@@ -132,6 +132,61 @@ class Test_Site extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	/** The API leaves the served flag unchanged on both POS and WordPress routes. */
+	public function test_rest_pre_serve_request_returns_the_value_it_was_given(): void {
+		global $wp_filter;
+
+		// Arrange.
+		$api = null;
+		foreach ( $wp_filter['rest_pre_serve_request']->callbacks[10] as $callback ) {
+			$function = $callback['function'];
+			if ( \is_array( $function ) && $function[0] instanceof API ) {
+				$api = $function[0];
+				break;
+			}
+		}
+		$this->assertInstanceOf( API::class, $api );
+		$response = new WP_REST_Response();
+		$requests = array(
+			$this->wp_rest_get_request( '/wcpos/v2/status' ),
+			new WP_REST_Request( 'GET', '/wp/v2/types' ),
+		);
+		try {
+			// Act and assert.
+			foreach ( $requests as $request ) {
+				$this->assertSame( true, $api->rest_pre_serve_request( true, $response, $request ) );
+				$this->assertSame( false, $api->rest_pre_serve_request( false, $response, $request ) );
+			}
+		} finally {
+			delete_transient( 'wcpos_tax_id_order_scan' );
+		}
+	}
+
+	/** Both v1 and v2 POS requests refill a missing scan. */
+	public function test_tax_id_meta_keys_v1_and_v2_requests_refill_the_scan(): void {
+		Tax_Id_Detector::reset_request_state();
+
+		// Arrange.
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		try {
+			$this->assertTrue( current_user_can( 'access_woocommerce_pos' ) );
+			foreach ( array( '/wcpos/v1/settings', '/wcpos/v2/status' ) as $route ) {
+				delete_transient( 'wcpos_tax_id_order_scan' );
+				$request = $this->wp_rest_get_request( $route );
+				$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ), $route );
+
+				// Act.
+				apply_filters( 'rest_pre_serve_request', false, new WP_REST_Response(), $request, $this->silent_server() ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook.
+
+				// Assert.
+				$this->assertIsArray( get_transient( 'wcpos_tax_id_order_scan' ), $route );
+			}
+		} finally {
+			wp_set_current_user( 0 );
+			delete_transient( 'wcpos_tax_id_order_scan' );
+		}
+	}
+
 	/** A second POS request reuses an empty scan. */
 	public function test_tax_id_meta_keys_empty_scan_is_stored_and_runs_once(): void {
 		Tax_Id_Detector::reset_request_state();
