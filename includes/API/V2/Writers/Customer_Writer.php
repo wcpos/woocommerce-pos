@@ -62,6 +62,9 @@ class Customer_Writer extends Null_Writer {
 	/** Prepare a customer update. */
 	public function prepare_update( array $meta, int $id, array $payload, callable $validate_tax_ids ) {
 		$error = $validate_tax_ids( $payload );
+		if ( ! is_wp_error( $error ) && is_array( $payload['tax_ids'] ?? null ) && is_array( $payload['meta_data'] ?? null ) ) {
+			$payload['meta_data'] = Tax_Id_Writer::without_tax_id_rows( $payload['meta_data'], $payload['tax_ids'], ( new \WC_Customer( $id ) )->get_meta_data(), true );
+		}
 		return is_wp_error( $error ) ? $error : parent::prepare_update( $meta, $id, $this->prepare_payload( $payload ), $validate_tax_ids );
 	}
 
@@ -75,17 +78,29 @@ class Customer_Writer extends Null_Writer {
 		$this->write_tax_ids( $id, $payload );
 	}
 
-	/** Persist customer tax IDs after update. */
-	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): void {
-		$this->write_tax_ids( $id, $payload );
+	/** Persist customer tax IDs after update, naming each one left because another plugin saved it. */
+	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): array {
+		$refused = array();
+		foreach ( $this->write_tax_ids( $id, $payload ) as $number ) {
+			$refused[] = array(
+				'code'    => 'wcpos_tax_id_saved_elsewhere',
+				'message' => sprintf(
+					/* translators: %s: the tax ID another plugin saved. */
+					__( 'Another plugin saved the tax ID %s on this customer, so WCPOS left it as it is.', 'woocommerce-pos' ),
+					$number
+				),
+				'kept'    => false,
+			);
+		}
+		return $refused;
 	}
 
-	/** The one tax-ID write every lifecycle phase shares; identity itself never carries tax ids. */
-	private function write_tax_ids( int $id, array $payload ): void {
+	/** The one tax-ID write every lifecycle phase shares, returning the numbers it left; identity itself never carries tax ids. */
+	private function write_tax_ids( int $id, array $payload ): array {
 		if ( $id <= 0 || ! is_array( $payload['tax_ids'] ?? null ) ) {
-			return;
+			return array();
 		}
-		( new Tax_Id_Writer() )->write_for_user( $id, $payload['tax_ids'] );
+		return ( new Tax_Id_Writer() )->write_for_user( $id, $payload['tax_ids'] )['left'];
 	}
 
 	/** Remove customer-only fields from the wc/v3 forward. */

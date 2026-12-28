@@ -68,7 +68,8 @@ class Null_Writer implements Collection_Writer_Interface {
 	}
 
 	/** No-op after update for pass-through collections. */
-	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): void {
+	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): array {
+		return array();
 	}
 
 	/** Delete a generic collection record, honouring the envelope's `force` flag. */

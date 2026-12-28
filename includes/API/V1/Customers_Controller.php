@@ -270,6 +270,12 @@ class Customers_Controller extends WC_REST_Customers_Controller {
 			return $valid_email;
 		}
 
+		$tax_ids = $request->get_param( 'tax_ids' );
+		if ( \is_array( $tax_ids ) && \is_array( $request['meta_data'] ) ) {
+			$stored = ( new WC_Customer( (int) $request['id'] ) )->get_meta_data();
+			$request->set_param( 'meta_data', Tax_Id_Writer::without_tax_id_rows( $request['meta_data'], $tax_ids, $stored, true ) );
+		}
+
 		// Proceed with the parent method to handle the creation.
 		$response = parent::update_item( $request );
 		$this->wcpos_persist_tax_ids_from_request( $response, $request );

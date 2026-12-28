@@ -2950,6 +2950,60 @@ class Test_Receipt_Data_Builder extends WC_REST_Unit_Test_Case {
 		$this->assertSame( '', $payload['discounts'][0]['cashier_label'] );
 	}
 
+	/**
+	 * Ruled 2026-12-23: a discount recorded for a coupon the store refused reads "Discount (save10)", a discount naming the code,
+	 * printed alone as a store-built row: never the coupon's own row. An ordinary quick discount and a real coupon keep their rows.
+	 */
+	public function test_build_names_the_refused_coupon_on_its_recorded_discount_row(): void {
+		$product = new \WC_Product_Simple();
+		$product->set_regular_price( '50.00' );
+		$product->save();
+		$real = new \WC_Coupon();
+		$real->set_code( 'valid5' );
+		$real->set_amount( 5 );
+		$real->set_discount_type( 'fixed_cart' );
+		$real->save();
+
+		$order = wc_create_order();
+		$order->add_product( $product, 1 );
+		$named = array( 'code' => 'save10', 'reason' => 'Coupon "save10" has expired.' ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+		$rows  = array(
+			'pos-discount'   => array( $named, array() ),
+			'pos-discount-2' => array( null, array() ),
+			// A cashier label the till set on the row is printed alone, as for any labelled discount.
+			'pos-discount-3' => array( $named, array( 'label' => 'Staff' ) ),
+		);
+		foreach ( $rows as $code => list( $refused, $label ) ) {
+			$item = new \WC_Order_Item_Coupon();
+			$item->set_props( array( 'code' => $code, 'discount' => '1.6' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+			$item->add_meta_data( '_wcpos_quick_discount', array( 'discount_type' => 'fixed_cart', 'amount' => '1.6' ) + $label ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound
+			if ( $refused ) {
+				$item->add_meta_data( '_wcpos_refused_coupon', $refused );
+			}
+			$order->add_item( $item );
+		}
+		$order->apply_coupon( 'valid5' );
+		$order->save();
+
+		$payload = $this->builder->build( $order, 'live' );
+		$this->assertIsArray( $payload['cashier'] ); // The rows never overwrite the order's cashier.
+		$this->assertArrayHasKey( 'id', $payload['cashier'] );
+		$rows = array();
+		foreach ( $payload['discounts'] as $row ) {
+			$rows[] = array( $row['label'], $row['code'], $row['discount_type'], $row['cashier_label'] );
+		}
+
+		$this->assertSame(
+			array(
+				array( 'Discount (save10)', 'pos-discount', 'fixed_cart', 'Discount (save10)' ),
+				array( 'Discount', 'pos-discount-2', 'fixed_cart', '' ),
+				array( 'Staff', 'pos-discount-3', 'fixed_cart', 'Staff' ),
+				array( 'valid5', 'valid5', 'fixed_cart', '' ),
+			),
+			$rows
+		);
+	}
+
 	public function test_build_labelled_fixed_discount_exposes_cashier_label(): void {
 		$order = wc_create_order();
 		$item = new \WC_Order_Item_Coupon();

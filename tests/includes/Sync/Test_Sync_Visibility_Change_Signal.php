@@ -28,6 +28,8 @@ use WP_REST_Request;
  * @covers \WCPOS\WooCommercePOS\Sync\Visibility_Observer
  */
 class Test_Sync_Visibility_Change_Signal extends Sync_REST_Store_Test_Case {
+	use Journal_Anchor_Trait;
+
 	use Sync_Observer_Unhook_Trait;
 
 	/**
@@ -49,6 +51,7 @@ class Test_Sync_Visibility_Change_Signal extends Sync_REST_Store_Test_Case {
 	 */
 	public function setUp(): void {
 		parent::setUp();
+		$this->anchor_journal();
 		$this->journal  = new Sync_Journal();
 		$this->observer = new Visibility_Observer( $this->journal );
 	}

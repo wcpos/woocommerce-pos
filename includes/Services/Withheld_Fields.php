@@ -117,6 +117,20 @@ final class Withheld_Fields {
 	}
 
 	/**
+	 * Remove cost whoever the user is, for output that someone other than the signed-in user
+	 * can read.
+	 *
+	 * @param mixed $data Response data.
+	 * @return mixed
+	 */
+	public static function without_costs( $data ) {
+		$removed = false;
+		// Works on the PHP data, not through strip(), which removes nothing when PHP cannot decode
+		// the JSON again (a key starting with NUL).
+		return self::remove( $data, array_flip( self::MAP['view_woocommerce_pos_costs'] ), $removed );
+	}
+
+	/**
 	 * Whether the request is served under the permission contract: a WCPOS route, or
 	 * any route when the current user was authenticated by a WCPOS token.
 	 *
@@ -325,6 +339,11 @@ final class Withheld_Fields {
 		$nodes     = (array) $data;
 		$customer  = isset( $withheld[ self::CUSTOMER_EMAIL ] ) && array_key_exists( 'billing', $nodes );
 		foreach ( $nodes as $key => $value ) {
+			// A protected or private property: PHP cannot assign its NUL-led name, and JSON leaves it out.
+			if ( $is_object && 0 === strpos( (string) $key, "\0" ) ) {
+				$removed = true;
+				continue;
+			}
 			if ( \is_string( $key ) && isset( $withheld[ $key ] ) ) {
 				$removed = true;
 				continue;

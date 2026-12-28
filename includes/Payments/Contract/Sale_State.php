@@ -144,6 +144,20 @@ final class Sale_State {
 	}
 
 	/**
+	 * Whether the sale is paid, so giving it back is a refund and never a reopen: the till's
+	 * `isPaidSale` (wcpos/monorepo#3951, the #3184 ruling). A closing status other than `on-hold`
+	 * (the money has not arrived) with `date_paid`, a transaction id, or a captured row no R- reverses.
+	 * The till also counts an offline device authorization; the push lane refuses any authorized row
+	 * as money in motion before it asks this.
+	 */
+	public function paid_sale(): bool {
+		if ( 'on-hold' === $this->status || '' === $this->status || in_array( $this->status, Ledger::IN_PROGRESS_STATUSES, true ) ) {
+			return false;
+		}
+		return $this->dated_paid || '' !== (string) $this->order->get_transaction_id( 'edit' ) || array() !== Ledger::effective_rows( $this->rows );
+	}
+
+	/**
 	 * The payment or attempt still in motion, or null: the first `pending` or `authorized` row, or a
 	 * row with a `pending` refund allocation; else the newest unresolved gateway attempt. Captured, failed
 	 * and voided rows are never in motion.

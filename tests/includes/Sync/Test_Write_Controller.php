@@ -2155,6 +2155,8 @@ class Test_Write_Controller extends WP_UnitTestCase {
 		$order->set_status( 'completed' );
 		$order->update_meta_data( '_pos_user', (string) $old_id );
 		$order->save();
+		$order->set_date_paid( null ); // No money taken: a paid sale is refunded, not reopened (#3184).
+		$order->save();
 		$sale = $this->seedAttributionSale( $order );
 		$this->assertSame( 'sale', $sale['type'] );
 		wp_set_current_user( $actor->ID );
@@ -2604,18 +2606,20 @@ class Test_Write_Controller extends WP_UnitTestCase {
 
 		$result = $this->updateOrder( $order, $payload );
 
-		$this->assertSame( 200, $result->get_status() );
+		if ( in_array( $case, array( 'reopen', 'reopen pending' ), true ) ) {
+			// The sale is paid, so the reopen is refused (#3184) and its request with it.
+			$this->assertInstanceOf( WP_Error::class, $result );
+			$this->assertSame( 'wcpos_reopen_paid', $result->get_error_code() );
+		} else {
+			$this->assertSame( 200, $result->get_status() );
+			$this->assertNotContains( '_wcpos_sale_day_request', array_column( $result->get_data()['document']['meta_data'], 'key' ) );
+		}
 		$after = wc_get_order( $order->get_id() );
 		$this->assertSame( $before, $after->get_meta( '_wcpos_sale_day' ) );
 		$this->assertSame( $before_at, $after->get_meta( '_wcpos_sale_day_at' ) );
 		$this->assertFalse( $after->meta_exists( '_wcpos_sale_day_request' ) );
-		$this->assertNotContains( '_wcpos_sale_day_request', array_column( $result->get_data()['document']['meta_data'], 'key' ) );
 		$this->assertSame( array(), $this->saleDayRecords( $order->get_id() ) );
-		if ( ! in_array( $case, array( 'reopen', 'reopen pending' ), true ) ) {
-			$this->assertSame( $notes, $this->noteContents( $order->get_id() ) );
-		} else {
-			$this->assertSame( array(), array_values( array_filter( $this->noteContents( $order->get_id() ), static fn( $note ) => false !== strpos( $note, 'POS sale day' ) ) ) );
-		}
+		$this->assertSame( $notes, $this->noteContents( $order->get_id() ) );
 		foreach ( $GLOBALS['wcpos_sync_test_rest_do_request_calls'] as $request ) {
 			if ( 'GET' !== $request->get_method() ) {
 				$keys = array_column( $request->get_param( 'meta_data' ) ?? array(), 'key' );
@@ -2725,18 +2729,20 @@ class Test_Write_Controller extends WP_UnitTestCase {
 	}
 
 	/** @dataProvider saleDayReopens */
-	public function test_sale_day_reopen_clears_correction_for_any_user( bool $hpos, string $role, string $status ): void {
+	public function test_sale_day_correction_stays_when_a_reopen_of_the_paid_sale_is_refused_for_any_user( bool $hpos, string $role, string $status ): void {
 		$order = $this->saleDayOrder( $hpos, $role );
 		$this->seedSaleDaySale( $order );
 		$order->update_meta_data( '_wcpos_sale_day', '{"at_gmt":"2026-11-23T09:12:00Z","reason":"Previous correction","by":1}' );
 		$order->update_meta_data( '_wcpos_sale_day_at', '1795425120' );
 		$order->save();
 		$result = $this->updateOrder( $order, array( 'status' => $status ) );
-		$this->assertSame( 200, $result->get_status() );
+		// A paid sale is refunded, not reopened (#3184): its completion, and the correction with it, stay.
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'wcpos_reopen_paid', $result->get_error_code() );
 		$after = wc_get_order( $order->get_id() );
-		$this->assertSame( $status, $after->get_status() );
-		$this->assertSame( '', $after->get_meta( '_wcpos_sale_day' ) );
-		$this->assertSame( '', $after->get_meta( '_wcpos_sale_day_at' ) );
+		$this->assertSame( 'completed', $after->get_status() );
+		$this->assertSame( '{"at_gmt":"2026-11-23T09:12:00Z","reason":"Previous correction","by":1}', $after->get_meta( '_wcpos_sale_day' ) );
+		$this->assertSame( '1795425120', $after->get_meta( '_wcpos_sale_day_at' ) );
 		$this->assertSame( array(), $this->saleDayRecords( $order->get_id() ) );
 		$this->assertSame( array(), array_values( array_filter( $this->noteContents( $order->get_id() ), static fn( $note ) => false !== strpos( $note, 'POS sale day' ) ) ) );
 	}
@@ -2745,7 +2751,7 @@ class Test_Write_Controller extends WP_UnitTestCase {
 	public function test_sale_day_on_a_reopened_sale_is_ignored( bool $hpos ): void {
 		$order = $this->saleDayOrder( $hpos );
 		$this->seedSaleDaySale( $order );
-		$this->assertSame( 200, $this->updateOrder( $order, array( 'status' => 'pos-open' ) )->get_status() );
+		wc_get_order( $order->get_id() )->update_status( 'pos-open' ); // Reopened directly: the push lane refuses a paid sale (#3184).
 		$result = $this->updateOrder( wc_get_order( $order->get_id() ), $this->saleDayPayload( '{"at_gmt":"2026-11-23T09:12:00Z","reason":"Correct sale day","from":""}' ) );
 		$this->assertSame( 200, $result->get_status() );
 		$after = wc_get_order( $order->get_id() );
@@ -3248,6 +3254,8 @@ class Test_Write_Controller extends WP_UnitTestCase {
 		$order->set_status( 'completed' );
 		$order->update_meta_data( '_pos_user', (string) $old_user );
 		$order->update_meta_data( '_pos_store', (string) $old_store );
+		$order->save();
+		$order->set_date_paid( null ); // No money taken: a paid sale is refunded, not reopened (#3184).
 		$order->save();
 		$this->seedAttributionSale( $order );
 		wp_set_current_user( $new_user );
