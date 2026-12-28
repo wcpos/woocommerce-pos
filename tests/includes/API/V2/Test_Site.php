@@ -114,7 +114,12 @@ class Test_Site extends WCPOS_REST_Unit_Test_Case {
 		$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
 		try {
 			// Act.
-			$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/status' ) );
+			$request  = $this->wp_rest_get_request( '/wcpos/v2/status' );
+			$response = $this->server->dispatch( $request );
+			$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
+			$server = $this->silent_server();
+			$served = apply_filters( 'rest_pre_serve_request', false, $response, $request, $server );
+			$this->assertFalse( $served );
 			wp_set_current_user( 0 );
 			Tax_Id_Detector::reset_request_state();
 			$data = ( new API() )->rest_index( new WP_REST_Response( array() ) )->get_data();
@@ -125,6 +130,38 @@ class Test_Site extends WCPOS_REST_Unit_Test_Case {
 		} finally {
 			delete_transient( 'wcpos_tax_id_order_scan' );
 		}
+	}
+
+	/** Serving a WordPress route for a cashier does not start the scan. */
+	public function test_tax_id_meta_keys_other_rest_route_does_not_scan(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$request  = new WP_REST_Request( 'GET', '/wp/v2/types' );
+		$response = new WP_REST_Response();
+		$server   = $this->silent_server();
+		try {
+			// Act.
+			apply_filters( 'rest_pre_serve_request', false, $response, $request, $server );
+
+			// Assert.
+			$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
+		} finally {
+			wp_set_current_user( 0 );
+			delete_transient( 'wcpos_tax_id_order_scan' );
+		}
+	}
+
+	/** Discard the headers Rest_Cors sends while serving a request. */
+	private function silent_server(): \WP_REST_Server {
+		return new class() extends \WP_REST_Server {
+			public function send_header( $key, $value ) {}
+		};
 	}
 
 	/**

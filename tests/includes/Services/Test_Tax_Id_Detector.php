@@ -115,6 +115,45 @@ abstract class Tax_Id_Detector_Storage_Test_Case extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( Order_Meta_Store::schema()['meta'], implode( "\n", $this->queries ) );
 	}
 
+	/** A logged-in customer cannot start an order scan. */
+	public function test_cached_order_scan_logged_in_user_without_pos_access_does_not_scan(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'customer' ) ) );
+
+		// Act.
+		$scan = Tax_Id_Detector::cached_order_scan();
+
+		// Assert.
+		$this->assertSame( array(), $scan );
+		$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
+	}
+
+	/** A cashier replaces a corrupt transient with a fresh scan. */
+	public function test_cached_order_scan_corrupt_value_is_replaced_by_a_scan(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		set_transient( 'wcpos_tax_id_order_scan', 'broken' );
+
+		// Act.
+		$scan = Tax_Id_Detector::cached_order_scan();
+
+		// Assert.
+		$this->assertSame( array( 'eu_vat' => '_billing_eu_vat_number' ), $scan );
+		$this->assertSame( $scan, get_transient( 'wcpos_tax_id_order_scan' ) );
+	}
+
 	/** Even an empty scan is a hit for a cashier. */
 	public function test_cached_order_scan_stored_empty_array_skips_query(): void {
 		Tax_Id_Detector::reset_request_state();
@@ -332,6 +371,28 @@ class Test_Tax_Id_Detector extends Tax_Id_Detector_Storage_Test_Case {
 			// Assert.
 			$this->assertContains( '_billing_cf', $keys );
 			$this->assertNotContains( '_billing_codice_fiscale', $keys );
+		} finally {
+			update_option( 'active_plugins', $plugins );
+		}
+	}
+
+	/** A recognised plugin leaves the stored scan intact when building the summary. */
+	public function test_summary_active_plugin_leaves_stored_scan_alone(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$plugins = get_option( 'active_plugins' );
+		$scan    = array( 'eu_vat' => '_billing_eu_vat_number' );
+		set_transient( 'wcpos_tax_id_order_scan', $scan );
+		try {
+			update_option( 'active_plugins', array_merge( $plugins, array( 'woocommerce-eu-vat-number/woocommerce-eu-vat-number.php' ) ) );
+
+			// Act.
+			( new Tax_Id_Detector() )->summary();
+
+			// Assert.
+			$this->assertSame( $scan, get_transient( 'wcpos_tax_id_order_scan' ) );
 		} finally {
 			update_option( 'active_plugins', $plugins );
 		}

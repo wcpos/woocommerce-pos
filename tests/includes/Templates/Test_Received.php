@@ -10,6 +10,7 @@ namespace WCPOS\WooCommercePOS\Tests\Templates;
 require_once __DIR__ . '/../../Helpers/Withheld_Fields_Walk.php';
 
 use Automattic\WooCommerce\RestApi\UnitTests\Helpers\OrderHelper;
+use WCPOS\WooCommercePOS\Services\Tax_Id_Detector;
 use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 use WCPOS\WooCommercePOS\Templates\Received;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
@@ -78,6 +79,59 @@ class Test_Received extends WCPOS_REST_Unit_Test_Case {
 		$payload = json_decode( $matches[1], true );
 		$this->assertSame( $order->get_id(), $payload['id'] );
 		$this->assertSame( 'processing', $payload['status'] );
+	}
+
+	/** A visitor viewing an order with a known cashier cannot start the tax ID scan. */
+	public function test_received_page_visitor_with_known_cashier_does_not_start_tax_id_scan(): void {
+		Tax_Id_Detector::reset_request_state();
+
+		// Arrange.
+		$order = OrderHelper::create_order( array( 'status' => 'processing' ) );
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->update_meta_data( '_pos_user', self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$order->save();
+		wp_set_current_user( 0 );
+		delete_transient( 'wcpos_tax_id_order_scan' );
+		try {
+			// Act.
+			$output = $this->render_received( $order );
+
+			// Assert.
+			$this->assertStringContainsString( "action: 'wcpos-payment-received'", $output );
+			$this->assertSame( 1, preg_match( '/var order = (.+);/', $output, $matches ) );
+			$payload = json_decode( $matches[1], true );
+			$this->assertSame( $order->get_id(), $payload['id'] );
+			$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
+		} finally {
+			delete_transient( 'wcpos_tax_id_order_scan' );
+			Tax_Id_Detector::reset_request_state();
+		}
+	}
+
+	/** A visitor viewing an order without a cashier cannot start the tax ID scan. */
+	public function test_received_page_visitor_without_cashier_does_not_start_tax_id_scan(): void {
+		Tax_Id_Detector::reset_request_state();
+
+		// Arrange.
+		$order = OrderHelper::create_order( array( 'status' => 'processing' ) );
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( 0 );
+		delete_transient( 'wcpos_tax_id_order_scan' );
+		try {
+			// Act.
+			$output = $this->render_received( $order );
+
+			// Assert.
+			$this->assertStringContainsString( "action: 'wcpos-payment-received'", $output );
+			$this->assertSame( 1, preg_match( '/var order = (.+);/', $output, $matches ) );
+			$payload = json_decode( $matches[1], true );
+			$this->assertSame( $order->get_id(), $payload['id'] );
+			$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
+		} finally {
+			delete_transient( 'wcpos_tax_id_order_scan' );
+			Tax_Id_Detector::reset_request_state();
+		}
 	}
 
 	/**

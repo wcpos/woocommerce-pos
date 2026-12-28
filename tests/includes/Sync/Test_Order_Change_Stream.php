@@ -228,8 +228,6 @@ class Test_Order_Change_Stream extends Sync_REST_Store_Test_Case {
 			$ids[] = $added->get_id();
 			return $ids;
 		};
-		// A filled cache keeps the tax ID order scan, which is not part of the stream, out of this request.
-		set_transient( 'wcpos_tax_id_order_scan', array() );
 		$queries = array();
 		$spy     = static function ( $query ) use ( &$queries ) {
 			$queries[] = (string) $query;

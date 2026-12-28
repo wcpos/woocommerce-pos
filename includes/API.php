@@ -101,6 +101,7 @@ class API {
 		add_filter( 'rest_pre_dispatch', array( $this, 'rest_pre_dispatch' ), 10, 3 );
 		add_filter( 'rest_pre_dispatch', array( $this, 'clear_third_party_jwt_error' ), 50, 3 );
 		add_filter( 'rest_post_dispatch', array( $this, 'rest_post_dispatch' ), 10, 3 );
+		add_filter( 'rest_pre_serve_request', array( $this, 'rest_pre_serve_request' ), 10, 3 );
 	}
 
 	/**
@@ -451,9 +452,6 @@ class API {
 			}
 		}
 
-		// The app reads keys from the anonymous index, so the first logged-in POS request refills a lost cache.
-		Tax_Id_Detector::cached_order_scan();
-
 		$max_length = 10000;
 
 		// The sync sub-surface speaks its own wire contract (include = raw id
@@ -513,6 +511,25 @@ class API {
 		}
 
 		return $response;
+	}
+
+	/**
+	 * The app reads tax ID keys from the anonymous index, so the first logged-in POS request refills a lost cache.
+	 * Internal dispatches such as the order-received page's can grant POS access to visitors
+	 * but never reach this hook.
+	 *
+	 * @param bool            $served  Whether the response has already been served.
+	 * @param mixed           $result  REST response.
+	 * @param WP_REST_Request $request REST request.
+	 *
+	 * @return bool
+	 */
+	public function rest_pre_serve_request( $served, $result, $request ) {
+		if ( $this->route_classifier->in_wcpos_namespace( $request->get_route() ) ) {
+			Tax_Id_Detector::cached_order_scan();
+		}
+
+		return $served;
 	}
 
 	/**
