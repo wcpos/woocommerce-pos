@@ -1038,7 +1038,7 @@ class Order_Writer extends Null_Writer {
 					$provenance_refused[] = $key;
 				}
 			}
-			if ( $authorized && (string) $order->get_meta( '_pos_store' ) !== (string) $reassignment['_pos_store'] ) {
+			if ( $authorized && self::store_key( $order->get_meta( '_pos_store' ) ) !== self::store_key( $reassignment['_pos_store'] ) ) {
 				$fill_meta['_pos_store'] = (string) $reassignment['_pos_store'];
 			}
 		}
@@ -1302,7 +1302,7 @@ class Order_Writer extends Null_Writer {
 			$cashier_allowed = $target_user && $target_user->has_cap( 'access_woocommerce_pos' );
 		}
 		$cashier_changed = null !== $new_user && $cashier_allowed && (string) $old_user !== (string) $new_user;
-		$store_changed = $context['store_authorized'] && (string) $old_store !== (string) $change['_pos_store'];
+		$store_changed = $context['store_authorized'] && self::store_key( $old_store ) !== self::store_key( $change['_pos_store'] );
 		$enters_cart = $this->enters_pos_cart( $data, $current );
 		if ( ( $cashier_changed || $store_changed ) && ! $enters_cart && ! Fiscal_Record_Writers::instance()->record_reattribution(
 			$order,
@@ -1343,6 +1343,17 @@ class Order_Writer extends Null_Writer {
 		if ( array_key_exists( 'customer_id', $current ) && array_key_exists( 'customer_id', $data ) && (int) $current['customer_id'] !== (int) $data['customer_id'] ) {
 			Order_Notes::add_pos_customer_change_note( $order, $current['customer_id'], $data['customer_id'] );
 		}
+	}
+
+	/**
+	 * The store an order's `_pos_store` names, for comparing two of them: absent, '' and an id <= 0 ('0' is
+	 * the till's single-store sentinel) are all the site's default store, as Order_Notes::store_name() names
+	 * them. Without this a Free till echoing '0' over an order with no `_pos_store` read as a store change.
+	 *
+	 * @param mixed $store A stored or pushed `_pos_store` value.
+	 */
+	private static function store_key( $store ): string {
+		return '' === (string) $store || ( is_numeric( $store ) && (int) $store <= 0 ) ? '' : (string) $store;
 	}
 
 	/**
