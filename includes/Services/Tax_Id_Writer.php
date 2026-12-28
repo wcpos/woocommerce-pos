@@ -28,6 +28,7 @@ namespace WCPOS\WooCommercePOS\Services;
 
 use WC_Abstract_Order;
 use WCPOS\WooCommercePOS\Logger;
+use WCPOS\WooCommercePOS\Sync\Meta_Entry;
 
 /**
  * Tax_Id_Writer class.
@@ -187,6 +188,59 @@ class Tax_Id_Writer {
 		}
 
 		return ( new Tax_Id_Detector() )->summary()['write_map'];
+	}
+
+	/**
+	 * Drop the `meta_data` rows of an update that `tax_ids` in the same request already decides.
+	 *
+	 * The till sends back the meta it last pulled, so such a row can be older than the stored number.
+	 * WooCommerce saves the rows before plan_write() looks, and would replace another plugin's number unseen.
+	 *
+	 * @param array<int,mixed>         $rows        The request's `meta_data`: arrays or objects.
+	 * @param array<int,mixed>         $tax_ids     The request's raw TaxId[].
+	 * @param array<int,\WC_Meta_Data> $stored      The record's stored meta.
+	 * @param bool                     $is_customer Customers hold both spellings of a key as one field.
+	 *
+	 * @return array<int,mixed> The rows to forward, in the same order.
+	 */
+	public static function without_tax_id_rows( array $rows, array $tax_ids, array $stored, bool $is_customer ): array {
+		$incoming = self::normalize_input( $tax_ids );
+		$keys     = array_merge(
+			array( Tax_Id_Reader::CANONICAL_META_KEY, self::OWNED_KEYS_META_KEY, self::VERIFIED_META_KEY ),
+			self::build_updates( $incoming, self::resolve_write_map( $incoming, null ) )['owned']
+		);
+		foreach ( $stored as $meta ) {
+			if ( self::OWNED_KEYS_META_KEY === $meta->key ) {
+				$keys = array_merge( $keys, array_diff( array_filter( (array) $meta->value, 'is_string' ), array( '' ) ) );
+			}
+		}
+
+		$decided = static function ( $key ) use ( $keys, $is_customer ): bool {
+			foreach ( \is_scalar( $key ) ? $keys : array() as $tax_key ) {
+				if ( (string) $key === $tax_key || ( $is_customer && ltrim( (string) $key, '_' ) === ltrim( $tax_key, '_' ) ) ) {
+					return true;
+				}
+			}
+			return false;
+		};
+
+		// WooCommerce resolves a row by its id first, so a row with another key would rename the stored one.
+		$ids = array();
+		foreach ( $stored as $meta ) {
+			if ( $decided( $meta->key ) ) {
+				$ids[] = (int) $meta->id;
+			}
+		}
+
+		return array_values(
+			array_filter(
+				$rows,
+				static function ( $row ) use ( $decided, $ids ): bool {
+					$id = \is_array( $row ) ? ( $row['id'] ?? null ) : ( \is_object( $row ) ? ( $row->id ?? null ) : null );
+					return ! $decided( Meta_Entry::key( $row ) ) && ! ( is_numeric( $id ) && \in_array( (int) $id, $ids, true ) );
+				}
+			)
+		);
 	}
 
 	/**
