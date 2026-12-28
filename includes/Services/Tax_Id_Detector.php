@@ -18,6 +18,8 @@
 
 namespace WCPOS\WooCommercePOS\Services;
 
+use WCPOS\WooCommercePOS\Logger;
+
 /**
  * Tax_Id_Detector class.
  */
@@ -336,6 +338,7 @@ class Tax_Id_Detector {
 	/**
 	 * Cache key names only. Nothing reads this cache as configuration.
 	 * Anonymous misses skip the scan so public requests cannot trigger it.
+	 * Cache a failed scan as empty for one hour to avoid retrying on every request.
 	 *
 	 * @return array<string,string> Inferred key names by tax ID type.
 	 */
@@ -348,8 +351,14 @@ class Tax_Id_Detector {
 			return array();
 		}
 
-		$scan = self::infer_from_recent_orders();
-		set_transient( self::ORDER_SCAN_TRANSIENT, $scan );
+		try {
+			$scan = self::infer_from_recent_orders();
+		} catch ( \Throwable $e ) {
+			$scan     = array();
+			$lifetime = HOUR_IN_SECONDS;
+			Logger::warning( 'Tax ID order scan failed: ' . $e->getMessage() );
+		}
+		set_transient( self::ORDER_SCAN_TRANSIENT, $scan, $lifetime ?? 0 );
 		return $scan;
 	}
 

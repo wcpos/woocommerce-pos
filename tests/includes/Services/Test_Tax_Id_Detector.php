@@ -333,6 +333,44 @@ abstract class Tax_Id_Detector_Storage_Test_Case extends WP_UnitTestCase {
  * @coversNothing
  */
 class Test_Tax_Id_Detector extends Tax_Id_Detector_Storage_Test_Case {
+	/** A failed order scan leaves overrides and defaults available for an hour. */
+	public function test_cached_order_scan_that_throws_falls_back_and_waits_an_hour(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		update_option( 'woocommerce_pos_settings_tax_ids', array( 'write_map' => array( 'eu_vat' => '_my_vat_field' ) ) );
+		$scans = 0;
+		$fail  = static function () use ( &$scans ) {
+			++$scans;
+			throw new \Error( 'broken order filter' );
+		};
+		add_filter( 'woocommerce_order_query_args', $fail );
+		try {
+			// Act.
+			$first  = Tax_Id_Detector::published_meta_keys();
+			$second = Tax_Id_Detector::published_meta_keys();
+
+			// Assert.
+			$this->assertSame( $first, $second );
+			$this->assertContains( '_my_vat_field', $first );
+			$this->assertContains( '_billing_cpf', $first );
+			$this->assertNotContains( '_billing_eu_vat_number', $first );
+			$this->assertSame( 1, $scans );
+			$this->assertSame( array(), get_transient( 'wcpos_tax_id_order_scan' ) );
+			$timeout = (int) get_option( '_transient_timeout_wcpos_tax_id_order_scan' );
+			$this->assertGreaterThan( time(), $timeout );
+			$this->assertLessThanOrEqual( time() + HOUR_IN_SECONDS, $timeout );
+		} finally {
+			remove_filter( 'woocommerce_order_query_args', $fail );
+			delete_option( 'woocommerce_pos_settings_tax_ids' );
+		}
+	}
+
 	/** Changing settings takes effect while the scan stays warm. */
 	public function test_published_meta_keys_warm_scan_applies_settings_change_immediately(): void {
 		Tax_Id_Detector::reset_request_state();

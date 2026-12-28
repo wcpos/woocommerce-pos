@@ -132,6 +132,36 @@ class Test_Site extends WCPOS_REST_Unit_Test_Case {
 		}
 	}
 
+	/** A second POS request reuses an empty scan. */
+	public function test_tax_id_meta_keys_empty_scan_is_stored_and_runs_once(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		wc_create_order();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$request = $this->wp_rest_get_request( '/wcpos/v2/status' );
+		$scans   = 0;
+		$count   = static function ( $args ) use ( &$scans ) {
+			++$scans;
+			return $args;
+		};
+		add_filter( 'woocommerce_order_query_args', $count );
+		try {
+			// Act.
+			apply_filters( 'rest_pre_serve_request', false, new WP_REST_Response(), $request, $this->silent_server() );
+			apply_filters( 'rest_pre_serve_request', false, new WP_REST_Response(), $request, $this->silent_server() );
+
+			// Assert.
+			$this->assertSame( 1, $scans );
+			$this->assertSame( array(), get_transient( 'wcpos_tax_id_order_scan' ) );
+		} finally {
+			remove_filter( 'woocommerce_order_query_args', $count );
+			wp_set_current_user( 0 );
+			delete_transient( 'wcpos_tax_id_order_scan' );
+		}
+	}
+
 	/** Serving a WordPress route for a cashier does not start the scan. */
 	public function test_tax_id_meta_keys_other_rest_route_does_not_scan(): void {
 		Tax_Id_Detector::reset_request_state();
