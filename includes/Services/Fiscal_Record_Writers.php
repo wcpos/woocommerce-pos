@@ -710,7 +710,10 @@ final class Fiscal_Record_Writers {
 	private function write_late_sale( WC_Order $order, array $completion, array $sale, string $session_id, bool $notify ): bool {
 		$closure = ( new Closure_Store() )->for_session( $session_id );
 		if ( null !== $closure ) {
-			$own       = $session_id === $this->sale_session( $order, $completion );
+			$completed_in = $this->sale_session( $order, $completion );
+			// Joined tills share one closure, so a completion on either writes the same record.
+			$own       = $session_id === $completed_in
+				|| ( '' !== $completed_in && ( ( new Closure_Store() )->for_session( $completed_in )['id'] ?? null ) === $closure['id'] );
 			$source_id = $own
 				? Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] )
 				: Fiscal_Record_Store::digest_source_id( 'late_sale:' . $sale['id'] . ':' . $closure['id'] );
@@ -799,11 +802,13 @@ final class Fiscal_Record_Writers {
 			return null;
 		}
 
+		// A sale completed on a joined till is in this drawer too.
+		$members  = ( new Register_Session_Store() )->member_ids( $closure['session_id'] );
 		$ids      = array();
 		$followed = false;
 		$position = null;
 		foreach ( Completion_History::of( $order )->entries() as $entry ) {
-			if ( ( $entry['session'] ?? null ) === $closure['session_id'] ) {
+			if ( in_array( $entry['session'] ?? null, $members, true ) ) {
 				$ids[] = $entry['id'];
 			}
 			if ( ( $entry['id'] ?? null ) === $completion['id'] ) {
@@ -823,10 +828,10 @@ final class Fiscal_Record_Writers {
 			}
 		}
 		$listed_id = $ids[ min( $count, count( $ids ) ) - 1 ] ?? null;
-		$late      = $session_id === $closure['session_id'] && $position > $count;
+		$late      = in_array( $session_id, $members, true ) && $position > $count;
 		$facts     = $late && ! $followed ? Session_Figures::recorded_sale_facts( (array) $sale['payload'] ) : null;
 		$previous  = $this->previous_completion( $order, $completion );
-		if ( null === $previous || $previous['session'] !== $closure['session_id'] || ( $session_id === $closure['session_id'] && ! $late ) ) {
+		if ( null === $previous || ! in_array( $previous['session'], $members, true ) || ( in_array( $session_id, $members, true ) && ! $late ) ) {
 			return $facts;
 		}
 		if ( $listed_id === $previous['id'] && null !== $counted_facts ) {
@@ -1540,19 +1545,21 @@ final class Fiscal_Record_Writers {
 			return;
 		}
 		try {
-			$left             = self::UNLISTED_SALES_PER_CLOSE;
-			$args             = array( 'session_id' => $closure['session_id'] );
-			$args['type']     = 'sale';
-			$args['per_page'] = Fiscal_Record_Store::MAX_PER_PAGE;
-			$args['page']     = 1;
-			do {
-				$sales = $this->store->list( $args );
-				foreach ( $sales as $sale ) {
-					$left = $this->correct_unlisted_sale( $closure, $sale, $left );
-					Order_Meta_Store::forget( (int) $sale['order_id'] );
-				}
-				++$args['page'];
-			} while ( isset( $sales[ Fiscal_Record_Store::MAX_PER_PAGE - 1 ] ) );
+			$left = self::UNLISTED_SALES_PER_CLOSE;
+			foreach ( ( new Register_Session_Store() )->member_ids( $closure['session_id'] ) as $session_id ) {
+				$args             = array( 'session_id' => $session_id );
+				$args['type']     = 'sale';
+				$args['per_page'] = Fiscal_Record_Store::MAX_PER_PAGE;
+				$args['page']     = 1;
+				do {
+					$sales = $this->store->list( $args );
+					foreach ( $sales as $sale ) {
+						$left = $this->correct_unlisted_sale( $closure, $sale, $left );
+						Order_Meta_Store::forget( (int) $sale['order_id'] );
+					}
+					++$args['page'];
+				} while ( isset( $sales[ Fiscal_Record_Store::MAX_PER_PAGE - 1 ] ) );
+			}
 		} catch ( \Throwable $error ) {
 			Logger::log( sprintf( 'Fiscal sale check for closure %s failed: %s', $closure['id'], $error->getMessage() ) );
 		}

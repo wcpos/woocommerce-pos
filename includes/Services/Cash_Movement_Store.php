@@ -245,6 +245,9 @@ final class Cash_Movement_Store {
 	 * @param string $created_at UTC SQL timestamp.
 	 */
 	public function accepts( array $session, string $created_at ): bool {
+		if ( ! empty( $session['joined_session_id'] ) ) {
+			return true;
+		}
 		$accepted = 'open' === $session['status'] || ( in_array( $session['status'], array( 'counting', 'closed' ), true ) && null !== $session['counting_started_at_gmt'] && $created_at < $session['counting_started_at_gmt'] );
 		if ( ! $accepted ) {
 			Logger::warning(

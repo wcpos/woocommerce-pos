@@ -62,10 +62,11 @@ class Product_Writer extends Null_Writer {
 	}
 
 	/** Keep the quantity from the revision compare, not a post-forward read. */
-	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): void {
+	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): array {
 		if ( null !== $this->stock ) {
 			$this->stock['s0'] = $current['stock_quantity'] ?? null;
 		}
+		return array();
 	}
 
 	/** Consume the pending write once, only after a successful forward. */

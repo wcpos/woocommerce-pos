@@ -21,7 +21,7 @@ final class Register_Session_Store {
 	 * Closure_Store, and the movements array is read only through Cash_Movement_Store,
 	 * so a session route never selects them.
 	 */
-	private const COLUMNS = 'id, register_id, store_id, status, opened_at_gmt, business_day, opened_by, expected_float, counted_float, opening_variance, counting_started_at_gmt, counting_by, float_source, carried_from_closure_id, closed_at_gmt, closed_by, approved_by, approved_counted, approved_expected, counted, closure_id, created_at_gmt';
+	private const COLUMNS = 'id, register_id, store_id, status, opened_at_gmt, business_day, opened_by, expected_float, counted_float, opening_variance, counting_started_at_gmt, counting_by, float_source, carried_from_closure_id, joined_session_id, closed_at_gmt, closed_by, approved_by, approved_counted, approved_expected, counted, closure_id, created_at_gmt';
 
 	/** Build the schema.
 	 *
@@ -44,6 +44,7 @@ final class Register_Session_Store {
 			counting_by BIGINT NULL,
 			float_source VARCHAR(16) NULL,
 			carried_from_closure_id CHAR(36) NULL,
+			joined_session_id CHAR(36) NULL,
 			closed_at_gmt DATETIME NULL,
 			closed_by BIGINT NULL,
 			approved_by BIGINT NULL,
@@ -63,7 +64,8 @@ final class Register_Session_Store {
 			KEY store_status (store_id, status),
 			UNIQUE KEY register_number (register_id, number),
 			UNIQUE KEY closure_id (closure_id),
-			KEY store_closed (store_id, closed_at_gmt)
+			KEY store_closed (store_id, closed_at_gmt),
+			KEY joined_session (joined_session_id)
 		) {$charset_collate};";
 	}
 
@@ -94,6 +96,9 @@ final class Register_Session_Store {
 				$where[] = null === $args[ $key ] ? "{$key} IS NULL" : $wpdb->prepare( "{$key} = %s", $args[ $key ] );
 			}
 		}
+		if ( ! array_key_exists( 'id', $args ) ) {
+			$where[] = 'joined_session_id IS NULL';
+		}
 		if ( ! empty( $args['not_closed'] ) ) {
 			$where[] = "status != 'closed'";
 		}
@@ -109,6 +114,33 @@ final class Register_Session_Store {
 			throw new \RuntimeException( 'Register session read failed.' );
 		}
 		return array_map( array( self::class, 'normalize_row' ), $rows );
+	}
+
+	/** Refused openings joined to this session, in arrival order.
+	 *
+	 * @param string $session_id Session UUID.
+	 * @throws \RuntimeException On read failure.
+	 */
+	public function joined_to( string $session_id ): array {
+		global $wpdb;
+		$this->ensure_installed();
+		$table = $this->table_name();
+		$columns = self::COLUMNS;
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Owned table and fixed columns.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT {$columns} FROM {$table} WHERE joined_session_id = %s ORDER BY created_at_gmt, id", $session_id ), ARRAY_A );
+		if ( '' !== $wpdb->last_error ) {
+			throw new \RuntimeException( 'Register session read failed.' );
+		}
+		return array_map( array( self::class, 'normalize_row' ), $rows );
+	}
+
+	/** Session ids counted together, starting with the drawer's own session.
+	 *
+	 * @param string $session_id Session UUID.
+	 * @return string[]
+	 */
+	public function member_ids( string $session_id ): array {
+		return array_merge( array( $session_id ), array_column( $this->joined_to( $session_id ), 'id' ) );
 	}
 
 	/** Current (not closed) sessions keyed by register id; one query for the whole list.
@@ -169,7 +201,7 @@ final class Register_Session_Store {
 			// was lost, and returning the existing row IS the success path. A warning here
 			// would appear in the merchant's log for every recovered network timeout.
 			$this->log_replay( $existing );
-			return $existing;
+			return $existing['joined_session_id'] ? $this->joined_refusal( $existing ) : $existing;
 		}
 		return ( new Register_Store() )->with_lock(
 			$fields['register_id'],
@@ -193,7 +225,7 @@ final class Register_Session_Store {
 		$existing = $this->get( $fields['id'] );
 		if ( $existing ) {
 			$this->log_replay( $existing );
-			return $existing;
+			return $existing['joined_session_id'] ? $this->joined_refusal( $existing ) : $existing;
 		}
 		if ( $under_lock ) {
 			$validated = $under_lock( $fields );
@@ -208,6 +240,29 @@ final class Register_Session_Store {
 				'not_closed' => true,
 			)
 		);
+		// A register can move stores mid-session, and its sales must stay with their store.
+		$store_id = isset( $fields['store_id'] ) ? (int) $fields['store_id'] : null;
+		$joins = $open && empty( $fields['carried_from_closure_id'] ) && $open[0]['store_id'] === $store_id;
+		if ( ! $open || $joins ) {
+			$fields['status'] = $joins ? 'closed' : 'open';
+			$fields['created_at_gmt'] = current_time( 'mysql', true );
+			if ( $joins ) {
+				$fields['joined_session_id'] = $open[0]['id'];
+				$fields['counting_started_at_gmt'] = $fields['created_at_gmt'];
+				$fields['closed_at_gmt'] = $fields['created_at_gmt'];
+			}
+			$fields['opening_variance'] = null === $fields['expected_float'] ? null : $wpdb->get_var( $wpdb->prepare( 'SELECT CAST(%s AS DECIMAL(19,4)) - CAST(%s AS DECIMAL(19,4))', $fields['counted_float'], $fields['expected_float'] ) );
+			if ( false === $wpdb->insert( $this->table_name(), $fields ) ) {
+				Logger::warning(
+					'Register session write refused: storage operation failed',
+					array(
+						'session_id' => $fields['id'],
+						'user_id' => get_current_user_id(),
+					)
+				);
+				throw new \RuntimeException( 'Session write failed.' );
+			}
+		}
 		if ( $open ) {
 			Logger::warning(
 				'Register session opening refused: register already has an open session',
@@ -219,6 +274,9 @@ final class Register_Session_Store {
 					'user_id' => get_current_user_id(),
 				)
 			);
+			if ( $joins ) {
+				return $this->joined_refusal( $fields );
+			}
 			return new \WP_Error(
 				'wcpos_session_already_open',
 				__( 'This register already has an open session.', 'woocommerce-pos' ),
@@ -227,19 +285,6 @@ final class Register_Session_Store {
 					'session_id' => $open[0]['id'],
 				)
 			);
-		}
-		$fields['status'] = 'open';
-		$fields['created_at_gmt'] = current_time( 'mysql', true );
-		$fields['opening_variance'] = null === $fields['expected_float'] ? null : $wpdb->get_var( $wpdb->prepare( 'SELECT CAST(%s AS DECIMAL(19,4)) - CAST(%s AS DECIMAL(19,4))', $fields['counted_float'], $fields['expected_float'] ) );
-		if ( false === $wpdb->insert( $this->table_name(), $fields ) ) {
-			Logger::warning(
-				'Register session write refused: storage operation failed',
-				array(
-					'session_id' => $fields['id'],
-					'user_id' => get_current_user_id(),
-				)
-			);
-			throw new \RuntimeException( 'Session write failed.' );
 		}
 		$row = $this->get( $fields['id'] );
 		Logger::log(
@@ -252,6 +297,22 @@ final class Register_Session_Store {
 			)
 		);
 		return $row;
+	}
+
+	/** Reproduce the original refusal even after the drawer has closed.
+	 *
+	 * @param array $row Saved joined session.
+	 */
+	public function joined_refusal( array $row ): \WP_Error {
+		return new \WP_Error(
+			'wcpos_session_already_open',
+			__( 'This register already has an open session.', 'woocommerce-pos' ),
+			array(
+				'status' => 409,
+				'session_id' => $row['joined_session_id'],
+				'joined' => true,
+			)
+		);
 	}
 
 	/** An idempotent replay returned the existing row: the success path, not a fault.

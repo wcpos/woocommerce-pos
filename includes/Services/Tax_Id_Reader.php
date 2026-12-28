@@ -50,6 +50,9 @@ class Tax_Id_Reader {
 	 */
 	const HANDLER_AELIA_EU_VAT = '__aelia_eu_vat__';
 
+	/** The types a number in a generic VAT key or Aelia's array is read as. */
+	private const VAT_TYPES = array( Tax_Id_Types::TYPE_EU_VAT, Tax_Id_Types::TYPE_GB_VAT );
+
 	/**
 	 * Order-meta fallback chain. Keys are real meta keys; values are either a
 	 * tax-ID type constant (from Tax_Id_Types) or one of the HANDLER_* sentinels.
@@ -117,6 +120,16 @@ class Tax_Id_Reader {
 			$meta_map[ $meta_key ] = $order->get_meta( $meta_key, true );
 		}
 
+		if ( $has_canonical ) {
+			$current = array();
+			foreach ( $owned_keys as $meta_key ) {
+				if ( \is_string( $meta_key ) && '' !== $meta_key ) {
+					$current[ $meta_key ] = $order->get_meta( $meta_key, true );
+				}
+			}
+			$meta_map[ self::CANONICAL_META_KEY ] = self::with_changed_numbers( $meta_map[ self::CANONICAL_META_KEY ], $current, $billing_country );
+		}
+
 		return self::parse_meta_map( $meta_map, $billing_country );
 	}
 
@@ -162,7 +175,134 @@ class Tax_Id_Reader {
 			}
 		}
 
+		if ( $has_canonical ) {
+			$current = array();
+			foreach ( $owned_keys as $meta_key ) {
+				if ( ! \is_string( $meta_key ) || '' === $meta_key ) {
+					continue;
+				}
+				$current[ $meta_key ] = get_user_meta( $user_id, ltrim( $meta_key, '_' ), true );
+				if ( '' === $current[ $meta_key ] ) {
+					$current[ $meta_key ] = get_user_meta( $user_id, $meta_key, true );
+				}
+			}
+			$meta_map[ self::CANONICAL_META_KEY ] = self::with_changed_numbers( $meta_map[ self::CANONICAL_META_KEY ], $current, $billing_country );
+		}
+
 		return self::parse_meta_map( $meta_map, $billing_country );
+	}
+
+	/**
+	 * Owned keys that no longer hold a number WCPOS wrote.
+	 *
+	 * @param array<int,array<string,mixed>> $canonical Parsed stored list.
+	 * @param array<string,mixed>            $current   Owned order-style meta key => value stored now.
+	 *
+	 * @return array<string,array{number:string,entry:null|int}> number: what the key holds now.
+	 *         entry: index in $canonical of the entry WCPOS had written there, null when unclear.
+	 */
+	public static function changed_keys( array $canonical, array $current ): array {
+		$changed    = array();
+		$candidates = $canonical;
+		foreach ( $current as $meta_key => $raw ) {
+			if ( '_eu_vat_data' === $meta_key ) {
+				$raw = self::parse_aelia( $raw )['value'] ?? '';
+			}
+			$number = is_scalar( $raw ) ? self::normalize_value( (string) $raw ) : '';
+			if ( '' === $number ) {
+				continue;
+			}
+
+			$ours = false;
+			foreach ( $canonical as $index => $entry ) {
+				// Other plugins often store a VAT number without its country prefix.
+				if ( $entry['value'] === $number || ( ! empty( $entry['country'] ) && $entry['country'] . $number === $entry['value'] ) ) {
+					$ours = true;
+					unset( $candidates[ $index ] );
+				}
+			}
+			if ( ! $ours ) {
+				$changed[ $meta_key ] = array(
+					'number' => $number,
+					'entry'  => null,
+				);
+			}
+		}
+
+		foreach ( array_keys( $changed ) as $meta_key ) {
+			$index = null;
+			foreach ( $candidates as $candidate => $entry ) {
+				if ( self::type_fits_key( $entry['type'], (string) $meta_key ) ) {
+					$index = $candidate;
+					break;
+				}
+			}
+			if ( null === $index && 1 === \count( $candidates ) ) {
+				$index = array_key_first( $candidates );
+			}
+			if ( null !== $index ) {
+				$changed[ $meta_key ]['entry'] = $index;
+				unset( $candidates[ $index ] );
+			}
+		}
+
+		return $changed;
+	}
+
+	/**
+	 * The stored list, with the current number in place of each one another plugin changed.
+	 *
+	 * @param mixed               $raw_canonical   Stored list, known to parse.
+	 * @param array<string,mixed> $current         Owned order-style meta key => value stored now.
+	 * @param string              $billing_country ISO alpha-2 country code or an empty string.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function with_changed_numbers( $raw_canonical, array $current, string $billing_country ): array {
+		$list = (array) self::parse_canonical( $raw_canonical );
+		foreach ( self::changed_keys( $list, $current ) as $meta_key => $change ) {
+			$handler = self::ORDER_FALLBACK_KEYS[ $meta_key ] ?? self::HANDLER_GENERIC_VAT;
+			$entry   = null === $change['entry'] ? null : $list[ $change['entry'] ];
+
+			if ( self::HANDLER_AELIA_EU_VAT === $handler ) {
+				$shown = self::parse_aelia( $current[ $meta_key ] );
+			} elseif ( null !== $entry && ! \in_array( $entry['type'], self::VAT_TYPES, true ) ) {
+				$shown            = self::build_tax_id( $entry['type'], $change['number'] );
+				$shown['country'] = $entry['country'];
+				$shown['label']   = $entry['label'];
+			} elseif ( self::HANDLER_GENERIC_VAT === $handler ) {
+				$shown = self::parse_generic_vat( $change['number'], $billing_country );
+			} else {
+				$shown = self::build_tax_id( $handler, $change['number'] );
+			}
+
+			if ( null === $entry ) {
+				$list[] = $shown;
+			} else {
+				$list[ $change['entry'] ] = $shown;
+			}
+		}
+
+		return $list;
+	}
+
+	/**
+	 * Whether WCPOS may have written a number of this type to a meta key. A key without
+	 * a type of its own is shared by every type that has no key of its own.
+	 *
+	 * @param string $type     Tax ID type.
+	 * @param string $meta_key Order-style meta key.
+	 *
+	 * @return bool
+	 */
+	private static function type_fits_key( string $type, string $meta_key ): bool {
+		$handler = self::ORDER_FALLBACK_KEYS[ $meta_key ] ?? self::HANDLER_GENERIC_VAT;
+		if ( self::HANDLER_AELIA_EU_VAT !== $handler && self::HANDLER_GENERIC_VAT !== $handler ) {
+			return $type === $handler;
+		}
+
+		// `other` has a key in the table, but the default write map sends it to the shared VAT key.
+		return Tax_Id_Types::TYPE_OTHER === $type || ! \in_array( $type, self::ORDER_FALLBACK_KEYS, true );
 	}
 
 	/**
@@ -216,13 +356,14 @@ class Tax_Id_Reader {
 
 	/**
 	 * Parse the canonical `_wcpos_tax_ids` value, which may be a JSON-encoded
-	 * string (preferred) or an already-decoded native PHP array.
+	 * string (preferred) or an already-decoded native PHP array. Tax_Id_Writer
+	 * uses it to compare what a key holds with what WCPOS wrote there.
 	 *
 	 * @param mixed $raw Meta value.
 	 *
 	 * @return null|array<int,array<string,mixed>>
 	 */
-	private static function parse_canonical( $raw ) {
+	public static function parse_canonical( $raw ) {
 		if ( \is_string( $raw ) ) {
 			$decoded = json_decode( $raw, true );
 			if ( ! \is_array( $decoded ) ) {
@@ -299,12 +440,12 @@ class Tax_Id_Reader {
 			return null;
 		}
 
-		$value = isset( $raw['vat_number'] ) ? (string) $raw['vat_number'] : '';
+		$value = isset( $raw['vat_number'] ) && is_scalar( $raw['vat_number'] ) ? (string) $raw['vat_number'] : '';
 		if ( '' === $value ) {
 			return null;
 		}
 
-		$country = isset( $raw['country'] ) ? strtoupper( (string) $raw['country'] ) : null;
+		$country = isset( $raw['country'] ) && is_scalar( $raw['country'] ) ? strtoupper( (string) $raw['country'] ) : null;
 		$type    = ( null !== $country && 'GB' === $country ) ? Tax_Id_Types::TYPE_GB_VAT : Tax_Id_Types::TYPE_EU_VAT;
 
 		$tax_id = self::build_tax_id( $type, $value );

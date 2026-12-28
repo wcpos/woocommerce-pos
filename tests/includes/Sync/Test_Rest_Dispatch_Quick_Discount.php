@@ -472,13 +472,18 @@ class Test_Rest_Dispatch_Quick_Discount extends Sync_REST_Store_Test_Case {
 	}
 
 	/** @dataProvider lanes */
-	public function test_ordinary_invalid_coupon_retains_stock_draft_and_clears_registered_filters( string $lane ): void {
+	public function test_ordinary_invalid_coupon_draft_kept_on_v1_removed_on_v2_and_filters_cleared( string $lane ): void {
 		$response = $this->write_order( $lane, $this->payload( array( $this->quick_line(), array( 'code' => 'missing-real-coupon' ) ) ) );
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( 'woocommerce_rest_invalid_coupon', $response->get_data()['code'] );
 		$draft = wc_get_order( $response->get_data()['data']['new_draft_order_id'] );
-		$this->assertSame( 'checkout-draft', $draft->get_status() );
-		$this->assertCount( 0, $draft->get_coupons() );
+		if ( 'v2' === $lane ) {
+			// The push removes the draft wc/v3 left behind (Test_Rest_Dispatch_Refused_Create_Draft).
+			$this->assertFalse( $draft );
+		} else {
+			$this->assertSame( 'checkout-draft', $draft->get_status() );
+			$this->assertCount( 0, $draft->get_coupons() );
+		}
 		$this->assert_unscoped();
 	}
 

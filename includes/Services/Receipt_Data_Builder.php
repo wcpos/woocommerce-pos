@@ -792,6 +792,15 @@ class Receipt_Data_Builder {
 				$discount_type = $coupon ? (string) $coupon->get_discount_type() : '';
 				$label = $this->get_coupon_label( $coupon_item, $coupon );
 			}
+			$cashier_label = isset( $intent['label'] ) ? $label : '';
+			$refused       = $coupon_item->get_meta( Refused_Coupon::META_KEY, true );
+			if ( '' === $cashier_label && is_array( $refused ) && is_string( $refused['code'] ?? null ) && '' !== $refused['code'] ) {
+				// Ruled 2026-12-23: a discount recorded for a coupon the store refused reads as a discount naming the code, never as that
+				// coupon's row. A store-built row label is printed alone by every template and the till's printer.
+				/* translators: %s: Code of the coupon the store refused; the till's discount for it is recorded as a manual discount. */
+				$label         = sprintf( __( 'Discount (%s)', 'woocommerce-pos' ), $refused['code'] );
+				$cashier_label = $label;
+			}
 			$coupon_excl = (float) $coupon_item->get_discount();
 			$coupon_tax  = (float) $coupon_item->get_discount_tax();
 			$coupon_incl = $coupon_excl + $coupon_tax;
@@ -804,7 +813,7 @@ class Receipt_Data_Builder {
 					'excl' => $coupon_excl,
 				),
 				$display_incl,
-				...( isset( $intent['label'] ) ? array( $label ) : array() )
+				$cashier_label
 			);
 		}
 
@@ -1213,7 +1222,7 @@ class Receipt_Data_Builder {
 	}
 
 	/**
-	 * Shape positive refund items for embedded refunds and standalone documents.
+	 * Shape refund items as amounts refunded for embedded refunds and standalone documents.
 	 *
 	 * @param \WC_Order_Refund $refund Refund source.
 	 * @param bool             $display_incl Tax display basis.
@@ -1249,8 +1258,11 @@ class Receipt_Data_Builder {
 			if ( ! $refund_fee instanceof \WC_Order_Item_Fee ) {
 				continue;
 			}
-			$fee_total_excl = abs( (float) $refund_fee->get_total() );
-			$fee_total_tax  = abs( (float) $refund_fee->get_total_tax() );
+			// WooCommerce stores a refund item as minus the amount refunded. Undo that, not abs():
+			// a refunded negative fee (cash rounding) stays negative, as on the sale, so the lines
+			// add up to the refund total. `0 -` keeps a zero from becoming -0.0 in the stored JSON.
+			$fee_total_excl = 0 - (float) $refund_fee->get_total();
+			$fee_total_tax  = 0 - (float) $refund_fee->get_total_tax();
 			$fee_total_incl = $fee_total_excl + $fee_total_tax;
 			$refund_fees[]  = array(
 				'label'      => (string) $refund_fee->get_name(),
@@ -1259,7 +1271,7 @@ class Receipt_Data_Builder {
 				'total_excl' => $fee_total_excl,
 				'taxes'      => array_map(
 					static function ( array $tax ): array {
-						$tax['amount'] = abs( (float) $tax['amount'] );
+						$tax['amount'] = 0 - (float) $tax['amount'];
 						return $tax;
 					},
 					$this->get_item_taxes( $refund_fee )
