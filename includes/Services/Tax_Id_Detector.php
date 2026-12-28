@@ -18,10 +18,14 @@
 
 namespace WCPOS\WooCommercePOS\Services;
 
+use WCPOS\WooCommercePOS\Logger;
+
 /**
  * Tax_Id_Detector class.
  */
 class Tax_Id_Detector {
+	private const ORDER_SCAN_TRANSIENT = 'wcpos_tax_id_order_scan';
+
 	/**
 	 * Per-request detection summary, built once per request by {@see summary()}.
 	 *
@@ -322,6 +326,55 @@ class Tax_Id_Detector {
 		return $counts;
 	}
 
+	/** Invalidate the published scan when the active plugins change. */
+	public static function register(): void {
+		$clear = static function (): void {
+			delete_transient( self::ORDER_SCAN_TRANSIENT );
+		};
+		add_action( 'activated_plugin', $clear );
+		add_action( 'deactivated_plugin', $clear );
+	}
+
+	/**
+	 * Cache key names only. Nothing reads this cache as configuration.
+	 * Anonymous misses skip the scan so public requests cannot trigger it.
+	 * Cache a failed scan as empty for one hour to avoid retrying on every request.
+	 *
+	 * @return array<string,string> Inferred key names by tax ID type.
+	 */
+	public static function cached_order_scan(): array {
+		$scan = get_transient( self::ORDER_SCAN_TRANSIENT );
+		if ( \is_array( $scan ) ) {
+			return $scan;
+		}
+		if ( ! current_user_can( 'access_woocommerce_pos' ) ) {
+			return array();
+		}
+
+		try {
+			$scan = self::infer_from_recent_orders();
+		} catch ( \Throwable $e ) {
+			$scan     = array();
+			$lifetime = HOUR_IN_SECONDS;
+			Logger::warning( 'Tax ID order scan failed: ' . $e->getMessage() );
+		}
+		set_transient( self::ORDER_SCAN_TRANSIENT, $scan, $lifetime ?? 0 );
+		return $scan;
+	}
+
+	/**
+	 * Publish the current write keys without warming the writer's request cache.
+	 *
+	 * @return string[] Unique keys in write map order.
+	 */
+	public static function published_meta_keys(): array {
+		$active   = self::active_plugin_ids();
+		$inferred = empty( $active ) ? self::cached_order_scan() : array();
+		$map      = self::compose_write_map( Tax_Id_Settings::default_write_map(), $inferred, $active, Tax_Id_Settings::get_overrides() );
+
+		return array_values( array_unique( $map ) );
+	}
+
 	/**
 	 * Build the full detection summary for a request. Cached per-request.
 	 *
@@ -336,6 +389,10 @@ class Tax_Id_Detector {
 		$inferred  = empty( $active ) ? self::infer_from_recent_orders() : array();
 		$overrides = Tax_Id_Settings::get_overrides();
 		$defaults  = Tax_Id_Settings::default_write_map();
+
+		if ( empty( $active ) ) {
+			set_transient( self::ORDER_SCAN_TRANSIENT, $inferred );
+		}
 
 		self::$summary_cache = array(
 			'plugins'   => $active,
