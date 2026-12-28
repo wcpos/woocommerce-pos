@@ -132,6 +132,35 @@ class Test_Tax_Id_Meta_Rows extends Sync_REST_Store_Test_Case {
 		}
 	}
 
+	/** Each route and collection with the merchant's own key, which only the write map names. */
+	public static function own_key_lanes(): array {
+		$cases = array();
+		foreach ( static::lanes() as $lane ) {
+			$cases[ $lane[0] . ' ' . rtrim( $lane[1], 's' ) . ' own key' ] = array( $lane[0], $lane[1], 'my_vat_field' );
+		}
+		return $cases;
+	}
+
+	/**
+	 * The first number WCPOS sends to a record leaves the one another plugin saved, and a v2 till is told.
+	 *
+	 * @dataProvider own_key_lanes
+	 */
+	public function test_first_number_with_an_old_row_leaves_the_number_another_plugin_saved( string $version, string $collection, string $key ): void {
+		// Arrange.
+		$id = $this->create( $collection, $key, self::THEIRS, array() );
+		$this->assertSame( '', $this->stored( $collection, $id, '_wcpos_tax_ids_owned_keys' ) );
+
+		// Act.
+		$data = $this->update( $version, $collection, $id, array( self::row( $key, self::OURS ) ), array( self::vat( self::OURS ) ) );
+
+		// Assert.
+		$this->assertSame( self::THEIRS, $this->stored( $collection, $id, $key ) );
+		if ( 'v2' === $version ) {
+			$this->assertSame( array( 'wcpos_tax_id_saved_elsewhere' ), array_column( $data['refused'] ?? array(), 'code' ) );
+		}
+	}
+
 	/** Only the customer lanes. Uses self, so the HPOS class, which has no customer lanes, still gets a data set. */
 	public static function customer_lanes(): array {
 		return array_intersect_key( self::lanes(), array_flip( array( 'v2 customer', 'v1 customer' ) ) );
