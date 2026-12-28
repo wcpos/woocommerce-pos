@@ -14,6 +14,7 @@ use WCPOS\WooCommercePOS\Services\Auth;
 use WCPOS\WooCommercePOS\Services\Cashier;
 use WCPOS\WooCommercePOS\Services\Lifecycle_Events;
 use WCPOS\WooCommercePOS\Services\Settings;
+use WCPOS\WooCommercePOS\Services\Tax_Id_Detector;
 use WCPOS\WooCommercePOS\Sync\Pos_Uuid;
 use WCPOS\WooCommercePOS\Template_Router;
 use WCPOS\WooCommercePOS\Sync\Collection_Rules;
@@ -314,6 +315,7 @@ class Frontend {
 				'locale'             => get_locale(),
 				// The browser POS never calls wcpos/v2/site: this block IS its site row.
 				'search_meta_keys'   => Collection_Rules::client_search_meta_keys(),
+				'tax_id_meta_keys'   => Tax_Id_Detector::published_meta_keys(),
 			),
 			'wp_credentials' => $this->wp_credentials,
 			'stores'         => $stores,

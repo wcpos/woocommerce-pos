@@ -7,6 +7,7 @@
 
 namespace WCPOS\WooCommercePOS\Tests\Templates;
 
+use WCPOS\WooCommercePOS\Services\Tax_Id_Detector;
 use WCPOS\WooCommercePOS\Templates\Frontend;
 use WP_UnitTestCase;
 use WPDieException;
@@ -15,6 +16,35 @@ use WPDieException;
  * Class Test_Frontend
  */
 class Test_Frontend extends WP_UnitTestCase {
+	/** The browser POS receives the same tax ID keys as discovery. */
+	public function test_footer_inline_site_includes_published_tax_id_meta_keys(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		wp_set_current_user( self::factory()->user->create() );
+		set_transient( 'wcpos_tax_id_order_scan', array( 'eu_vat' => '_billing_eu_vat_number' ) );
+		$vars    = null;
+		$capture = static function ( $value ) use ( &$vars ) {
+			$vars = $value;
+			return $value;
+		};
+		add_filter( 'wcpos_inline_vars', $capture );
+		ob_start();
+		try {
+			// Act.
+			( new Frontend() )->footer();
+
+			// Assert.
+			$this->assertSame( Tax_Id_Detector::published_meta_keys(), $vars['site']['tax_id_meta_keys'] );
+		} finally {
+			ob_end_clean();
+			remove_filter( 'wcpos_inline_vars', $capture );
+			delete_transient( 'wcpos_tax_id_order_scan' );
+			wp_set_current_user( 0 );
+		}
+	}
+
 	/**
 	 * The web-bundle lane note uses a block comment for its aligned list.
 	 */
