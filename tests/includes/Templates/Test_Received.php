@@ -106,7 +106,11 @@ class Test_Received extends WCPOS_REST_Unit_Test_Case {
 		$this->assert_received_page_does_not_start_tax_id_scan( $order );
 	}
 
-	/** Only the cashier control should run the scan's grouped order meta query. */
+	/**
+	 * Only the cashier control should run the scan's grouped order meta query.
+	 *
+	 * @param \WC_Order $order Order shown on the page.
+	 */
 	private function assert_received_page_does_not_start_tax_id_scan( \WC_Order $order ): void {
 		wp_set_current_user( 0 );
 		delete_transient( 'wcpos_tax_id_order_scan' );

@@ -118,7 +118,7 @@ class Test_Site extends WCPOS_REST_Unit_Test_Case {
 			$response = $this->server->dispatch( $request );
 			$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
 			$server = $this->silent_server();
-			$served = apply_filters( 'rest_pre_serve_request', false, $response, $request, $server );
+			$served = apply_filters( 'rest_pre_serve_request', false, $response, $request, $server ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook.
 			$this->assertFalse( $served );
 			wp_set_current_user( 0 );
 			Tax_Id_Detector::reset_request_state();
@@ -149,8 +149,8 @@ class Test_Site extends WCPOS_REST_Unit_Test_Case {
 		add_filter( 'woocommerce_order_query_args', $count );
 		try {
 			// Act.
-			apply_filters( 'rest_pre_serve_request', false, new WP_REST_Response(), $request, $this->silent_server() );
-			apply_filters( 'rest_pre_serve_request', false, new WP_REST_Response(), $request, $this->silent_server() );
+			apply_filters( 'rest_pre_serve_request', false, new WP_REST_Response(), $request, $this->silent_server() ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook.
+			apply_filters( 'rest_pre_serve_request', false, new WP_REST_Response(), $request, $this->silent_server() ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook.
 
 			// Assert.
 			$this->assertSame( 1, $scans );
@@ -177,7 +177,7 @@ class Test_Site extends WCPOS_REST_Unit_Test_Case {
 		$server   = $this->silent_server();
 		try {
 			// Act.
-			apply_filters( 'rest_pre_serve_request', false, $response, $request, $server );
+			apply_filters( 'rest_pre_serve_request', false, $response, $request, $server ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress core hook.
 
 			// Assert.
 			$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
@@ -190,6 +190,12 @@ class Test_Site extends WCPOS_REST_Unit_Test_Case {
 	/** Discard the headers Rest_Cors sends while serving a request. */
 	private function silent_server(): \WP_REST_Server {
 		return new class() extends \WP_REST_Server {
+			/**
+			 * Discard one header.
+			 *
+			 * @param string $key   Header name.
+			 * @param string $value Header value.
+			 */
 			public function send_header( $key, $value ) {}
 		};
 	}
