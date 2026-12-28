@@ -9,8 +9,10 @@ namespace WCPOS\WooCommercePOS\Sync;
 
 use WC_Order_Item_Product;
 use WCPOS\WooCommercePOS\Payments\Contract\Ledger;
+use WCPOS\WooCommercePOS\Services\Order_Notes;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
+use WCPOS\WooCommercePOS\Services\Refused_Coupon;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Reader;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Writer;
 use WP_Error;
@@ -66,8 +68,8 @@ final class Order_Write_Payload {
 	/** Plain item meta the stock helper reads as its baseline (wc_maybe_adjust_line_item_product_stock). */
 	private const STOCK_BASELINE_ITEM_META = array( '_reduced_stock', '_restock_refunded_items' );
 
-	/** Item meta only the server writes: the Tip fee's row mark (ADR 0040 rule 2). */
-	private const SERVER_ITEM_META = array( Ledger::TIP_FEE_META_KEY );
+	/** Item meta only the server writes: the Tip fee's row mark (ADR 0040 rule 2), a refused coupon's name. */
+	private const SERVER_ITEM_META = array( Ledger::TIP_FEE_META_KEY, Refused_Coupon::META_KEY );
 
 	/**
 	 * Shape a CREATE payload for the wc/v3 forward.
@@ -337,6 +339,10 @@ final class Order_Write_Payload {
 			$order = false;
 		}
 		$payload = $this->reconcile_order_item_ids( $order, $payload );
+		$payload = $this->without_internal_item_meta( $order, $payload );
+		if ( $order && is_array( $payload['tax_ids'] ?? null ) && is_array( $payload['meta_data'] ?? null ) ) {
+			$payload['meta_data'] = Tax_Id_Writer::without_tax_id_rows( $payload['meta_data'], $payload['tax_ids'], $order->get_meta_data(), false );
+		}
 		$payload = $this->hydrate_line_identity_from_stored( $order, $payload );
 		$payload = $this->sanitize_order_wc_payload( $payload );
 		// Runs last for the same load-bearing reason as for_update: inspect the forwarded identity.
@@ -451,17 +457,24 @@ final class Order_Write_Payload {
 	 * @param int   $id        Saved order ID.
 	 * @param array $payload   Original order document; an empty tax_ids array clears IDs.
 	 * @param bool  $is_create Whether to snapshot when tax_ids is absent.
+	 * @param array $left      Receives the numbers left because another plugin saved them, by meta key.
 	 * @return array|null Stored tax IDs, or null when the order does not exist.
 	 */
-	public function persist_tax_ids( int $id, array $payload, bool $is_create ): ?array {
+	public function persist_tax_ids( int $id, array $payload, bool $is_create, array &$left = array() ): ?array {
+		$left  = array();
 		$order = wc_get_order( $id );
 		if ( ! $order ) {
 			return null;
 		}
 		if ( is_array( $payload['tax_ids'] ?? null ) ) {
-			( new Tax_Id_Writer() )->write_for_order( $order, $payload['tax_ids'] );
+			$left = ( new Tax_Id_Writer() )->write_for_order( $order, $payload['tax_ids'] )['left'];
 		} elseif ( $is_create && $order->get_customer_id() > 0 ) {
-			( new Tax_Id_Writer() )->snapshot_from_user_to_order( $order, $order->get_customer_id() );
+			$left = ( new Tax_Id_Writer() )->snapshot_from_user_to_order( $order, $order->get_customer_id() )['left'];
+		}
+		if ( $order instanceof \WC_Order ) {
+			foreach ( $left as $number ) {
+				Order_Notes::add_tax_id_left_note( $order, $number );
+			}
 		}
 		return ( new Tax_Id_Reader() )->read_for_order( $order );
 	}
@@ -972,17 +985,26 @@ final class Order_Write_Payload {
 		// store coupon lends nothing; an item the payload deletes lends nothing. A keyless
 		// value with another label is an edit too.
 		$stored_intents = array();
+		$recorded       = array();
 		foreach ( $order->get_coupons() as $coupon ) {
 			if ( isset( $deleted_coupon_ids[ $coupon->get_id() ] ) ) {
 				continue;
 			}
+			// An exact repeat only: the refused code, the row's uuid and its discount.
+			$recorded[ Refused_Coupon::repeat_key( (string) ( $coupon->get_meta( Refused_Coupon::META_KEY, true )['code'] ?? '' ), $coupon->get_meta( Pos_Uuid::META_KEY, true ), $coupon->get_discount() ) ] = $coupon->get_code();
 			$intent = Quick_Discount::intent_from_item( $coupon );
 			if ( null !== $intent ) {
 				$stored_intents[ Quick_Discount::set_key( $coupon->get_code(), null ) ] = $intent;
 			}
 		}
 		foreach ( $payload['coupon_lines'] as $i => $line ) {
-			$code   = is_array( $line ) ? ( $line['code'] ?? null ) : null;
+			$code = is_array( $line ) ? ( $line['code'] ?? null ) : null;
+			// A re-pushed offline claim the store recorded (Refused_Coupon) names the refused code: it is that item.
+			$repeat = is_string( $code ) && Refused_Coupon::is_claim( $line ) ? Refused_Coupon::repeat_key( $code, Pos_Uuid::read_valid_uuid_from_meta( is_array( $line['meta_data'] ?? null ) ? $line['meta_data'] : array() ), $line['discount'] ?? '' ) : '';
+			if ( '' !== $repeat && isset( $recorded[ $repeat ] ) ) {
+				$code = $recorded[ $repeat ];
+				$payload['coupon_lines'][ $i ]['code'] = $code;
+			}
 			$intent = is_string( $code ) ? ( $stored_intents[ Quick_Discount::set_key( $code, null ) ] ?? null ) : null;
 			if ( null === $intent || ! is_array( $line['meta_data'] ?? array() ) || null !== Quick_Discount::intent_from_line( $line )
 				|| ( isset( $line['discount_type'] ) && $intent['discount_type'] !== $line['discount_type'] )
@@ -1032,7 +1054,8 @@ final class Order_Write_Payload {
 		sort( $requested_codes );
 		sort( $existing_codes );
 
-		if ( $all_lines_valid && $requested_codes === $existing_codes ) {
+		// A deleted line re-added under the same code and intent is a new line, not an unchanged set: the removed row is not kept.
+		if ( $all_lines_valid && $requested_codes === $existing_codes && array() === array_intersect_key( $deleted_coupon_ids, $order->get_coupons() ) ) {
 			unset( $payload['coupon_lines'] );
 			return $payload;
 		}

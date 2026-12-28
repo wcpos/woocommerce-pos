@@ -331,6 +331,171 @@ class Test_Tax_Id_Writer extends WC_REST_Unit_Test_Case {
 	}
 
 	/**
+	 * Texts WordPress would damage if they were saved without slashes.
+	 *
+	 * @return array<string,array{0:string}>
+	 */
+	public static function special_character_texts(): array {
+		return array(
+			'accented letter' => array( 'Numéro' ),
+			'double quote'    => array( 'The "old" number' ),
+			'backslash'       => array( 'Reg\\No' ),
+		);
+	}
+
+	/**
+	 * Tax ID values WordPress would damage if they were saved without slashes.
+	 *
+	 * @return array<string,array{0:string}>
+	 */
+	public static function special_character_values(): array {
+		return array(
+			'accented letter' => array( 'É123' ),
+			'double quote'    => array( 'A"123' ),
+			'backslash'       => array( 'A\\123' ),
+		);
+	}
+
+	/**
+	 * A label reads back from the saved list exactly as it was sent.
+	 *
+	 * @dataProvider special_character_texts
+	 *
+	 * @param string $text Label to save.
+	 */
+	public function test_write_for_user_label_with_special_characters_reads_back_identical( string $text ): void {
+		// Arrange.
+		$user_id = $this->create_customer();
+
+		// Act.
+		( new Tax_Id_Writer() )->write_for_user(
+			$user_id,
+			array(
+				array(
+					'type'  => Tax_Id_Types::TYPE_BR_CPF,
+					'value' => '12345678909',
+					'label' => $text,
+				),
+			),
+			array( Tax_Id_Types::TYPE_BR_CPF => '_billing_cpf' )
+		);
+
+		// Assert.
+		$result = ( new Tax_Id_Reader() )->read_for_user( $user_id, 'BR' );
+		$this->assertCount( 1, $result );
+		$this->assertSame( $text, $result[0]['label'] );
+		$this->assertSame( '12345678909', $result[0]['value'] );
+	}
+
+	/**
+	 * A billing field holds exactly the value that was sent.
+	 *
+	 * @dataProvider special_character_values
+	 *
+	 * @param string $value Tax ID value to save.
+	 */
+	public function test_write_for_user_billing_field_with_special_characters_is_stored_identical( string $value ): void {
+		// Arrange.
+		$user_id = $this->create_customer();
+
+		// Act.
+		( new Tax_Id_Writer() )->write_for_user(
+			$user_id,
+			array(
+				array(
+					'type'  => Tax_Id_Types::TYPE_BR_CPF,
+					'value' => $value,
+				),
+			),
+			array( Tax_Id_Types::TYPE_BR_CPF => '_billing_cpf' )
+		);
+
+		// Assert.
+		$this->assertSame( $value, get_user_meta( $user_id, 'billing_cpf', true ) );
+	}
+
+	/**
+	 * The structured `_eu_vat_data` array keeps a backslash in the VAT number.
+	 */
+	public function test_write_for_user_eu_vat_data_with_backslash_is_stored_identical(): void {
+		// Arrange.
+		$user_id = $this->create_customer();
+
+		// Act.
+		( new Tax_Id_Writer() )->write_for_user(
+			$user_id,
+			array(
+				array(
+					'type'    => Tax_Id_Types::TYPE_EU_VAT,
+					'value'   => 'DE12\\3',
+					'country' => 'DE',
+				),
+			),
+			array( Tax_Id_Types::TYPE_EU_VAT => '_eu_vat_data' )
+		);
+
+		// Assert.
+		$this->assertSame(
+			array(
+				'vat_number' => 'DE12\\3',
+				'country'    => 'DE',
+				'is_valid'   => false,
+			),
+			get_user_meta( $user_id, 'eu_vat_data', true )
+		);
+	}
+
+	/**
+	 * The verification data holds exactly the name that was sent.
+	 *
+	 * @dataProvider special_character_texts
+	 *
+	 * @param string $text Verified name to save.
+	 */
+	public function test_write_for_user_verification_data_with_special_characters_is_stored_identical( string $text ): void {
+		// Arrange.
+		$user_id  = $this->create_customer();
+		$verified = array(
+			'status' => 'verified',
+			'name'   => $text,
+		);
+
+		// Act.
+		( new Tax_Id_Writer() )->write_for_user(
+			$user_id,
+			array(
+				array(
+					'type'     => Tax_Id_Types::TYPE_BR_CPF,
+					'value'    => '12345678909',
+					'verified' => $verified,
+				),
+			),
+			array( Tax_Id_Types::TYPE_BR_CPF => '_billing_cpf' )
+		);
+
+		// Assert.
+		$this->assertSame(
+			array(
+				array(
+					'type'     => Tax_Id_Types::TYPE_BR_CPF,
+					'value'    => '12345678909',
+					'verified' => $verified,
+				),
+			),
+			get_user_meta( $user_id, Tax_Id_Writer::VERIFIED_META_KEY, true )
+		);
+	}
+
+	/**
+	 * Create a customer to save tax IDs on.
+	 *
+	 * @return int User ID.
+	 */
+	private function create_customer(): int {
+		return self::factory()->user->create( array( 'role' => 'customer' ) );
+	}
+
+	/**
 	 * Snapshot_from_user_to_order copies tax IDs from the customer onto the order.
 	 */
 	public function test_snapshot_from_user_to_order(): void {

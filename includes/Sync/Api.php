@@ -35,7 +35,8 @@ final class Api {
 	// 12: Free's one register moves into the wcpos_register option; the legacy registers table is copied and dropped.
 	// 13: sessions record who started the count (counting_by) beside when.
 	// 14: sessions record carried float provenance.
-	public const SCHEMA_VERSION  = '14';
+	// 15: adds the joined session link.
+	public const SCHEMA_VERSION  = '15';
 	public const SCHEMA_OPTION   = 'wcpos_sync_schema_version';
 
 	/**

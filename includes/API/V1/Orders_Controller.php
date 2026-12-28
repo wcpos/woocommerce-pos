@@ -28,6 +28,7 @@ use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 use WCPOS\WooCommercePOS\Services\Order_Write_Intent;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
+use WCPOS\WooCommercePOS\Services\Refused_Coupon;
 use WCPOS\WooCommercePOS\Services\Settings as SettingsService;
 use WCPOS\WooCommercePOS\Services\Stock_Validator;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Reader;
@@ -1128,8 +1129,10 @@ class Orders_Controller extends WC_REST_Orders_Controller {
 			sort( $existing_codes );
 
 			// If the coupon codes haven't changed, skip the remove-and-reapply.
-			// This preserves stable coupon line item IDs across saves.
-			if ( $requested_codes === $existing_codes ) {
+			// This preserves stable coupon line item IDs across saves. A deleted
+			// line re-added under the same code is a new line, not an unchanged set.
+			$deleted = array_filter( $request['coupon_lines'], array( Order_Write_Payload::class, 'is_coupon_deletion_marker' ) );
+			if ( $requested_codes === $existing_codes && array() === array_intersect( array_map( 'intval', array_column( $deleted, 'id' ) ), array_keys( $order->get_coupons() ) ) ) {
 				return Order_Write_Payload::reapply_unchanged_coupons( $request, $order );
 			}
 
@@ -1139,8 +1142,10 @@ class Orders_Controller extends WC_REST_Orders_Controller {
 			}
 			$request->set_param( 'coupon_lines', $coupon_lines );
 
+			$names  = Refused_Coupon::names( $order );
 			$result = parent::calculate_coupons( $request, $order );
 			$qd->persist( $order );
+			Refused_Coupon::keep_names( $order, $names, $coupon_lines );
 			return $result;
 		} finally {
 			$qd->clear();

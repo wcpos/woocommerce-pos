@@ -558,13 +558,11 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 	}
 
 	public function test_reopen_and_line_change_in_one_push_is_one_write(): void {
-		// Arrange: a paid sale with one captured cash row.
-		$order_id = $this->make_order( 'pos-open', array( array( $this->product(), 2 ) ) );
-		Ledger::instance()->record( wc_get_order( $order_id ), $this->cash_payment( wc_get_order( $order_id )->get_total() ) );
-		$this->assertSame( 'completed', wc_get_order( $order_id )->get_status() );
-		$rows      = $this->stored_meta_rows( $order_id, array( Ledger::META_KEY ) );
-		$date_paid = wc_get_order( $order_id )->get_date_paid( 'edit' );
-		$this->assertNotNull( $date_paid );
+		// Arrange: a completed sale with no money taken (a paid one is refunded, not reopened).
+		$order_id = $this->make_order( 'completed', array( array( $this->product(), 2 ) ) );
+		$order    = wc_get_order( $order_id );
+		$order->set_date_paid( null );
+		$order->save();
 		$payload           = $this->quantity_edit( $order_id );
 		$payload['status'] = 'pos-open';
 
@@ -576,8 +574,6 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$order = wc_get_order( $order_id );
 		$this->assertSame( 'pos-open', $order->get_status() );
 		$this->assertSame( 3, $this->first_item( $order_id )->get_quantity() );
-		$this->assertSame( $rows, $this->stored_meta_rows( $order_id, array( Ledger::META_KEY ) ) );
-		$this->assertSame( $date_paid->getTimestamp(), $order->get_date_paid( 'edit' )->getTimestamp() );
 		$reopen_notes = array_filter(
 			wc_get_order_notes( array( 'order_id' => $order_id ) ),
 			static fn( $note ) => false !== strpos( $note->content, 're-opened via POS' )
@@ -625,11 +621,21 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		return $order_id;
 	}
 
+	/**
+	 * A paid sale already reopened, built directly: the push lane refuses to reopen a paid sale (#3184),
+	 * so the state an older till or the admin left is set on the order. The status change marks the completion reopened.
+	 */
+	protected function reopen_directly( int $order_id ): void {
+		wc_get_order( $order_id )->update_status( 'pos-open' );
+		$this->assertSame( 'pos-open', wc_get_order( $order_id )->get_status() );
+	}
+
 	public function test_adding_a_line_to_a_reopened_paid_order_reduces_that_product(): void {
 		// Arrange.
 		$first    = $this->stock_product( 10 );
 		$second   = $this->stock_product( 5 );
 		$order_id = $this->paid_sale_of_two( $first );
+		$this->reopen_directly( $order_id );
 		$payload  = array(
 			'status'     => 'pos-open',
 			'line_items' => array(
@@ -659,6 +665,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		// Arrange.
 		$product  = $this->stock_product( 10 );
 		$order_id = $this->paid_sale_of_two( $product );
+		$this->reopen_directly( $order_id );
 		$payload  = array(
 			'status'     => 'pos-open',
 			'line_items' => array(
@@ -683,10 +690,11 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		// Arrange.
 		$product           = $this->stock_product( 10 );
 		$order_id          = $this->paid_sale_of_two( $product );
+		$this->reopen_directly( $order_id );
 		$payload           = $this->quantity_edit( $order_id );
 		$payload['status'] = 'pos-open';
 
-		// Act: 2 -> 3 in the reopening push.
+		// Act: 2 -> 3 on the reopened order.
 		$response = $this->push_envelope( 'update', $payload, $this->order_revision( $order_id ) );
 
 		// Assert.
@@ -807,8 +815,9 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		return $this->money_command( '/wcpos/v2/orders/' . $order_id . '/close', $order_id );
 	}
 
-	/** Reopen a paid decimal sale and set its first line to the given quantity, in one push. */
+	/** Reopen a paid decimal sale (directly: the push lane refuses it) and set its first line to the given quantity. */
 	protected function reopen_with_first_line_quantity( int $order_id, float $quantity ) {
+		$this->reopen_directly( $order_id );
 		$payload = array(
 			'status'     => 'pos-open',
 			'line_items' => array(
@@ -829,7 +838,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$product  = $this->stock_product( 10 );
 		$order_id = $this->paid_decimal_sale( $product );
 
-		// Act: 6.3 -> 5.8 in the reopening push.
+		// Act: 6.3 -> 5.8 on the reopened sale.
 		$response = $this->reopen_with_first_line_quantity( $order_id, 5.8 );
 
 		// Assert.
@@ -854,7 +863,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$product  = $this->stock_product( 10 );
 		$order_id = $this->paid_decimal_sale( $product );
 
-		// Act: 6.3 -> 6.8 in the reopening push.
+		// Act: 6.3 -> 6.8 on the reopened sale.
 		$response = $this->reopen_with_first_line_quantity( $order_id, 6.8 );
 
 		// Assert.
@@ -878,6 +887,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$first    = $this->stock_product( 10 );
 		$second   = $this->stock_product( 5 );
 		$order_id = $this->paid_decimal_sale( $first );
+		$this->reopen_directly( $order_id );
 		$payload  = array(
 			'status'     => 'pos-open',
 			'line_items' => array(
@@ -923,6 +933,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$this->use_decimal_quantities();
 		$product  = $this->stock_product( 10 );
 		$order_id = $this->paid_decimal_sale( $product );
+		$this->reopen_directly( $order_id );
 		$payload  = array(
 			'status'     => 'pos-open',
 			'line_items' => array(
@@ -1194,7 +1205,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$this->assert_money_in_motion( $response, $order_id, 'cancelled' );
 	}
 
-	public function test_reopen_of_a_paid_sale_with_captured_rows_is_accepted_with_rows_and_balance_unchanged(): void {
+	public function test_reopen_of_a_paid_sale_with_captured_rows_is_refused_with_rows_and_balance_unchanged(): void {
 		// Arrange: two captured tenders cover the total and complete the sale.
 		$order_id = $this->make_order( 'pos-open', array( array( $this->product(), 2 ) ) );
 		Ledger_Seed::rows( wc_get_order( $order_id ), array( $this->cash_payment( '10.00' ) + array( 'status' => 'captured' ), $this->cash_payment( '10.00' ) + array( 'status' => 'captured' ) ) );
@@ -1209,10 +1220,10 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		// Act.
 		$response = $this->push_status( $order_id, 'pos-open' );
 
-		// Assert.
-		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		// Assert: a paid sale is refunded, not reopened (#3184).
+		$this->assert_reopen_paid( $response );
 		$order = wc_get_order( $order_id );
-		$this->assertSame( 'pos-open', $order->get_status() );
+		$this->assertSame( 'processing', $order->get_status() );
 		$this->assertSame( $rows, $this->stored_meta_rows( $order_id, array( Ledger::META_KEY ) ) );
 		$after = Ledger::instance()->summary( $order );
 		$this->assertSame( $summary['paid'], $after['paid'] );
@@ -1222,10 +1233,179 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 			wc_get_order_notes( array( 'order_id' => $order_id ) ),
 			static fn( $note ) => false !== strpos( $note->content, 're-opened via POS' )
 		);
-		$this->assertCount( 1, $reopen_notes );
+		$this->assertCount( 0, $reopen_notes );
 	}
 
-	/** Completed on register A, reopened by a push and closed on register B: entry 2 names B (§4.4). */
+	protected function assert_reopen_paid( $response ): void {
+		$this->assertSame( 422, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'wcpos_reopen_paid', $response->get_data()['code'] );
+		$this->assertSame( 'This sale is already paid. Refund it instead of re-opening it.', $response->get_data()['message'] );
+	}
+
+	/** A sale another till paid in full while this till held it open: completed, completion 1 and its fiscal sale written. */
+	protected function sale_completed_elsewhere( \WC_Product $product ): int {
+		add_action( 'wcpos_sale_completed', array( Fiscal_Record_Writers::instance(), 'handle_sale_completed' ), 10, 2 );
+		$order_id = $this->make_order( 'pos-open', array( array( $product, 1 ) ) );
+		$recorded = $this->record_cash_for_total( $order_id );
+		$this->assertSame( 200, $recorded->get_status(), 'Response: ' . wp_json_encode( $recorded->get_data() ) );
+		$this->assertSame( 'completed', wc_get_order( $order_id )->get_status() );
+		$this->assertSame( 1, ( new Fiscal_Record_Store() )->count( array( 'order_id' => $order_id ) ) );
+
+		return $order_id;
+	}
+
+	/** What a refused reopen leaves alone: status, lines, stock, the completion, notes, the ledger and fiscal records. */
+	protected function reopen_snapshot( int $order_id, \WC_Product $product ): array {
+		$order = wc_get_order( $order_id );
+
+		return array(
+			'status'   => $order->get_status(),
+			'quantity' => $this->first_item( $order_id )->get_quantity(),
+			'reduced'  => (string) $this->first_item( $order_id )->get_meta( '_reduced_stock', true ),
+			'stock'    => $this->stock_of( $product ),
+			'stands'   => Completion_History::of( $order )->stands(),
+			'notes'    => wp_list_pluck( wc_get_order_notes( array( 'order_id' => $order_id ) ), 'content' ),
+			'ledger'   => $this->stored_meta_rows( $order_id, array( Ledger::META_KEY ) ),
+			'fiscal'   => ( new Fiscal_Record_Store() )->count( array( 'order_id' => $order_id ) ),
+		);
+	}
+
+	/**
+	 * A stale Re-open re-anchored onto a sale another till completed: the current revision, so no 409 stops it.
+	 *
+	 * @dataProvider reopen_payloads
+	 * @param bool $line_change Whether the re-open carries a line change.
+	 */
+	public function test_reopen_of_a_sale_completed_elsewhere_is_refused_on_the_current_revision( bool $line_change ): void {
+		// Arrange.
+		$product  = $this->stock_product( 10 );
+		$order_id = $this->sale_completed_elsewhere( $product );
+		$before   = $this->reopen_snapshot( $order_id, $product );
+		$this->assertTrue( $before['stands'] );
+		$payload           = $line_change ? $this->quantity_edit( $order_id ) : array( 'meta_data' => $this->uuid_meta() );
+		$payload['status'] = 'pos-open';
+
+		// Act.
+		$response = $this->push_envelope( 'update', $payload, $this->order_revision( $order_id ) );
+
+		// Assert: still completed, the completion still stands, nothing noted, moved or recorded.
+		$this->assert_reopen_paid( $response );
+		$this->assertSame( $before, $this->reopen_snapshot( $order_id, $product ) );
+		$this->assertSame( 'completed', wc_get_order( $order_id )->get_status() );
+		$this->assertSame( 9, $this->stock_of( $product ) );
+	}
+
+	public static function reopen_payloads(): array {
+		return array(
+			'status only'      => array( false ),
+			'with line change' => array( true ),
+		);
+	}
+
+	public function test_reopen_of_a_paid_sale_cancelled_since_is_refused(): void {
+		// Arrange: paid in full, then cancelled from the admin with the money still held.
+		$product  = $this->stock_product( 10 );
+		$order_id = $this->sale_completed_elsewhere( $product );
+		wc_get_order( $order_id )->update_status( 'cancelled', 'Admin cancelled.' );
+		$before = $this->reopen_snapshot( $order_id, $product );
+
+		// Act.
+		$response = $this->push_status( $order_id, 'pos-open' );
+
+		// Assert.
+		$this->assert_reopen_paid( $response );
+		$this->assertSame( $before, $this->reopen_snapshot( $order_id, $product ) );
+		$this->assertSame( 'cancelled', wc_get_order( $order_id )->get_status() );
+	}
+
+	/**
+	 * The till's isPaidSale, fact by fact: each one alone makes a closed sale paid.
+	 *
+	 * @dataProvider paid_facts
+	 * @param string $fact The one paid fact the completed order carries.
+	 */
+	public function test_reopen_of_a_closed_order_carrying_one_paid_fact_is_refused( string $fact ): void {
+		// Arrange.
+		$order_id = $this->unpaid_order( 'completed' );
+		$order    = wc_get_order( $order_id );
+		if ( 'date_paid' === $fact ) {
+			$order->set_date_paid( time() );
+			$order->save();
+		} elseif ( 'transaction_id' === $fact ) {
+			$order->set_transaction_id( 'txn_paid' );
+			$order->save();
+		} else {
+			$this->seed_rows( $order_id, array( $this->cash_payment( '10.00' ) + array( 'status' => 'captured' ) ) );
+		}
+
+		// Act.
+		$response = $this->push_status( $order_id, 'pos-open' );
+
+		// Assert.
+		$this->assert_reopen_paid( $response );
+		$this->assertSame( 'completed', wc_get_order( $order_id )->get_status() );
+	}
+
+	public static function paid_facts(): array {
+		return array(
+			'date_paid'      => array( 'date_paid' ),
+			'transaction_id' => array( 'transaction_id' ),
+			'captured row'   => array( 'captured row' ),
+		);
+	}
+
+	/** A closed order with no paid fact: date_paid cleared after WooCommerce stamped it on the way in. */
+	protected function unpaid_order( string $status ): int {
+		$order_id = $this->make_order( $status, array( array( $this->product(), 1 ) ) );
+		$order    = wc_get_order( $order_id );
+		$order->set_date_paid( null );
+		$order->save();
+		$this->assertNull( wc_get_order( $order_id )->get_date_paid( 'edit' ) );
+
+		return $order_id;
+	}
+
+	/**
+	 * Still reopened: a closed sale with no money taken, as the till still offers Re-open on it.
+	 *
+	 * @dataProvider unpaid_closed_orders
+	 * @param string $status The closed status.
+	 * @param string $ledger `none`, or `reversed`: a captured row an R- reverses, which took no money.
+	 */
+	public function test_reopen_of_a_closed_order_with_no_money_taken_is_accepted( string $status, string $ledger ): void {
+		// Arrange.
+		$order_id = $this->unpaid_order( $status );
+		if ( 'reversed' === $ledger ) {
+			$row = $this->cash_payment( '10.00' ) + array( 'status' => 'captured' );
+			$this->seed_rows(
+				$order_id,
+				array(
+					$row,
+					array(
+						'amount'   => '-10.00',
+						'reverses' => $row['id'],
+					) + $this->cash_payment( '-10.00' ) + array( 'status' => 'captured' ),
+				)
+			);
+		}
+
+		// Act.
+		$response = $this->push_status( $order_id, 'pos-open' );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status(), 'Response: ' . wp_json_encode( $response->get_data() ) );
+		$this->assertSame( 'pos-open', wc_get_order( $order_id )->get_status() );
+	}
+
+	public static function unpaid_closed_orders(): array {
+		return array(
+			'unpaid cancelled'            => array( 'cancelled', 'none' ),
+			'unpaid completed'            => array( 'completed', 'none' ),
+			'completed, row reversed out' => array( 'completed', 'reversed' ),
+		);
+	}
+
+	/** Completed on register A, reopened and closed on register B: entry 2 names B (§4.4). */
 	public function test_reopen_and_close_on_another_register_writes_entry_2_naming_it(): void {
 		// Arrange: a cash sale completed on register A.
 		$register_a = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -1244,14 +1424,13 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 200, $this->server->dispatch( $record )->get_status() );
 		$first = Completion_History::of( wc_get_order( $order_id ) )->entries();
 
-		// Act: the push reopens it; register B closes it.
-		$reopen = $this->push_status( $order_id, 'pos-open' );
+		// Act: reopened (directly: the push lane refuses a paid sale); register B closes it.
+		$this->reopen_directly( $order_id );
 		$close  = $this->wp_rest_post_request( '/wcpos/v2/orders/' . $order_id . '/close' );
 		$close->set_body_params( $this->envelope( $order_id, array( 'provenance' => array( 'register_id' => $register_b ) ) ) );
 		$closed = $this->server->dispatch( $close );
 
 		// Assert.
-		$this->assertSame( 200, $reopen->get_status(), 'Response: ' . wp_json_encode( $reopen->get_data() ) );
 		$this->assertSame( 200, $closed->get_status(), 'Response: ' . wp_json_encode( $closed->get_data() ) );
 		$history = Completion_History::of( wc_get_order( $order_id ) )->entries();
 		$this->assertSame( array( 1, 2 ), array_column( $history, 'n' ) );
@@ -1292,10 +1471,45 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		return array_merge( $gateways, array( Adopt_Refund_Test_Gateway::class ) );
 	}
 
+	/**
+	 * A gateway-paid sale whose POS Order Status is stored as On hold: the paid sale that still reopens,
+	 * because on-hold means the money has not arrived (the till's isPaidSale).
+	 */
+	protected function on_hold_gateway_paid_order(): int {
+		update_option(
+			'woocommerce_pos_settings_payment_gateways',
+			array(
+				'default_gateway' => 'pos_cash',
+				'gateways'        => array(
+					'pos_cash'                => array( 'enabled' => true ),
+					'wcpos_adopt_refund_test' => array(
+						'enabled'      => true,
+						'order_status' => 'wc-on-hold',
+					),
+				),
+			)
+		);
+
+		return $this->gateway_paid_order( '50', 'on-hold' );
+	}
+
+	public function test_reopen_of_a_gateway_paid_processing_order_is_refused_and_adopts_nothing(): void {
+		// Arrange.
+		$order_id = $this->gateway_paid_order();
+
+		// Act.
+		$response = $this->push_status( $order_id, 'pos-open' );
+
+		// Assert.
+		$this->assert_reopen_paid( $response );
+		$this->assertSame( 'processing', wc_get_order( $order_id )->get_status() );
+		$this->assertSame( array(), Ledger::instance()->read( wc_get_order( $order_id ) ) );
+	}
+
 	/** Reopening a gateway-paid sale adopts its tender as a captured row, with its refunds (D5). */
 	public function test_reopen_of_a_gateway_paid_order_adopts_its_tender_as_a_captured_row(): void {
 		// Arrange.
-		$order_id  = $this->gateway_paid_order();
+		$order_id  = $this->on_hold_gateway_paid_order();
 		$refund    = wc_create_refund(
 			array(
 				'order_id' => $order_id,
@@ -1385,7 +1599,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 	/** The adopted tender cannot be voided from the till and refunds through its gateway. */
 	public function test_adopted_tender_is_not_voidable_and_is_refundable(): void {
 		// Arrange.
-		$order_id = $this->gateway_paid_order();
+		$order_id = $this->on_hold_gateway_paid_order();
 		$this->assertSame( 200, $this->push_status( $order_id, 'pos-open' )->get_status() );
 		$row = Ledger::instance()->read( wc_get_order( $order_id ) )[0];
 
@@ -1421,7 +1635,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 	/** A second reopen finds the adopted row and adopts nothing more. */
 	public function test_a_second_reopen_adopts_nothing_more(): void {
 		// Arrange: adopted, closed, reopened again.
-		$order_id = $this->gateway_paid_order();
+		$order_id = $this->on_hold_gateway_paid_order();
 		$this->assertSame( 200, $this->push_status( $order_id, 'pos-open' )->get_status() );
 		$closed = $this->money_command( '/wcpos/v2/orders/' . $order_id . '/close', $order_id );
 		$this->assertSame( 200, $closed->get_status(), 'Response: ' . wp_json_encode( $closed->get_data() ) );
@@ -1438,7 +1652,8 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 
 	/** A sale the ledger paid already has its rows: a reopen adopts nothing. */
 	public function test_reopen_of_a_ledger_paid_sale_adopts_nothing(): void {
-		// Arrange.
+		// Arrange: Cash's POS Order Status stored as On hold, the paid sale that still reopens.
+		$this->use_pos_cash_order_status( 'wc-on-hold' );
 		$order_id = $this->make_order( 'pos-open', array( array( $this->product(), 2 ) ) );
 		$record   = $this->wp_rest_post_request( '/wcpos/v2/orders/' . $order_id . '/payments' );
 		$record->set_body_params( $this->envelope( $order_id, array( 'payment' => $this->cash_payment( '20.00' ) ) ) );
@@ -1931,7 +2146,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$a        = $this->stock_product( 10 );
 		$b        = $this->stock_product( 5 );
 		$order_id = $this->paid_sale_of_two( $a );
-		$this->assertSame( 200, $this->push_status( $order_id, 'pos-open' )->get_status() );
+		$this->reopen_directly( $order_id );
 		$payload = array(
 			'line_items' => array(
 				array(
@@ -1966,7 +2181,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$this->assertSame( '-1', (string) $this->first_item( $order_id )->get_meta( '_reduced_stock', true ) );
 
 		// Act: reopen, then move the return line to P2 (the Y line is sent unchanged: a partial set drops it).
-		$this->assertSame( 200, $this->push_status( $order_id, 'pos-open' )->get_status() );
+		$this->reopen_directly( $order_id );
 		list( $return_id, $y_id ) = array_keys( wc_get_order( $order_id )->get_items() );
 		$payload                  = array(
 			'line_items' => array(
@@ -2008,7 +2223,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$item     = $this->first_item( $order_id );
 		$item->update_meta_data( '_reduced_stock', '0' );
 		$item->save();
-		$this->assertSame( 200, $this->push_status( $order_id, 'pos-open' )->get_status() );
+		$this->reopen_directly( $order_id );
 		$payload = array(
 			'line_items' => array(
 				array(
@@ -2107,10 +2322,11 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$this->assertSame( 'processing', wc_get_order( $order_id )->get_status() );
 	}
 
-	public function test_pos_data_tax_status_change_with_a_reopen_is_applied(): void {
+	public function test_pos_data_tax_status_change_on_a_reopened_sale_is_applied(): void {
 		// Arrange.
 		$order_id           = $this->paid_taxed_pos_line_order();
-		$document           = $this->document_with_pos_data( $order_id, '{"tax_status":"none","note":"x"}' );
+		$this->reopen_directly( $order_id );
+		$document          = $this->document_with_pos_data( $order_id, '{"tax_status":"none","note":"x"}' );
 		$document['status'] = 'pos-open';
 
 		// Act.
@@ -2157,10 +2373,11 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		$this->assertNotFalse( wc_get_order( $order_id )->get_item( $item_id ) );
 	}
 
-	public function test_zero_quantity_removal_marker_with_a_reopen_removes_the_line(): void {
+	public function test_zero_quantity_removal_marker_on_a_reopened_sale_removes_the_line(): void {
 		// Arrange.
 		list( $order_id, $item_id ) = $this->paid_order_with_a_zero_quantity_line();
-		$document                   = $this->document_with_zero_quantity( $order_id, $item_id );
+		$this->reopen_directly( $order_id );
+		$document                  = $this->document_with_zero_quantity( $order_id, $item_id );
 		$document['status']         = 'pos-open';
 
 		// Act.
@@ -2210,7 +2427,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 	/** A reopened (pos-open, stock still reduced) sale of two A, and the push that re-binds its line to B. */
 	protected function reopened_sale_rebinding_to( \WC_Product $a, \WC_Product $b ): array {
 		$order_id = $this->paid_sale_of_two( $a );
-		$this->assertSame( 200, $this->push_status( $order_id, 'pos-open' )->get_status() );
+		$this->reopen_directly( $order_id );
 		$payload = array(
 			'line_items' => array(
 				array(
@@ -2251,6 +2468,7 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		// Arrange.
 		$product           = $this->stock_product( 10 );
 		$order_id          = $this->paid_sale_of_two( $product );
+		$this->reopen_directly( $order_id );
 		$payload           = $this->quantity_edit( $order_id );
 		$payload['status'] = 'pos-open';
 		add_filter( 'woocommerce_prevent_adjust_line_item_product_stock', '__return_true' );
@@ -2947,8 +3165,8 @@ class Test_Rest_Dispatch_Money_Model extends Sync_REST_Store_Test_Case {
 		// Act.
 		$response = $this->push_envelope( 'update', $document, $this->order_revision( $order_id ) );
 
-		// Assert.
-		$this->assert_tax_location_locked( $response );
+		// Assert: the sale is paid, so the reopen itself is refused before the tax location is judged.
+		$this->assert_reopen_paid( $response );
 		$order = wc_get_order( $order_id );
 		$this->assertSame( 'processing', $order->get_status() );
 		$this->assertSame( 'US', $order->get_billing_country() );

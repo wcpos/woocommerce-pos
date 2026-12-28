@@ -609,6 +609,76 @@ class Test_Orders extends WC_Unit_Test_Case {
 		$this->assertEquals( 'completed', $status );
 	}
 
+	public function test_unpaid_cod_order_moved_to_its_configured_status_stamps_no_paid_date(): void {
+		// Arrange.
+		unset( $_REQUEST['pos'], $_SERVER['HTTP_X_WCPOS'] );
+		$this->set_gateway_settings( 'cod', 'wc-processing' );
+		$order = $this->create_pos_order( 'pos-open' );
+		$order->set_payment_method( 'cod' );
+		$order->save();
+		// WooCommerce's COD status callback is registered when its gateways are built.
+		WC()->payment_gateways()->init();
+
+		// Act.
+		$order->update_status( 'processing' );
+
+		// Assert.
+		$fresh = wc_get_order( $order->get_id() );
+		$this->assertSame( 'processing', $fresh->get_status() );
+		$this->assertNull( $fresh->get_date_paid( 'edit' ) );
+	}
+
+	public function test_unpaid_cod_order_completed_by_hand_still_stamps_the_paid_date(): void {
+		// Arrange.
+		unset( $_REQUEST['pos'], $_SERVER['HTTP_X_WCPOS'] );
+		$this->set_gateway_settings( 'cod', 'wc-on-hold' );
+		$order = $this->create_pos_order( 'pos-open' );
+		$order->set_payment_method( 'cod' );
+		$order->save();
+		// WooCommerce's COD status callback is registered when its gateways are built.
+		WC()->payment_gateways()->init();
+
+		// Act.
+		$order->update_status( 'completed' );
+
+		// Assert.
+		$fresh = wc_get_order( $order->get_id() );
+		$this->assertSame( 'completed', $fresh->get_status() );
+		$this->assertNotNull( $fresh->get_date_paid( 'edit' ) );
+	}
+
+	public function test_online_shop_cod_order_payment_complete_keeps_woocommerce_status(): void {
+		// Arrange.
+		unset( $_REQUEST['pos'], $_SERVER['HTTP_X_WCPOS'] );
+		$this->set_gateway_settings( 'cod', 'wc-on-hold' );
+		$order = OrderHelper::create_order();
+		$order->set_payment_method( 'cod' );
+		$order->save();
+		// WooCommerce's COD status callback is registered when its gateways are built.
+		WC()->payment_gateways()->init();
+
+		// Act.
+		$order->payment_complete();
+
+		// Assert.
+		$this->assertSame( 'completed', wc_get_order( $order->get_id() )->get_status() );
+	}
+
+	public function test_cod_status_callback_leaves_other_gateways_and_empty_answers_alone(): void {
+		// Arrange.
+		$this->set_gateway_settings( 'cod', 'wc-on-hold' );
+		$order = $this->create_pos_order( 'pos-open' );
+		$order->set_payment_method( 'pos_cash' );
+		$order->set_date_paid( time() );
+		$orders = new Orders();
+
+		// Act and assert.
+		$this->assertSame( 'processing', $orders->cod_payment_complete_order_status( 'processing', $order->get_id(), $order ) );
+		$this->assertNull( $orders->cod_payment_complete_order_status( null, $order->get_id(), $order ) );
+		$order->set_payment_method( 'cod' );
+		$this->assertSame( 'on-hold', $orders->cod_payment_complete_order_status( null, $order->get_id(), $order ) );
+	}
+
 	/**
 	 * Test per-gateway order status is applied to POS orders outside POS requests.
 	 */
@@ -1802,6 +1872,7 @@ class Test_Orders extends WC_Unit_Test_Case {
 		$this->assertNotFalse( has_filter( 'woocommerce_valid_order_statuses_for_payment', array( $orders, 'valid_order_statuses_for_payment' ) ) );
 		$this->assertNotFalse( has_filter( 'woocommerce_valid_order_statuses_for_payment_complete', array( $orders, 'valid_order_statuses_for_payment_complete' ) ) );
 		$this->assertNotFalse( has_filter( 'woocommerce_payment_complete_order_status', array( $orders, 'payment_complete_order_status' ) ) );
+		$this->assertSame( 11, has_filter( 'woocommerce_payment_complete_order_status', array( $orders, 'cod_payment_complete_order_status' ) ) );
 		$this->assertNotFalse( has_filter( 'woocommerce_bacs_process_payment_order_status', array( $orders, 'offline_process_payment_order_status' ) ) );
 		$this->assertNotFalse( has_filter( 'woocommerce_cheque_process_payment_order_status', array( $orders, 'offline_process_payment_order_status' ) ) );
 		$this->assertNotFalse( has_filter( 'woocommerce_cod_process_payment_order_status', array( $orders, 'offline_process_payment_order_status' ) ) );

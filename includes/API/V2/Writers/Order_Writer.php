@@ -22,6 +22,7 @@ use WCPOS\WooCommercePOS\Services\Order_Notes;
 use WCPOS\WooCommercePOS\Services\Order_Write_Intent;
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
 use WCPOS\WooCommercePOS\Services\Quick_Discount;
+use WCPOS\WooCommercePOS\Services\Refused_Coupon;
 use WCPOS\WooCommercePOS\Services\Sale_Action_Guard;
 use WCPOS\WooCommercePOS\Services\Selling_Guard;
 use WCPOS\WooCommercePOS\Services\Settings as SettingsService;
@@ -323,10 +324,11 @@ class Order_Writer extends Null_Writer {
 		$this->order_payload->persist_tax_ids( $id, $payload, true );
 	}
 
-	/** Persist till metadata, tax IDs, reassignment, and email changes after update. */
-	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): void {
+	/** Persist till metadata, tax IDs, reassignment, and email changes after update, naming each tax ID left as it was. */
+	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): array {
 		$this->stamp_order_till_meta( $id, $payload );
-		$this->order_payload->persist_tax_ids( $id, $payload, false );
+		$left = array();
+		$this->order_payload->persist_tax_ids( $id, $payload, false, $left );
 		$this->persist_cashier_store_reassignment( $id, $current, $response_data, $context );
 		$this->persist_sale_day_correction( $id, $current, $response_data, $context );
 		if ( ! empty( $context['frozen_addresses'] ) ) {
@@ -348,6 +350,16 @@ class Order_Writer extends Null_Writer {
 		}
 		$this->report_kept_selling_changes( $id, $context['selling_refused'] ?? array() );
 		$this->report_selling_corrections( $id, $context['selling_corrections'] ?? array() );
+
+		$refused = array();
+		foreach ( $left as $number ) {
+			$refused[] = array(
+				'code'    => 'wcpos_tax_id_saved_elsewhere',
+				'message' => Order_Notes::tax_id_left_message( $number ),
+				'kept'    => false,
+			);
+		}
+		return $refused;
 	}
 
 	/** Log each open-sale price correction when its internal note is new. */
@@ -508,6 +520,7 @@ class Order_Writer extends Null_Writer {
 		if ( 'create' === $context['operation'] ) {
 			add_action( 'woocommerce_before_order_object_save', $created_via );
 		}
+		$refused = new Refused_Coupon( $prepared['route'], $prepared['payload']['coupon_lines'] ?? null );
 		try {
 			$error = $qd->register_from_lines( is_array( $prepared['payload']['coupon_lines'] ?? null ) ? $prepared['payload']['coupon_lines'] : array() );
 			if ( is_wp_error( $error ) ) {
@@ -522,17 +535,23 @@ class Order_Writer extends Null_Writer {
 			// push added by its id. It matches coupon items by code, so the acked coupon line ids survive.
 			// rest_do_request() answers a refused write with an error response, not a WP_Error.
 			$written = ! is_wp_error( $response ) && ! ( $response instanceof \WP_REST_Response && $response->is_error() );
+			if ( ! $written && 'create' === $context['operation'] ) {
+				self::delete_refused_draft( $response );
+			}
 			$order   = ! empty( $context['recalculate_coupons'] ) && $written ? wc_get_order( $context['id'] ) : null;
 			if ( $order instanceof \WC_Order ) {
 				$order->recalculate_coupons();
 			}
 			$order = $written && $written_id ? wc_get_order( $written_id ) : null;
 			if ( $order instanceof \WC_Order ) {
+				$refused->record( $order );
 				self::keep_posted_coupon_uuids( $order, $prepared['payload']['coupon_lines'] ?? null );
+				Refused_Coupon::keep_names( $order, $context['refused_names'] ?? array(), $prepared['payload']['coupon_lines'] ?? null );
 			}
 			return $response;
 		} finally {
 			$qd->clear();
+			$refused->clear();
 			remove_action( 'woocommerce_rest_insert_shop_order_object', $persist_discount, 10 );
 			remove_action( 'woocommerce_rest_insert_shop_order_object', $adjust_stock, 10 );
 			if ( $use_filter ) {
@@ -541,6 +560,27 @@ class Order_Writer extends Null_Writer {
 			if ( 'create' === $context['operation'] ) {
 				remove_action( 'woocommerce_before_order_object_save', $created_via );
 			}
+		}
+	}
+
+	/**
+	 * Remove the order a refused create left behind (ruled 2026-12-22: delete the draft when the save is refused).
+	 *
+	 * wc/v3 saves a new order before it applies coupon_lines; when a coupon is then refused it marks
+	 * that order `checkout-draft` and names it in `new_draft_order_id`. Nothing completes or removes
+	 * it, and a retry of the same create would claim it by its uuid. Only the order this request
+	 * created is removed: the id must be the intent's subject, the new order wc/v3 prepared.
+	 *
+	 * @param mixed $response The refused wc/v3 response.
+	 */
+	private static function delete_refused_draft( $response ): void {
+		$data    = $response instanceof \WP_REST_Response ? $response->get_data() : null;
+		$draft   = is_array( $data ) ? (int) ( $data['data']['new_draft_order_id'] ?? 0 ) : 0;
+		$intent  = Order_Write_Intent::current();
+		$subject = null !== $intent ? $intent->subject() : null;
+		$order   = $draft > 0 && $subject instanceof \WC_Order && $draft === $subject->get_id() ? wc_get_order( $draft ) : null;
+		if ( $order instanceof \WC_Order ) {
+			$order->delete( true );
 		}
 	}
 
@@ -880,6 +920,7 @@ class Order_Writer extends Null_Writer {
 		// An unchanged coupon set is not forwarded, so wc/v3 never re-applies it: a line edit would keep
 		// each coupon line's old discount while the totals move. It is re-applied in place after the write.
 		$context['recalculate_coupons'] = $lines_changed && ! isset( $forward['coupon_lines'] ) && array() !== $order->get_coupons();
+		$context['refused_names']       = $order instanceof \WC_Abstract_Order ? Refused_Coupon::names( $order ) : array();
 		// Stock already reduced (a paid or reopened sale): the line edit moves stock by its delta (rule 4b).
 		$context['adjust_stock'] = $lines_changed && (bool) $order->get_data_store()->get_stock_reduced( $id );
 		// wc/v3 saves an updated line before the pre-insert filters run: keep each reduced line's binding as read.
@@ -903,7 +944,8 @@ class Order_Writer extends Null_Writer {
 	 * rule 6b): there is no conversion protocol, and a 100 USD row must not cover a 100 EUR total.
 	 * A reopen (a non-editable order pushed into an editable status) or a cancel is refused
 	 * while money is in motion (`wcpos_money_in_motion`, rule 3); captured, failed and voided
-	 * rows never block, and nothing is archived. A line change needs an editable order
+	 * rows never block, and nothing is archived. A reopen of a paid sale is refused
+	 * (`wcpos_reopen_paid`, {@see Sale_State::paid_sale()}). A line change needs an editable order
 	 * (`reopen_required`, rule 4) unless the same push reopens it (D3: reopen and edit are one
 	 * write); `cancelled` never unlocks lines. An order with a refund keeps its tax location
 	 * locked only when taxes are enabled (`wcpos_tax_location_locked`), because refunds keep their original rate ids.
@@ -924,6 +966,10 @@ class Order_Writer extends Null_Writer {
 		$motion  = ( $reopens || $cancels ) ? $state->in_motion() : null;
 		if ( null !== $motion ) {
 			return self::in_motion_refusal( $motion );
+		}
+		// A paid sale is refunded, not reopened (the till's rule, #3184): a stale Re-open re-anchored onto a sale another till closed reads the same.
+		if ( $reopens && $state->paid_sale() ) {
+			return new WP_Error( 'wcpos_reopen_paid', __( 'This sale is already paid. Refund it instead of re-opening it.', 'woocommerce-pos' ), array( 'status' => 422 ) );
 		}
 		if ( $state->locked() && ! $reopens && $lines_changed ) {
 			return new WP_Error(

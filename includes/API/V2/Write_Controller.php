@@ -516,8 +516,10 @@ class Write_Controller extends WP_REST_Controller {
 				}
 				$data    = $response->get_data();
 				$status  = $response->get_status();
-				$refused = $prepared['context']['selling_refused'] ?? array();
-				$writer->after_update( $id, $m['payload'], $current_bare, is_array( $data ) ? $data : array(), $prepared['context'] );
+				$refused = array_merge(
+					$prepared['context']['selling_refused'] ?? array(),
+					$writer->after_update( $id, $m['payload'], $current_bare, is_array( $data ) ? $data : array(), $prepared['context'] )
+				);
 				return null;
 			}
 		);
@@ -799,7 +801,7 @@ class Write_Controller extends WP_REST_Controller {
 	 * @param int         $id        Record id.
 	 * @param int|null    $status    Status to report, or null to use the document's.
 	 * @param object|null $writer    Writer for the collection, resolved from $meta when null.
-	 * @param array       $refused   Selling_Guard refusals for this push, named in the ack when non-empty.
+	 * @param array       $refused   Refusals for this push, named in the ack when non-empty.
 	 *
 	 * @return mixed
 	 */

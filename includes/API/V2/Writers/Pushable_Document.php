@@ -8,6 +8,7 @@
 namespace WCPOS\WooCommercePOS\API\V2\Writers;
 
 use WCPOS\WooCommercePOS\Services\Pos_Order_Audit;
+use WCPOS\WooCommercePOS\Services\Tax_Id_Writer;
 use WCPOS\WooCommercePOS\Sync\Order_Write_Payload;
 use WP_Error;
 
@@ -22,7 +23,8 @@ use WP_Error;
  *    set on create and dropped on update.
  * 3. Order meta: every server-owned key, in any spelling the meta tables match to it, and every entry
  *    addressing a protected stored row by meta id under any key (a `value: null` tombstone and a
- *    keyless `{id, value}` entry included, since WooCommerce resolves an entry by id first).
+ *    keyless `{id, value}` entry included, since WooCommerce resolves an entry by id first). On an
+ *    update that carries `tax_ids`, every entry for a tax number that field decides is dropped too.
  * 4. Lines: Order_Write_Payload's create or update shape, which reconciles line ids before it drops
  *    item storage meta by key and by meta id (so a line matched only by uuid is covered).
  *
@@ -74,6 +76,9 @@ final class Pushable_Document {
 		}
 		if ( isset( $forward['meta_data'] ) && is_array( $forward['meta_data'] ) ) {
 			$forward['meta_data'] = Pos_Order_Audit::strip_audit_meta( $forward['meta_data'], Pos_Order_Audit::audit_meta_ids( $order ) );
+			if ( null !== $order && is_array( $payload['tax_ids'] ?? null ) ) {
+				$forward['meta_data'] = Tax_Id_Writer::without_tax_id_rows( $forward['meta_data'], $payload['tax_ids'], $order->get_meta_data(), false );
+			}
 		}
 
 		return 0 === $id ? $this->lines->for_create( $forward ) : $this->lines->for_update( $id, $forward );

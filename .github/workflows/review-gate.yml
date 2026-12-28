@@ -20,7 +20,7 @@ permissions:
 jobs:
   gate:
     if: github.event_name != 'issue_comment' || github.event.issue.pull_request
-    uses: wcpos/.github/.github/workflows/review-gate.yml@78baef77ab021e04519baea227c2a9d44c77f194 # wcpos/.github main, 2026-10-23 (#25: the event lane reports without failing)
+    uses: wcpos/.github/.github/workflows/review-gate.yml@028a816269129a435446adb7b7f0a58e4d944cf0 # wcpos/.github v1.0.1 (#31: a bot reply's quoted code blocks are not a new finding)
     with:
       publish: false
       # workflow_dispatch hands a `number` input over as a string, which the reusable workflow's

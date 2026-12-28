@@ -63,8 +63,12 @@ interface Collection_Writer_Interface {
 	/** On a retry that re-proves a poisoned create's identity, before it is finalized. */
 	public function after_recovery( int $id, array $payload ): void;
 
-	/** After a wc/v3 update succeeded, before the mutation is finalized. */
-	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): void;
+	/**
+	 * After a wc/v3 update succeeded, before the mutation is finalized.
+	 *
+	 * @return array Refusals to name in the answer.
+	 */
+	public function after_update( int $id, array $payload, array $current, array $response_data, array $context ): array;
 
 	/** Execute the collection-specific delete forward. */
 	public function delete( array $meta, int $id, array $mutation, callable $dispatch, callable $can_delete );

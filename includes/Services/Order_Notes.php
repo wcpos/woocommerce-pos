@@ -59,6 +59,25 @@ class Order_Notes {
 			implode( ', ', $words ),
 			$money( $correction['kept'] )
 		);
+		return self::add_internal_note_once( $order, $text ) ? $text : null;
+	}
+
+	/** The message for a tax ID that was left because another plugin saved it. */
+	public static function tax_id_left_message( string $number ): string {
+		return sprintf(
+			/* translators: %s: the tax ID another plugin saved. */
+			__( 'Another plugin saved the tax ID %s on this order, so WCPOS left it as it is.', 'woocommerce-pos' ),
+			$number
+		);
+	}
+
+	/** Add an internal note for a tax ID that was left because another plugin saved it, only once. */
+	public static function add_tax_id_left_note( WC_Order $order, string $number ): void {
+		self::add_internal_note_once( $order, self::tax_id_left_message( $number ) );
+	}
+
+	/** Add an internal note unless the order already has one with the same text. Returns whether it was added. */
+	private static function add_internal_note_once( WC_Order $order, string $text ): bool {
 		$notes = wc_get_order_notes(
 			array(
 				'order_id' => $order->get_id(),
@@ -68,11 +87,11 @@ class Order_Notes {
 		$normalized_text = html_entity_decode( wp_strip_all_tags( $text ), ENT_QUOTES, 'UTF-8' );
 		foreach ( $notes as $note ) {
 			if ( html_entity_decode( wp_strip_all_tags( $note->content ), ENT_QUOTES, 'UTF-8' ) === $normalized_text ) {
-				return null;
+				return false;
 			}
 		}
 		$order->add_order_note( $text, 0, true );
-		return $text;
+		return true;
 	}
 
 	/** Resolve a cashier display name. */
