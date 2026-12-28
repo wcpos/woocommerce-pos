@@ -231,6 +231,8 @@ class Test_Init_Hook_Wiring extends WC_Unit_Test_Case {
 			// option hooks once the latch is set.
 			'add_option_woocommerce_pos_settings_general'           => array( 10 ),
 			'add_option_woocommerce_pos_settings_visibility'        => array( 0, 10 ),
+			// Tax_Id_Detector clears the order scan on plugin changes.
+			'deactivated_plugin'                                    => array( 10 ),
 			'delete_option'                                         => array( 10 ),
 			'delete_option_woocommerce_pos_settings_general'        => array( 10 ),
 			'delete_option_woocommerce_pos_settings_visibility'     => array( 0, 10 ),

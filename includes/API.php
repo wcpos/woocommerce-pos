@@ -15,6 +15,7 @@ use WCPOS\WooCommercePOS\Services\Auth;
 use WCPOS\WooCommercePOS\Services\Client_Signal;
 use WCPOS\WooCommercePOS\Services\Permissions_Stamp;
 use WCPOS\WooCommercePOS\Services\Protocol_Gate;
+use WCPOS\WooCommercePOS\Services\Tax_Id_Detector;
 use WCPOS\WooCommercePOS\Sync\Collection_Rules;
 use WP_HTTP_Response;
 use WP_REST_Request;
@@ -100,6 +101,7 @@ class API {
 		add_filter( 'rest_pre_dispatch', array( $this, 'rest_pre_dispatch' ), 10, 3 );
 		add_filter( 'rest_pre_dispatch', array( $this, 'clear_third_party_jwt_error' ), 50, 3 );
 		add_filter( 'rest_post_dispatch', array( $this, 'rest_post_dispatch' ), 10, 3 );
+		add_filter( 'rest_pre_serve_request', array( $this, 'rest_pre_serve_request' ), 10, 3 );
 	}
 
 	/**
@@ -311,6 +313,7 @@ class API {
 		// Connected tills refresh their site row from this index at launch (use-site-info):
 		// a filter added after connect reaches them here, not only at the next connect.
 		$response->data['search_meta_keys'] = Collection_Rules::client_search_meta_keys();
+		$response->data['tax_id_meta_keys'] = Tax_Id_Detector::published_meta_keys();
 
 		// Add WCPOS authentication endpoint to the response.
 		$response->data['authentication']['wcpos'] = array(
@@ -508,6 +511,25 @@ class API {
 		}
 
 		return $response;
+	}
+
+	/**
+	 * The app reads tax ID keys from the anonymous index, so the first logged-in POS request refills a lost cache.
+	 * Internal dispatches such as the order-received page's can grant POS access to visitors
+	 * but never reach this hook.
+	 *
+	 * @param bool            $served  Whether the response has already been served.
+	 * @param mixed           $result  REST response.
+	 * @param WP_REST_Request $request REST request.
+	 *
+	 * @return bool
+	 */
+	public function rest_pre_serve_request( $served, $result, $request ) {
+		if ( $this->route_classifier->in_wcpos_namespace( $request->get_route() ) ) {
+			Tax_Id_Detector::cached_order_scan();
+		}
+
+		return $served;
 	}
 
 	/**
