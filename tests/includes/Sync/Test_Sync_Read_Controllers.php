@@ -40,7 +40,17 @@ use WP_REST_Request;
  * @covers \WCPOS\WooCommercePOS\API\V2\Variations_Controller
  */
 class Test_Sync_Read_Controllers extends Sync_REST_Store_Test_Case {
+	use Journal_Anchor_Trait;
 	use Seeds_Stored_Digests;
+
+	/**
+	 * Start each case after an old journal row (see Journal_Anchor_Trait).
+	 */
+	public function setUp(): void {
+		parent::setUp();
+		$this->anchor_journal();
+	}
+
 	/**
 	 * Remove read settings after each test.
 	 */
