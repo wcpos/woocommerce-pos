@@ -8,6 +8,8 @@
 namespace WCPOS\WooCommercePOS\Tests\API\V2;
 
 use WCPOS\WooCommercePOS\API;
+use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
+use WCPOS\WooCommercePOS\Services\Tax_Id_Detector;
 use WCPOS\WooCommercePOS\Tests\API\WCPOS_REST_Unit_Test_Case;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -19,6 +21,112 @@ use const WCPOS\WooCommercePOS\VERSION;
  * @covers \WCPOS\WooCommercePOS\API\V2\Site
  */
 class Test_Site extends WCPOS_REST_Unit_Test_Case {
+	private const DEFAULT_TAX_ID_KEYS = array(
+		'_billing_vat_number',
+		'_billing_cpf',
+		'_billing_cnpj',
+		'_billing_gstin',
+		'_billing_cf',
+		'_billing_piva',
+		'_billing_nif',
+		'_billing_cuit',
+	);
+
+	/** Public discovery publishes the unique default keys in map order. */
+	public function test_tax_id_meta_keys_anonymous_site_returns_defaults(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		wp_set_current_user( 0 );
+
+		// Act.
+		$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/site' ) );
+
+		// Assert.
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( self::DEFAULT_TAX_ID_KEYS, $response->get_data()['tax_id_meta_keys'] );
+	}
+
+	/** Cashiers can see configured keys without managing settings. */
+	public function test_tax_id_meta_keys_cashier_site_returns_override(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$this->assertTrue( current_user_can( 'access_woocommerce_pos' ) );
+		$this->assertFalse( current_user_can( 'manage_woocommerce_pos' ) );
+		try {
+			update_option( 'woocommerce_pos_settings_tax_ids', array( 'write_map' => array( 'eu_vat' => '_my_vat_field' ) ) );
+
+			// Act.
+			$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/site' ) );
+
+			// Assert.
+			$this->assertSame( 200, $response->get_status() );
+			$this->assertContains( '_my_vat_field', $response->get_data()['tax_id_meta_keys'] );
+		} finally {
+			delete_option( 'woocommerce_pos_settings_tax_ids' );
+			delete_transient( 'wcpos_tax_id_order_scan' );
+		}
+	}
+
+	/** A cold anonymous index cannot start an order scan. */
+	public function test_tax_id_meta_keys_anonymous_index_returns_defaults_without_query(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( 0 );
+		// Record every query and check for the active order meta table.
+		$queries = array();
+		$record  = static function ( $sql ) use ( &$queries ) {
+			$queries[] = $sql;
+			return $sql;
+		};
+		add_filter( 'query', $record );
+		try {
+			// Act.
+			$data = ( new API() )->rest_index( new WP_REST_Response( array() ) )->get_data();
+		} finally {
+			remove_filter( 'query', $record );
+		}
+
+		// Assert.
+		$this->assertSame( self::DEFAULT_TAX_ID_KEYS, $data['tax_id_meta_keys'] );
+		$this->assertStringNotContainsString( Order_Meta_Store::schema()['meta'], implode( "\n", $queries ) );
+	}
+
+	/** An ordinary POS request refills the scan for the next anonymous index. */
+	public function test_tax_id_meta_keys_cashier_request_refills_anonymous_index(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
+		try {
+			// Act.
+			$response = $this->server->dispatch( $this->wp_rest_get_request( '/wcpos/v2/status' ) );
+			wp_set_current_user( 0 );
+			Tax_Id_Detector::reset_request_state();
+			$data = ( new API() )->rest_index( new WP_REST_Response( array() ) )->get_data();
+
+			// Assert.
+			$this->assertSame( 200, $response->get_status() );
+			$this->assertContains( '_billing_eu_vat_number', $data['tax_id_meta_keys'] );
+		} finally {
+			delete_transient( 'wcpos_tax_id_order_scan' );
+		}
+	}
+
 	/**
 	 * Anonymous requests receive the discovery payload.
 	 */

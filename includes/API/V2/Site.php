@@ -7,6 +7,7 @@
 
 namespace WCPOS\WooCommercePOS\API\V2;
 
+use WCPOS\WooCommercePOS\Services\Tax_Id_Detector;
 use WCPOS\WooCommercePOS\Sync\Collection_Rules;
 use WCPOS\WooCommercePOS\Template_Router;
 use WP_REST_Response;
@@ -61,6 +62,7 @@ final class Site {
 			// Custom meta keys a store added to search (wcpos_search_fields), so the till
 			// searches them locally too; the declared fields are fixed in both codebases.
 			'search_meta_keys' => Collection_Rules::client_search_meta_keys(),
+			'tax_id_meta_keys' => Tax_Id_Detector::published_meta_keys(),
 			'namespaces'       => array( 'wcpos/v2' ),
 			'authentication'   => array(
 				'wcpos' => array(

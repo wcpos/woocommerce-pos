@@ -7,6 +7,7 @@
 
 namespace WCPOS\WooCommercePOS\Tests\Services;
 
+use WCPOS\WooCommercePOS\Services\Order_Meta_Store;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Detector;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Settings;
 use WCPOS\WooCommercePOS\Services\Tax_Id_Types;
@@ -15,11 +16,163 @@ use WP_UnitTestCase;
 /** Storage-dependent coverage shared by posts and HPOS. */
 abstract class Tax_Id_Detector_Storage_Test_Case extends WP_UnitTestCase {
 	/**
-	 * Reset general settings option after each test.
+	 * All queries during detection, checked for the active order meta table.
+	 *
+	 * @var string[]
+	 */
+	private $queries = array();
+
+	/**
+	 * Record queries on both storage backends.
+	 *
+	 * @param string $sql Query to execute.
+	 */
+	public function record_query( string $sql ): string {
+		$this->queries[] = $sql;
+		return $sql;
+	}
+
+	/**
+	 * Reset detector state and settings after each test.
 	 */
 	public function tearDown(): void {
+		remove_filter( 'query', array( $this, 'record_query' ) );
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
 		delete_option( 'woocommerce_pos_settings_general' );
 		parent::tearDown();
+	}
+
+	/** Other VAT types retain the default key when EU VAT moves. */
+	public function test_published_meta_keys_cold_cashier_caches_scan_and_keeps_shared_key(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+
+		// Act.
+		$keys = Tax_Id_Detector::published_meta_keys();
+
+		// Assert.
+		$this->assertSame(
+			array( '_billing_eu_vat_number', '_billing_vat_number', '_billing_cpf', '_billing_cnpj', '_billing_gstin', '_billing_cf', '_billing_piva', '_billing_nif', '_billing_cuit' ),
+			$keys
+		);
+		$this->assertSame( array( 'eu_vat' => '_billing_eu_vat_number' ), get_transient( 'wcpos_tax_id_order_scan' ) );
+	}
+
+	/** Anonymous discovery must leave the writer free to scan in the same request. */
+	public function test_published_meta_keys_cold_anonymous_skips_scan_and_leaves_summary_fresh(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( 0 );
+		$meta = Order_Meta_Store::schema()['meta'];
+		add_filter( 'query', array( $this, 'record_query' ) );
+
+		// Act.
+		$keys = Tax_Id_Detector::published_meta_keys();
+
+		// Assert.
+		$this->assertSame(
+			array( '_billing_vat_number', '_billing_cpf', '_billing_cnpj', '_billing_gstin', '_billing_cf', '_billing_piva', '_billing_nif', '_billing_cuit' ),
+			$keys
+		);
+		$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ) );
+		$this->assertStringNotContainsString( $meta, implode( "\n", $this->queries ) );
+
+		$summary = ( new Tax_Id_Detector() )->summary();
+		$this->assertSame( '_billing_eu_vat_number', $summary['write_map']['eu_vat'] );
+		$this->assertStringContainsString( $meta, implode( "\n", $this->queries ) );
+	}
+
+	/** Anonymous discovery can reuse a previous scan. */
+	public function test_published_meta_keys_warm_anonymous_returns_scanned_key_without_query(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( 0 );
+		set_transient( 'wcpos_tax_id_order_scan', array( 'eu_vat' => '_billing_eu_vat_number' ) );
+		add_filter( 'query', array( $this, 'record_query' ) );
+
+		// Act.
+		$keys = Tax_Id_Detector::published_meta_keys();
+
+		// Assert.
+		$this->assertContains( '_billing_eu_vat_number', $keys );
+		$this->assertStringNotContainsString( Order_Meta_Store::schema()['meta'], implode( "\n", $this->queries ) );
+	}
+
+	/** Even an empty scan is a hit for a cashier. */
+	public function test_cached_order_scan_stored_empty_array_skips_query(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+		set_transient( 'wcpos_tax_id_order_scan', array() );
+		add_filter( 'query', array( $this, 'record_query' ) );
+
+		// Act.
+		$scan = Tax_Id_Detector::cached_order_scan();
+
+		// Assert.
+		$this->assertSame( array(), $scan );
+		$this->assertStringNotContainsString( Order_Meta_Store::schema()['meta'], implode( "\n", $this->queries ) );
+	}
+
+	/** The writer refreshes the published scan. */
+	public function test_summary_stale_scan_replaces_transient_with_current_keys(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		set_transient( 'wcpos_tax_id_order_scan', array( 'eu_vat' => '_vat_number' ) );
+
+		// Act.
+		$summary = ( new Tax_Id_Detector() )->summary();
+
+		// Assert.
+		$this->assertSame( '_billing_eu_vat_number', $summary['write_map']['eu_vat'] );
+		$this->assertSame( array( 'eu_vat' => '_billing_eu_vat_number' ), get_transient( 'wcpos_tax_id_order_scan' ) );
+		$this->assertFalse( get_option( '_transient_timeout_wcpos_tax_id_order_scan' ) );
+	}
+
+	/** The stored scan has no expiry. */
+	public function test_cached_order_scan_cashier_miss_stores_without_timeout(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$order = wc_create_order();
+		$order->update_meta_data( '_billing_eu_vat_number', 'DE123456789' );
+		$order->save();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'cashier' ) ) );
+
+		// Act.
+		Tax_Id_Detector::cached_order_scan();
+
+		// Assert.
+		$this->assertSame( array( 'eu_vat' => '_billing_eu_vat_number' ), get_transient( 'wcpos_tax_id_order_scan' ) );
+		$this->assertFalse( get_option( '_transient_timeout_wcpos_tax_id_order_scan' ) );
 	}
 
 	/**
@@ -141,6 +294,66 @@ abstract class Tax_Id_Detector_Storage_Test_Case extends WP_UnitTestCase {
  * @coversNothing
  */
 class Test_Tax_Id_Detector extends Tax_Id_Detector_Storage_Test_Case {
+	/** Changing settings takes effect while the scan stays warm. */
+	public function test_published_meta_keys_warm_scan_applies_settings_change_immediately(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		set_transient( 'wcpos_tax_id_order_scan', array( 'eu_vat' => '_billing_eu_vat_number' ) );
+		$this->assertContains( '_billing_eu_vat_number', Tax_Id_Detector::published_meta_keys() );
+		try {
+			// Act.
+			update_option( 'woocommerce_pos_settings_tax_ids', array( 'write_map' => array( 'eu_vat' => '_my_vat_field' ) ) );
+			$keys = Tax_Id_Detector::published_meta_keys();
+
+			// Assert.
+			$this->assertContains( '_my_vat_field', $keys );
+			$this->assertNotContains( '_billing_eu_vat_number', $keys );
+		} finally {
+			delete_option( 'woocommerce_pos_settings_tax_ids' );
+		}
+	}
+
+	/** A recognised plugin suppresses the scan even for types it does not claim. */
+	public function test_published_meta_keys_active_plugin_ignores_stored_scan(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		// Arrange.
+		$plugins = get_option( 'active_plugins' );
+		set_transient( 'wcpos_tax_id_order_scan', array( 'it_cf' => '_billing_codice_fiscale' ) );
+		$this->assertContains( '_billing_codice_fiscale', Tax_Id_Detector::published_meta_keys() );
+		try {
+			// Act.
+			update_option( 'active_plugins', array_merge( $plugins, array( 'woocommerce-eu-vat-number/woocommerce-eu-vat-number.php' ) ) );
+			$keys = Tax_Id_Detector::published_meta_keys();
+
+			// Assert.
+			$this->assertContains( '_billing_cf', $keys );
+			$this->assertNotContains( '_billing_codice_fiscale', $keys );
+		} finally {
+			update_option( 'active_plugins', $plugins );
+		}
+	}
+
+	/** Both plugin lifecycle hooks invalidate the stored scan. */
+	public function test_cached_order_scan_plugin_changes_delete_transient(): void {
+		Tax_Id_Detector::reset_request_state();
+		delete_transient( 'wcpos_tax_id_order_scan' );
+
+		foreach ( array( 'activated_plugin', 'deactivated_plugin' ) as $hook ) {
+			// Arrange.
+			set_transient( 'wcpos_tax_id_order_scan', array( 'eu_vat' => '_billing_eu_vat_number' ) );
+
+			// Act.
+			do_action( $hook, 'woocommerce-eu-vat-number/woocommerce-eu-vat-number.php', false );
+
+			// Assert.
+			$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ), $hook );
+		}
+	}
+
 	/**
 	 * Defaults are returned when nothing is detected and no overrides exist.
 	 */

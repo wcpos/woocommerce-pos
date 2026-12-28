@@ -900,6 +900,7 @@ PHP;
 		update_option( 'woocommerce_pos_sync_journal_epoch', 'epoch-1' );
 		update_option( 'wcpos_change_log_prune_watermark_products', 17 );
 		set_transient( 'wcpos_landing_profile', array( 'foo' => 'bar' ), HOUR_IN_SECONDS );
+		set_transient( 'wcpos_tax_id_order_scan', array( 'eu_vat' => '_billing_eu_vat_number' ) );
 
 		// Arrange: user-authored configuration, including a future settings
 		// section that does not exist in today's code.
@@ -926,6 +927,7 @@ PHP;
 		$this->assertFalse( get_option( 'woocommerce_pos_sync_journal_epoch' ), 'Sync journal epoch should be deleted' );
 		$this->assertFalse( get_option( 'wcpos_change_log_prune_watermark_products' ), 'Sync prune watermarks should be deleted' );
 		$this->assertFalse( get_transient( 'wcpos_landing_profile' ), 'wcpos transients should be deleted' );
+		$this->assertFalse( get_transient( 'wcpos_tax_id_order_scan' ), 'The tax ID order scan should be deleted' );
 
 		// Assert: user-authored configuration preserved.
 		$this->assertNotFalse( get_option( 'woocommerce_pos_settings_general' ), 'settings should be preserved by default' );

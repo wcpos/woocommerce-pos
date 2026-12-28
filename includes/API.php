@@ -15,6 +15,7 @@ use WCPOS\WooCommercePOS\Services\Auth;
 use WCPOS\WooCommercePOS\Services\Client_Signal;
 use WCPOS\WooCommercePOS\Services\Permissions_Stamp;
 use WCPOS\WooCommercePOS\Services\Protocol_Gate;
+use WCPOS\WooCommercePOS\Services\Tax_Id_Detector;
 use WCPOS\WooCommercePOS\Sync\Collection_Rules;
 use WP_HTTP_Response;
 use WP_REST_Request;
@@ -311,6 +312,7 @@ class API {
 		// Connected tills refresh their site row from this index at launch (use-site-info):
 		// a filter added after connect reaches them here, not only at the next connect.
 		$response->data['search_meta_keys'] = Collection_Rules::client_search_meta_keys();
+		$response->data['tax_id_meta_keys'] = Tax_Id_Detector::published_meta_keys();
 
 		// Add WCPOS authentication endpoint to the response.
 		$response->data['authentication']['wcpos'] = array(
@@ -448,6 +450,9 @@ class API {
 				);
 			}
 		}
+
+		// The app reads keys from the anonymous index, so the first logged-in POS request refills a lost cache.
+		Tax_Id_Detector::cached_order_scan();
 
 		$max_length = 10000;
 
