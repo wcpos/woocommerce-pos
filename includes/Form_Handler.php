@@ -152,7 +152,7 @@ class Form_Handler {
 	/**
 	 * Check the request's cashier token against this order.
 	 *
-	 * @internal Called by Templates\Payment::get_template() and assert_cashier_may_edit().
+	 * @internal Called by Templates\Payment::get_template(), assert_cashier_may_edit() and Gateways::is_cashier_request().
 	 *
 	 * @param \WC_Order $order The order the request acts on.
 	 *

@@ -130,6 +130,11 @@ class Cash extends Abstract_POS_Gateway {
 	 * @return string[]
 	 */
 	public function process_payment( $order_id ): array {
+		$failure = $this->refuse_without_cashier( (int) $order_id );
+		if ( null !== $failure ) {
+			return $failure;
+		}
+
 		// Check nonce.
 		if ( ! isset( $_POST['pos_cash_payment_nonce_field'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['pos_cash_payment_nonce_field'] ) ), 'pos_cash_payment_nonce' ) ) {
 			wp_die( /* translators: Checkout error shown when cash nonce validation fails. */ esc_html__( 'Nonce verification failed', 'woocommerce-pos' ) );

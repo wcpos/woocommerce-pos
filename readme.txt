@@ -4,7 +4,7 @@ Tags: ecommerce, point-of-sale, pos, inventory, woocommerce
 Requires at least: 5.6
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.0.11
+Stable tag: 2.0.12
 License: GPL-3.0
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
 
@@ -299,6 +299,18 @@ Full details are in the [privacy policy](https://wcpos.com/privacy).
 
 Older releases are listed on [GitHub](https://github.com/wcpos/woocommerce-pos/releases).
 
+= 2.0.12 - 2026/12/29 =
+
+The till's Cash and Card methods can only be used by a cashier, and till sales paid by cash on delivery keep the order status you chose.
+
+* Security: only a cashier can use the till's Cash and Card methods; web shop customers can pay only with the methods your shop offers online.
+* When the store refuses a new sale, for example for an expired coupon, sending it again no longer returns a draft order without the coupon.
+* A part payment in cash from version 1.x is no longer taxed when its order is recalculated, which made the balance due too low.
+* Till sales paid by cash on delivery keep the order status you set for that method instead of always becoming Completed.
+* Refunding a negative fee, such as cash rounding, keeps its minus sign on the refund receipt, so the lines add up to the total.
+* Copied receipt templates keep their backslashes, and so do the EU VAT details on an order in stores using WooCommerce's older order storage.
+* Also fixes receipt preview and printing in the web app, coupon lines and error pages; the full list is on [GitHub](https://github.com/wcpos/woocommerce-pos/releases/tag/v2.0.12).
+
 = 2.0.11 - 2026/12/11 =
 
 A sale a till sends again no longer writes its cashier onto an order that is not that cashier's POS sale, and the refunded-order tax check catches two more cases.
@@ -336,13 +348,6 @@ Sales with a custom item save again on WooCommerce 11.4, and a cash payment is n
 * Changing stock at the till (Pro) no longer undoes sales made since the till read it; the change is applied to the current stock.
 * New: a card reader payment cancelled at the till is checked again with the provider later, and a charge made anyway gets an order note (Pro).
 
-= 2.0.7 - 2026/11/29 =
-
-Extensions can now stop a payment before the till takes it, and a stopped card payment stays stopped on every till until it is cancelled.
-
-* Later updates from the card provider about a failed payment are now kept with that payment instead of being dropped.
-* New: extensions can stop a payment before the till takes it; a stopped card payment stays stopped on every till until it is cancelled.
-
 = 2.0.0 - 2026/11/09 =
 
 WCPOS 2.0 gives the POS its own checkout, with cash, split payments and card readers (Pro) at the till, and the till keeps taking cash when the connection drops.
@@ -365,5 +370,5 @@ For testers coming from the 2.0 beta 3: a sale, refund or payment change saved w
 
 == Upgrade Notice ==
 
-= 2.0.11 =
+= 2.0.12 =
 Coming from 1.11? WCPOS 2.0 is a major update with a new interface: update when you have time, not during a busy shift. Sync every till first: unsent 1.11 sales do not carry over. The app must be on 2.0 too, and 2.0 needs WooCommerce 9.0 or later. https://docs.wcpos.com/getting-started/whats-new
