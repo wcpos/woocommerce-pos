@@ -105,6 +105,25 @@ class Gateways {
 	}
 
 	/**
+	 * Whether this request comes from a cashier: its user may open the POS, or its URL carries a valid cashier token for the order.
+	 *
+	 * On the pay page the current user is the order's customer, so only the token can tell. Not cached: the
+	 * list is also asked for before WordPress has parsed the order id.
+	 *
+	 * @param int $order_id The order being paid, or 0 when there is none.
+	 */
+	public static function is_cashier_request( int $order_id ): bool {
+		$user = wp_get_current_user();
+		if ( $user->exists() && Services\Cashier::instance()->can_open_pos( $user ) ) {
+			return true;
+		}
+
+		$order = $order_id > 0 ? wc_get_order( $order_id ) : false;
+
+		return $order instanceof \WC_Order && '' === Form_Handler::cashier_token_status( $order );
+	}
+
+	/**
 	 * Get available payment POS gateways,
 	 * - Order and set default order
 	 * - Also going to remove icons from the gateways.
@@ -118,6 +137,10 @@ class Gateways {
 	public function available_payment_gateways( ?array $gateways ): ?array {
 		// early exit.
 		if ( ! wcpos_request() ) {
+			return $gateways;
+		}
+
+		if ( ! self::is_cashier_request( absint( $GLOBALS['wp']->query_vars['order-pay'] ?? 0 ) ) ) {
 			return $gateways;
 		}
 
