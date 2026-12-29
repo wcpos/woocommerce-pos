@@ -511,12 +511,14 @@ class Test_Gateways extends WC_Unit_Test_Case {
 	 * Free checkout excludes stored BACS and chooses cash without constructing the API.
 	 */
 	public function test_available_payment_gateways_free_site_stored_bacs_enabled_is_excluded(): void {
+		$previous_user     = get_current_user_id();
 		$original_server   = $_SERVER;
 		$instance          = new Gateways();
 		$registry          = WC()->payment_gateways();
 		$original_gateways = $registry->payment_gateways;
 
 		try {
+			$this->login_as_administrator();
 			$_SERVER['HTTP_X_WCPOS'] = '1';
 			$registry->payment_gateways = array(
 				new \WC_Gateway_BACS(),
@@ -545,6 +547,7 @@ class Test_Gateways extends WC_Unit_Test_Case {
 			$this->assertArrayHasKey( 'pos_cash', $result );
 			$this->assertTrue( $result['pos_cash']->chosen );
 		} finally {
+			wp_set_current_user( $previous_user );
 			$_SERVER                    = $original_server;
 			$registry->payment_gateways = $original_gateways;
 			remove_filter( 'woocommerce_available_payment_gateways', array( $instance, 'available_payment_gateways' ), 99 );
@@ -555,6 +558,7 @@ class Test_Gateways extends WC_Unit_Test_Case {
 	 * Pro keeps the stored BACS gateway available and chosen.
 	 */
 	public function test_available_payment_gateways_pro_lift_keeps_stored_bacs(): void {
+		$previous_user     = get_current_user_id();
 		$original_server   = $_SERVER;
 		$instance          = new Gateways();
 		$registry          = WC()->payment_gateways();
@@ -562,6 +566,7 @@ class Test_Gateways extends WC_Unit_Test_Case {
 		remove_all_filters( 'option_woocommerce_pos_settings_payment_gateways' );
 
 		try {
+			$this->login_as_administrator();
 			$_SERVER['HTTP_X_WCPOS'] = '1';
 			$registry->payment_gateways = array(
 				new \WC_Gateway_BACS(),
@@ -589,6 +594,7 @@ class Test_Gateways extends WC_Unit_Test_Case {
 			$this->assertArrayHasKey( 'bacs', $result );
 			$this->assertTrue( $result['bacs']->chosen );
 		} finally {
+			wp_set_current_user( $previous_user );
 			$_SERVER                    = $original_server;
 			$registry->payment_gateways = $original_gateways;
 			remove_filter( 'woocommerce_available_payment_gateways', array( $instance, 'available_payment_gateways' ), 99 );

@@ -900,6 +900,8 @@ class Test_Cash_Gateway extends WC_Unit_Test_Case {
 	 * @return array{result: array, errors: string[]}
 	 */
 	private function pay_by_form( WC_Order $order, ?string $tendered ): array {
+		$previous_user = get_current_user_id();
+		$this->login_as_administrator();
 		$_POST['pos_cash_payment_nonce_field'] = wp_create_nonce( 'pos_cash_payment_nonce' );
 		if ( null !== $tendered ) {
 			$_POST['pos-cash-tendered'] = $tendered;
@@ -908,6 +910,7 @@ class Test_Cash_Gateway extends WC_Unit_Test_Case {
 		try {
 			$result = $this->gateway->process_payment( $order->get_id() );
 		} finally {
+			wp_set_current_user( $previous_user );
 			unset( $_POST['pos_cash_payment_nonce_field'], $_POST['pos-cash-tendered'] );
 		}
 
