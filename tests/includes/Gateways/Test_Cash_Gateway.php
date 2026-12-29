@@ -469,12 +469,15 @@ class Test_Cash_Gateway extends WC_Unit_Test_Case {
 		$order->set_total( '100.00' );
 		$order->save();
 
+		$previous_user = get_current_user_id();
+		$this->login_as_administrator();
 		$_POST['pos_cash_payment_nonce_field'] = wp_create_nonce( 'pos_cash_payment_nonce' );
 		$_POST['pos-cash-tendered']            = '60.00';
 
 		try {
 			$result = $this->gateway->process_payment( $order->get_id() );
 		} finally {
+			wp_set_current_user( $previous_user );
 			unset( $_POST['pos_cash_payment_nonce_field'], $_POST['pos-cash-tendered'] );
 		}
 

@@ -114,6 +114,11 @@ class Test_Product_Variations_Controller extends WCPOS_REST_Unit_Test_Case {
 			array_push( $fields, 'customs_commodity_code', 'customs_country_of_origin', 'customs_description' );
 		}
 
+		// The mpn field was added to the product and variation REST API responses in WC 11.4.0.
+		if ( version_compare( WC_VERSION, '11.4.0-beta.1', '>=' ) ) {
+			$fields[] = 'mpn';
+		}
+
 		return $fields;
 	}
 

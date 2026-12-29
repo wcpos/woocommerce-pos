@@ -204,7 +204,7 @@ class Orders {
 	 * @return string
 	 */
 	public function offline_process_payment_order_status( string $status, WC_Abstract_Order $order ): string {
-		if ( ! woocommerce_pos_request() ) {
+		if ( ! woocommerce_pos_request() || ! Gateways::is_cashier_request( $order->get_id() ) ) {
 			return $status;
 		}
 
@@ -408,7 +408,7 @@ class Orders {
 	 * @return array
 	 */
 	public function apply_unpaid_gateway_order_status( $result, $order_id ) {
-		if ( ! woocommerce_pos_request() ) {
+		if ( ! woocommerce_pos_request() || ! Gateways::is_cashier_request( (int) $order_id ) ) {
 			return $result;
 		}
 
