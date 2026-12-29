@@ -96,13 +96,15 @@ class Test_Order_Taxes extends WCPOS_REST_Unit_Test_Case {
 	 * Helper to create a basic order request and return response data.
 	 */
 	private function create_basic_tax_order(): array {
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'payment_method' => 'pos_cash',
 				'line_items'     => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 						'price'      => 10,
 						'total'      => '10.00',
@@ -161,12 +163,14 @@ class Test_Order_Taxes extends WCPOS_REST_Unit_Test_Case {
 	 * Helper to create an order with billing-based tax and return response data.
 	 */
 	private function create_billing_tax_order(): array {
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$data    = array(
 			'payment_method' => 'pos_cash',
 			'line_items'     => array(
 				array(
-					'product_id' => 1,
+					'product_id' => $product->get_id(),
 					'quantity'   => 1,
 					'price'      => 10,
 					'total'      => '10.00',
@@ -250,12 +254,14 @@ class Test_Order_Taxes extends WCPOS_REST_Unit_Test_Case {
 	 * Helper to create an order with shipping-based tax and return response data.
 	 */
 	private function create_shipping_tax_order(): array {
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$data    = array(
 			'payment_method' => 'pos_cash',
 			'line_items'     => array(
 				array(
-					'product_id' => 1,
+					'product_id' => $product->get_id(),
 					'quantity'   => 1,
 					'price'      => 10,
 					'total'      => '10.00',
@@ -341,12 +347,14 @@ class Test_Order_Taxes extends WCPOS_REST_Unit_Test_Case {
 		$this->assertEquals( 'base', WC_Admin_Settings::get_option( 'woocommerce_tax_based_on' ) );
 		$this->assertEquals( 'US:CA', WC_Admin_Settings::get_option( 'woocommerce_default_country' ) );
 
+		$product = ProductHelper::create_simple_product();
+
 		$request = $this->wp_rest_post_request( '/wcpos/v1/orders' );
 		$request->set_body_params(
 			array(
 				'line_items'     => array(
 					array(
-						'product_id' => 1,
+						'product_id' => $product->get_id(),
 						'quantity'   => 1,
 						'price'      => 20,
 						'total'      => '20.00',

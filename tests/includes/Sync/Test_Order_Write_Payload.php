@@ -27,6 +27,12 @@ class Test_Order_Write_Payload extends WP_UnitTestCase {
 
 	private const OMITTED_LINE_UUID = 'a1f1a7c0-7c0e-4f17-9cc9-0f2ee4051002';
 
+	/** Probe the real custom line item capability again in the next case. */
+	public function tearDown(): void {
+		Order_Write_Payload::override_custom_line_item_support( null );
+		parent::tearDown();
+	}
+
 	/**
 	 * `{ id, code: null }` is the POS's deletion marker for a synced coupon line (the
 	 * shape wc/v3 honours for every other line collection). Forwarded as-is it is a
@@ -637,7 +643,8 @@ class Test_Order_Write_Payload extends WP_UnitTestCase {
 	 * sku as `_sku` item meta.
 	 */
 	public function test_for_create_with_a_misc_line_forwards_the_sentinel_sku_and_stamps_sku_meta(): void {
-		// Arrange.
+		// Arrange: WooCommerce without custom line items (before 11.4).
+		Order_Write_Payload::override_custom_line_item_support( false );
 		$payload = array(
 			'line_items' => array(
 				array(
@@ -665,6 +672,190 @@ class Test_Order_Write_Payload extends WP_UnitTestCase {
 			$line['meta_data']
 		);
 		$this->assertEquals( self::MISC_SKU_PREFIX, substr( $line['sku'], 0, \strlen( self::MISC_SKU_PREFIX ) ) );
+	}
+
+	/**
+	 * With custom line items (11.4+), every write shape forwards a misc line with no sku and still stamps `_sku` meta.
+	 *
+	 * @dataProvider misc_line_write_shapes
+	 */
+	public function test_misc_line_with_custom_line_items_forwards_no_sku_and_stamps_sku_meta( string $shape ): void {
+		// Arrange.
+		Order_Write_Payload::override_custom_line_item_support( true );
+		$payload = array(
+			'line_items' => array(
+				array(
+					'product_id' => 0,
+					'quantity'   => 1,
+					'name'       => 'Miscellaneous',
+					'sku'        => 'CUSTOM-1',
+				),
+			),
+		);
+
+		// Act.
+		$forwarded = $this->shape( $shape, $payload );
+
+		// Assert.
+		$line = $forwarded['line_items'][0];
+		$this->assertSame( 0, $line['product_id'] );
+		$this->assertSame(
+			array(
+				array(
+					'key'   => '_sku',
+					'value' => 'CUSTOM-1',
+				),
+			),
+			$line['meta_data']
+		);
+		$this->assertArrayNotHasKey( 'sku', $line );
+	}
+
+	/**
+	 * With custom line items, a misc line posted by id is forwarded without `variation_id`, so 11.4 cannot bind it to a variation.
+	 *
+	 * @dataProvider misc_line_update_shapes
+	 */
+	public function test_existing_misc_line_with_custom_line_items_forwards_no_variation_id( string $shape ): void {
+		// Arrange.
+		Order_Write_Payload::override_custom_line_item_support( true );
+		$payload = array(
+			'line_items' => array(
+				array(
+					'id'           => 4242,
+					'product_id'   => 0,
+					'variation_id' => 4343,
+					'quantity'     => 1,
+					'name'         => 'Miscellaneous',
+					'sku'          => 'CUSTOM-1',
+				),
+			),
+		);
+
+		// Act.
+		$forwarded = $this->shape( $shape, $payload );
+
+		// Assert.
+		$line = $forwarded['line_items'][0];
+		$this->assertArrayNotHasKey( 'variation_id', $line );
+		$this->assertArrayNotHasKey( 'sku', $line );
+		$this->assertSame( 4242, $line['id'] );
+	}
+
+	/**
+	 * With custom line items, a misc line with no sku key is still forwarded without `variation_id`.
+	 *
+	 * @dataProvider misc_line_write_shapes
+	 */
+	public function test_misc_line_with_custom_line_items_and_no_sku_forwards_no_variation_id( string $shape ): void {
+		// Arrange.
+		Order_Write_Payload::override_custom_line_item_support( true );
+		$payload = array(
+			'line_items' => array(
+				array(
+					'product_id'   => 0,
+					'variation_id' => 4343,
+					'quantity'     => 1,
+					'name'         => 'Miscellaneous',
+				),
+			),
+		);
+
+		// Act.
+		$forwarded = $this->shape( $shape, $payload );
+
+		// Assert.
+		$line = $forwarded['line_items'][0];
+		$this->assertArrayNotHasKey( 'variation_id', $line );
+		$this->assertSame( 0, $line['product_id'] );
+		$this->assertArrayNotHasKey( 'sku', $line );
+	}
+
+	/** The three payload shapes a misc line is forwarded through. */
+	public function misc_line_write_shapes(): array {
+		return array(
+			'create'         => array( 'for_create' ),
+			'update'         => array( 'for_update' ),
+			'partial update' => array( 'for_partial_update' ),
+		);
+	}
+
+	/** The two payload shapes an existing misc line is forwarded through. */
+	public function misc_line_update_shapes(): array {
+		return array(
+			'update'         => array( 'for_update' ),
+			'partial update' => array( 'for_partial_update' ),
+		);
+	}
+
+	/** An unknown class has no capability, and probing it must not warn (class_uses() warns on a class it cannot load). */
+	public function test_controller_accepts_custom_line_items_with_an_unknown_class_returns_false_without_a_warning(): void {
+		// Arrange.
+		$captured = array();
+		set_error_handler(
+			static function ( int $errno, string $errstr ) use ( &$captured ): bool {
+				$captured[] = $errstr;
+				return true;
+			}
+		);
+
+		// Act.
+		try {
+			$accepts = Order_Write_Payload::controller_accepts_custom_line_items( 'WCPOS_No_Such_Controller_' . wp_generate_password( 8, false ) );
+		} finally {
+			restore_error_handler();
+		}
+
+		// Assert.
+		$this->assertFalse( $accepts );
+		$this->assertSame( array(), $captured );
+	}
+
+	/** A class that exists but uses no traits has no capability. */
+	public function test_controller_accepts_custom_line_items_with_a_traitless_class_returns_false(): void {
+		$this->assertFalse( Order_Write_Payload::controller_accepts_custom_line_items( \stdClass::class ) );
+	}
+
+	/** The probe follows the bundled WooCommerce: true from 11.4.0-beta.1, false before. */
+	public function test_controller_accepts_custom_line_items_on_the_wc_v3_controller_follows_the_woocommerce_version(): void {
+		$this->assertTrue( class_exists( 'WC_REST_Orders_Controller' ) );
+		$this->assertSame( version_compare( WC_VERSION, '11.4.0-beta.1', '>=' ), Order_Write_Payload::controller_accepts_custom_line_items( 'WC_REST_Orders_Controller' ) );
+	}
+
+	/**
+	 * D1: only with custom line items is a NEW misc line with no usable name named 'Product' (11.4 rejects it unnamed).
+	 *
+	 * @dataProvider empty_name_expectations
+	 */
+	public function test_misc_line_with_an_empty_name_is_named_product_only_with_custom_line_items( bool $supported, array $expected ): void {
+		// Arrange.
+		Order_Write_Payload::override_custom_line_item_support( $supported );
+		$line    = array(
+			'product_id' => 0,
+			'quantity'   => 1,
+			'total'      => '5.00',
+		);
+		$payload = array( 'line_items' => array( $line, $line + array( 'name' => '' ), $line + array( 'name' => '   ' ), $line + array( 'id' => 42, 'name' => '' ) ) );
+
+		// Act.
+		$lines = ( new Order_Write_Payload() )->for_create( $payload )['line_items'];
+
+		// Assert.
+		$this->assertSame( $expected, array_map( static function ( array $l ) { return $l['name'] ?? null; }, $lines ) );
+	}
+
+	/** Forced capability and the names each of the four lines forwards. */
+	public function empty_name_expectations(): array {
+		return array(
+			'custom line items'    => array( true, array( 'Product', 'Product', 'Product', '' ) ),
+			'no custom line items' => array( false, array( null, '', '   ', '' ) ),
+		);
+	}
+
+	/** Shape a payload through a public write shape; updates use an id that resolves to no order. */
+	private function shape( string $shape, array $payload ): array {
+		$writer = new Order_Write_Payload();
+		return 'for_create' === $shape ? $writer->for_create( $payload ) : $writer->{$shape}( 999999999, $payload );
 	}
 
 	/**
