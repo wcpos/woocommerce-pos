@@ -80,6 +80,7 @@ class Test_Products_Controller extends WCPOS_REST_Unit_Test_Case {
 	 * Note: Some fields are version-dependent:
 	 * - 'brands' was added to the WC product REST API schema in WC 9.9.0 (PR #55945).
 	 * - 'global_unique_id' was added in WC 9.4.0.
+	 * - 'mpn' was added in WC 11.4.0.
 	 */
 	public function get_expected_response_fields() {
 		$fields = array(
@@ -166,6 +167,11 @@ class Test_Products_Controller extends WCPOS_REST_Unit_Test_Case {
 		// The customs fields were added to the product and variation REST API responses in WC 11.3.0.
 		if ( version_compare( WC_VERSION, '11.3.0-beta.1', '>=' ) ) {
 			array_push( $fields, 'customs_commodity_code', 'customs_country_of_origin', 'customs_description' );
+		}
+
+		// The mpn field was added to the product and variation REST API responses in WC 11.4.0.
+		if ( version_compare( WC_VERSION, '11.4.0-beta.1', '>=' ) ) {
+			$fields[] = 'mpn';
 		}
 
 		return $fields;
