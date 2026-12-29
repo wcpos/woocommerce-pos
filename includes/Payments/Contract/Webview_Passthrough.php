@@ -249,7 +249,7 @@ class Webview_Passthrough {
 	 * @param string $to       New order status.
 	 */
 	public static function on_status_changed( $order_id, $from, $to ): void {
-		if ( ! wcpos_request() || self::$paying_order_id !== (int) $order_id ) {
+		if ( ! wcpos_request() || self::$paying_order_id !== (int) $order_id || ! \WCPOS\WooCommercePOS\Gateways::is_cashier_request( (int) $order_id ) ) {
 			return;
 		}
 		// Only a paid status is money. BACS and cheque land on-hold where the merchant
