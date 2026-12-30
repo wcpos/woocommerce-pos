@@ -520,6 +520,47 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 	}
 
 	/**
+	 * WooCommerce's own `title`, `slug` and `include` order sorts get the id key on both storages.
+	 */
+	public function test_unclaimed_order_sorts_get_the_id_key_in_the_query_args(): void {
+		$expected = array(
+			'title'   => array(
+				'title' => 'DESC',
+				'ID'    => 'ASC',
+			),
+			'slug'    => array(
+				'name' => 'DESC',
+				'ID'   => 'ASC',
+			),
+			'include' => array( 'ID' => 'ASC' ),
+		);
+
+		foreach ( array( Collection_Rules::STORAGE_HPOS, Collection_Rules::STORAGE_POSTS ) as $storage ) {
+			foreach ( $expected as $orderby => $keys ) {
+				$plan = $this->plan_for( array( 'orderby' => $orderby ), $storage );
+				$args = compact( 'orderby' ) + array( 'order' => 'desc' );
+
+				$this->assertSame( $keys, $plan->filter( Collection_Rules_Plan::HOOK_PREPARE_ARGS, $args )['orderby'], "{$orderby} on {$storage}" );
+				// Not ours to claim: WooCommerce still receives the name.
+				$this->assertTrue( $plan->is_empty() );
+
+				$args['post__in'] = array( 3, 1 );
+				$this->assertSame(
+					'include' === $orderby ? 'include' : $keys,
+					$plan->filter( Collection_Rules_Plan::HOOK_PREPARE_ARGS, $args )['orderby'],
+					"{$orderby} with an id list on {$storage}"
+				);
+			}
+		}
+
+		// Another collection keeps WooCommerce's sort.
+		$request = new WP_REST_Request();
+		$request->set_query_params( array( 'orderby' => 'title' ) );
+		$products = Collection_Rules::for_request( 'products', $request, self::V1_MAP, Collection_Rules::STORAGE_POSTS );
+		$this->assertSame( 'title', $products->filter( Collection_Rules_Plan::HOOK_PREPARE_ARGS, array( 'orderby' => 'title' ) )['orderby'] );
+	}
+
+	/**
 	 * Search-clobber ownership: without a search term the rule contributes no id clause.
 	 */
 	public function test_search_clobber_rule_only_owns_id_sets_alongside_search(): void {

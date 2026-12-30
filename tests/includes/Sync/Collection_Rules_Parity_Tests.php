@@ -80,11 +80,6 @@ trait Collection_Rules_Parity_Tests {
 		$failures = array();
 		foreach ( array( 'status', 'customer_id', 'payment_method', 'total', 'date', 'id', 'modified', 'title', 'slug', 'include' ) as $orderby ) {
 			foreach ( $this->walk_both_lanes( $orderby, 'include' === $orderby ? array( 'include' => $ids ) : array() ) as $walk => $walked ) {
-				// Known gap, not a sort of ours: v1 moves `include` to `wcpos_include`, so on
-				// posts storage WooCommerce falls back to the bare creation date.
-				if ( ! $this->payment_method_sorts_gateway_id() && 0 === strpos( $walk, '/wcpos/v1/orders include' ) ) {
-					continue;
-				}
 				$distinct = \count( array_unique( $walked ) );
 				sort( $walked );
 				if ( $ids !== $walked ) {
@@ -95,6 +90,110 @@ trait Collection_Rules_Parity_Tests {
 
 		// Assert.
 		$this->assertSame( array(), $failures );
+	}
+
+	/**
+	 * A filter changes which orders are walked, never how often each one comes back.
+	 */
+	public function test_order_sort_every_page_walked_with_filters_returns_each_order_once(): void {
+		// Arrange: 30 orders that every filter matches, and two that every filter leaves out.
+		$ids = array();
+		for ( $i = 0; $i < 30; $i++ ) {
+			$ids[] = $this->create_paged_order( 0 === $i % 3 ? 'completed' : 'processing', 1, '10.00', 'cash', '2026-01-01T10:00:00', 'PagingProbe' );
+		}
+		$others   = array( $this->create_paged_order( 'on-hold', 1, '10.00', 'cash', '2026-01-01T10:00:00', 'Other' ) );
+		$others[] = $this->create_paged_order( 'on-hold', 1, '10.00', 'cash', '2026-01-01T10:00:00', 'Other' );
+		$filters  = array(
+			'search'             => array( 'search' => 'PagingProbe' ),
+			'include and search' => array(
+				'include' => $ids,
+				'search'  => 'PagingProbe',
+			),
+			'exclude'            => array( 'exclude' => $others ),
+			'two statuses'       => array( 'status' => array( 'processing', 'completed' ) ),
+		);
+
+		// Act.
+		$failures = array();
+		foreach ( array( 'title', 'slug', 'include', 'status', 'customer_id', 'payment_method', 'total' ) as $orderby ) {
+			foreach ( $filters as $filter => $query ) {
+				foreach ( $this->walk_both_lanes( $orderby, $query ) as $walk => $walked ) {
+					$distinct = \count( array_unique( $walked ) );
+					sort( $walked );
+					if ( $ids !== $walked ) {
+						$failures[] = "{$walk}, {$filter}: {$distinct} different orders of 30, " . \count( $walked ) . ' rows';
+					}
+				}
+			}
+		}
+
+		// Assert.
+		$this->assertSame( array(), $failures );
+	}
+
+	/**
+	 * `title` and `slug` sort legacy orders by their own column first; HPOS has neither column.
+	 */
+	public function test_title_and_slug_sorts_keep_their_primary_order_then_ascending_id(): void {
+		global $wpdb;
+
+		// Arrange: two titles and two slugs, mixed over the ids; creation dates run against the ids.
+		$ids    = array();
+		$groups = array();
+		for ( $i = 0; $i < 30; $i++ ) {
+			$id    = $this->create_paged_order( 'processing', 1, '10.00', 'cash', sprintf( '2026-01-%02dT10:00:00', 30 - $i ) );
+			$title = 0 === $i % 3 ? 'Alpha' : 'Bravo';
+			$slug  = 0 === $i % 2 ? 'alpha' : 'bravo';
+			if ( ! $this->payment_method_sorts_gateway_id() ) {
+				$wpdb->update(
+					$wpdb->posts,
+					array(
+						'post_title' => $title,
+						'post_name'  => $slug,
+					),
+					array( 'ID' => $id )
+				);
+				clean_post_cache( $id );
+			}
+			$ids[]                        = $id;
+			$groups['title'][ $title ][] = $id;
+			$groups['slug'][ $slug ][]   = $id;
+		}
+
+		// Act.
+		$failures = array();
+		foreach ( $groups as $orderby => $group ) {
+			ksort( $group );
+			foreach ( $this->walk_both_lanes( $orderby ) as $walk => $walked ) {
+				$expected = array_merge( ...array_values( 'asc' === substr( $walk, -3 ) ? $group : array_reverse( $group ) ) );
+				if ( ( $this->payment_method_sorts_gateway_id() ? $ids : $expected ) !== $walked ) {
+					$failures[] = "{$walk}: " . implode( ',', $walked );
+				}
+			}
+		}
+
+		// Assert.
+		$this->assertSame( array(), $failures );
+	}
+
+	/**
+	 * An `include` list that reaches WooCommerce still comes back in the list's own order.
+	 */
+	public function test_include_sort_keeps_the_order_of_a_forwarded_list(): void {
+		$ids = array();
+		for ( $i = 0; $i < 5; $i++ ) {
+			$ids[] = $this->create_paged_order( 'processing', 1, '10.00', 'cash', '2026-01-01T10:00:00' );
+		}
+		$list = array( $ids[3], $ids[0], $ids[4], $ids[1] );
+
+		foreach ( array( 'asc', 'desc' ) as $order ) {
+			$query = array(
+				'orderby' => 'include',
+				'order'   => $order,
+				'include' => $list,
+			);
+			$this->assertSame( $list, $this->isolated_lane_order_ids( '/wcpos/v2/orders', $query ), "include {$order}" );
+		}
 	}
 
 	/**
@@ -391,6 +490,8 @@ trait Collection_Rules_Parity_Tests {
 			)
 		);
 		$this->assertSame( $before, $this->query_hook_counts() );
+		$this->lane_order_ids( '/wcpos/v2/orders', array( 'orderby' => 'title' ) );
+		$this->assertSame( $before, $this->query_hook_counts(), 'a title read left a hook behind' );
 	}
 
 	/**
@@ -509,10 +610,11 @@ trait Collection_Rules_Parity_Tests {
 	 * @param string $total       Order total.
 	 * @param string $method      Payment method id, also used as its title.
 	 * @param string $date        Creation date.
+	 * @param string $last_name   Billing last name, for the search cases.
 	 *
 	 * @return int
 	 */
-	private function create_paged_order( string $status, int $customer_id, string $total, string $method, string $date ): int {
+	private function create_paged_order( string $status, int $customer_id, string $total, string $method, string $date, string $last_name = '' ): int {
 		$order = new WC_Order();
 		$order->set_status( $status );
 		$order->set_customer_id( $customer_id );
@@ -520,6 +622,7 @@ trait Collection_Rules_Parity_Tests {
 		$order->set_payment_method( $method );
 		$order->set_payment_method_title( $method );
 		$order->set_date_created( $date );
+		$order->set_billing_last_name( $last_name );
 
 		return $order->save();
 	}

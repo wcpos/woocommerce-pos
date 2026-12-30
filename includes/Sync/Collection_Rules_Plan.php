@@ -155,6 +155,13 @@ final class Collection_Rules_Plan {
 	private $sort;
 
 	/**
+	 * WP_Query's name for an unclaimed `title`, `slug` or `include` orders sort: `include` is the id alone, unless an id list sets the order.
+	 *
+	 * @var string|null
+	 */
+	private $unkeyed_sort;
+
+	/**
 	 * The raw `order` param, read but never claimed — wc/v3 needs it forwarded.
 	 *
 	 * @var string|null
@@ -414,7 +421,7 @@ final class Collection_Rules_Plan {
 	private function install(): array {
 		$bindings = array();
 
-		if ( $this->is_empty() ) {
+		if ( $this->is_empty() && null === $this->unkeyed_sort ) {
 			return $bindings;
 		}
 
@@ -461,7 +468,8 @@ final class Collection_Rules_Plan {
 
 		// Include the posts-only any_of meta groups; HPOS handles those in SQL.
 		// The legacy sort args are a no-op under HPOS, so one binding covers both.
-		if ( array() !== $this->claimed_meta_filters() || $this->has_legacy_meta_sort() ) {
+		// The id key of an unclaimed `title`, `slug` or `include` sort applies on both storages.
+		if ( array() !== $this->claimed_meta_filters() || $this->has_legacy_meta_sort() || null !== $this->unkeyed_sort ) {
 			$args_callback = function ( $args ) {
 				$args = $this->filter( self::HOOK_QUERY_ARGS, $args );
 
@@ -612,6 +620,8 @@ final class Collection_Rules_Plan {
 
 		$value = $request->get_param( $key );
 		if ( ! \is_string( $value ) || ! isset( $this->rules['sorts'][ $value ] ) ) {
+			$unkeyed            = 'orders' === $this->collection && \in_array( $value, array( 'title', 'slug', 'include' ), true );
+			$this->unkeyed_sort = $unkeyed ? str_replace( array( 'slug', 'include' ), array( 'name', 'ID' ), $value ) : null;
 			return;
 		}
 
@@ -851,6 +861,11 @@ final class Collection_Rules_Plan {
 	 * @return array
 	 */
 	private function apply_legacy_sort_args( array $args ): array {
+		// The array form ignores `$args['order']`, so carry it over with WP_Query's own DESC fallback.
+		$order = \is_string( $args['order'] ?? null ) && 'ASC' === strtoupper( $args['order'] ) ? 'ASC' : 'DESC';
+		if ( null !== $this->unkeyed_sort && ( 'ID' !== $this->unkeyed_sort || empty( $args['post__in'] ) ) ) {
+			$args['orderby'] = array_merge( array( $this->unkeyed_sort => $order ), array( 'ID' => 'ASC' ) );
+		}
 		if ( Collection_Rules::STORAGE_POSTS !== $this->storage || null === $this->sort ) {
 			return $args;
 		}
@@ -861,12 +876,7 @@ final class Collection_Rules_Plan {
 		}
 
 		$args['meta_key'] = $rule['meta_key']; // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta sorts are the only encoding legacy order storage has.
-		// The array form ignores `$args['order']`, so carry it over with WP_Query's own DESC fallback.
-		$order           = $args['order'] ?? 'DESC';
-		$args['orderby'] = array(
-			$rule['orderby'] => \is_string( $order ) && 'ASC' === strtoupper( $order ) ? 'ASC' : 'DESC',
-			'ID'             => 'ASC',
-		);
+		$args['orderby']  = array_merge( array( $rule['orderby'] => $order ), array( 'ID' => 'ASC' ) );
 
 		return $args;
 	}
