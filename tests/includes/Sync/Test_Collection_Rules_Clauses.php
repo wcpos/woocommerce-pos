@@ -80,10 +80,10 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 	 */
 	public function test_hpos_sort_columns_are_declared_per_sort(): void {
 		$expected = array(
-			'status'         => 'stub_wc_orders.status DESC',
-			'customer_id'    => 'stub_wc_orders.customer_id DESC',
-			'payment_method' => 'stub_wc_orders.payment_method DESC',
-			'total'          => 'stub_wc_orders.total_amount DESC',
+			'status'         => 'stub_wc_orders.status DESC, stub_wc_orders.id ASC',
+			'customer_id'    => 'stub_wc_orders.customer_id DESC, stub_wc_orders.id ASC',
+			'payment_method' => 'stub_wc_orders.payment_method DESC, stub_wc_orders.id ASC',
+			'total'          => 'stub_wc_orders.total_amount DESC, stub_wc_orders.id ASC',
 		);
 
 		foreach ( $expected as $orderby => $clause ) {
@@ -111,7 +111,7 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 			array( 'order' => 'ASC' )
 		);
 
-		$this->assertSame( 'stub_wc_orders.total_amount ASC', $clauses['orderby'] );
+		$this->assertSame( 'stub_wc_orders.total_amount ASC, stub_wc_orders.id ASC', $clauses['orderby'] );
 	}
 
 	/**
@@ -126,25 +126,25 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 			array( 'order' => array( 'DESC' ) )
 		);
 
-		$this->assertEquals( 'stub_wc_orders.status ASC', $clauses['orderby'] );
+		$this->assertEquals( 'stub_wc_orders.status ASC, stub_wc_orders.id ASC', $clauses['orderby'] );
 	}
 
 	/**
-	 * The rule defers when WooCommerce already mapped the sort the client asked for.
+	 * WooCommerce's clause for the sort the client asked for is kept; only the id key is added.
 	 */
 	public function test_hpos_sort_defers_to_a_woocommerce_clause_for_the_same_sort(): void {
 		$plan    = $this->plan_for( array( 'orderby' => 'total' ), Collection_Rules::STORAGE_HPOS );
 		$clauses = $plan->filter(
 			Collection_Rules_Plan::HOOK_HPOS_ORDERBY,
-			array( 'orderby' => 'wc_orders.total_amount ASC' ),
+			array( 'orderby' => 'wc_orders.total_amount DESC' ),
 			new Collection_Rules_Query_Stub(),
 			array(
 				'orderby' => 'total',
-				'order'   => 'asc',
+				'order'   => 'desc',
 			)
 		);
 
-		$this->assertSame( 'wc_orders.total_amount ASC', $clauses['orderby'] );
+		$this->assertSame( 'wc_orders.total_amount DESC, stub_wc_orders.id ASC', $clauses['orderby'] );
 	}
 
 	/**
@@ -165,7 +165,7 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 			)
 		);
 
-		$this->assertSame( 'stub_wc_orders.total_amount asc', $clauses['orderby'] );
+		$this->assertSame( 'stub_wc_orders.total_amount asc, stub_wc_orders.id ASC', $clauses['orderby'] );
 	}
 
 	/**
@@ -183,10 +183,27 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 
 		foreach ( $expected as $orderby => $pair ) {
 			$plan = $this->plan_for( array( 'orderby' => $orderby ), Collection_Rules::STORAGE_POSTS );
-			$args = $plan->filter( Collection_Rules_Plan::HOOK_PREPARE_ARGS, array() );
 
-			$this->assertSame( $pair[0], $args['meta_key'], "legacy meta key for {$orderby}" );
-			$this->assertSame( $pair[1], $args['orderby'], "legacy orderby for {$orderby}" );
+			// Anything but the two directions gets WP_Query's own fallback, DESC.
+			$directions = array(
+				'asc'     => 'ASC',
+				'desc'    => 'DESC',
+				'DESC, 1' => 'DESC',
+				''        => 'DESC',
+			);
+			foreach ( $directions as $order => $direction ) {
+				$args = $plan->filter( Collection_Rules_Plan::HOOK_PREPARE_ARGS, '' === $order ? array() : array( 'order' => $order ) );
+
+				$this->assertSame( $pair[0], $args['meta_key'], "legacy meta key for {$orderby}" );
+				$this->assertSame(
+					array(
+						$pair[1] => $direction,
+						'ID'     => 'ASC',
+					),
+					$args['orderby'],
+					"legacy orderby for {$orderby} {$order}"
+				);
+			}
 		}
 	}
 
@@ -205,7 +222,7 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 		);
 
 		$this->assertSame(
-			"{$wpdb->posts}.post_status DESC",
+			"{$wpdb->posts}.post_status DESC, {$wpdb->posts}.ID ASC",
 			$plan->filter( Collection_Rules_Plan::HOOK_POSTS_ORDERBY, 'wp_posts.post_date DESC', new Collection_Rules_Query_Stub() )
 		);
 		// The status sort has no legacy meta-key encoding, so it contributes no sort args.
@@ -232,7 +249,7 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 		);
 
 		$this->assertEquals(
-			"{$wpdb->posts}.post_status ASC",
+			"{$wpdb->posts}.post_status ASC, {$wpdb->posts}.ID ASC",
 			$plan->filter(
 				Collection_Rules_Plan::HOOK_POSTS_ORDERBY,
 				'wp_posts.post_date DESC',
@@ -250,7 +267,7 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 		$plan = $this->plan_for( array( 'orderby' => 'status' ), Collection_Rules::STORAGE_POSTS );
 
 		$this->assertEquals(
-			"{$wpdb->posts}.post_status ASC",
+			"{$wpdb->posts}.post_status ASC, {$wpdb->posts}.ID ASC",
 			$plan->filter(
 				Collection_Rules_Plan::HOOK_POSTS_ORDERBY,
 				'wp_posts.post_date DESC',
@@ -344,7 +361,7 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 			}
 		);
 
-		$this->assertEquals( "{$wpdb->posts}.post_status DESC", $captured['string'] );
+		$this->assertEquals( "{$wpdb->posts}.post_status DESC, {$wpdb->posts}.ID ASC", $captured['string'] );
 		$this->assertEquals( $captured['string'], $captured['array'] );
 		$this->assertEquals( 'wp_posts.post_date DESC', $captured['other'] );
 	}
@@ -361,7 +378,7 @@ class Test_Collection_Rules_Clauses extends WP_UnitTestCase {
 		);
 
 		$this->assertSame(
-			"{$wpdb->posts}.post_status ASC",
+			"{$wpdb->posts}.post_status ASC, {$wpdb->posts}.ID ASC",
 			$plan->filter(
 				Collection_Rules_Plan::HOOK_POSTS_ORDERBY,
 				'wp_posts.post_date DESC',

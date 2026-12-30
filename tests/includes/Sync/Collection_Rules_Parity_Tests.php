@@ -60,6 +60,75 @@ trait Collection_Rules_Parity_Tests {
 	}
 
 	/**
+	 * A walk over every page returns each order once, however many orders tie on the sort.
+	 */
+	public function test_order_sort_every_page_walked_returns_each_order_once(): void {
+		// Arrange: 30 orders that tie on everything; one of them has a refund.
+		$ids = array();
+		for ( $i = 0; $i < 30; $i++ ) {
+			$ids[] = $this->create_paged_order( 'processing', 1, '10.00', 'cash', '2026-01-01T10:00:00' );
+		}
+		$refund = wc_create_refund(
+			array(
+				'order_id' => $ids[12],
+				'amount'   => 1,
+			)
+		);
+		$this->assertNotWPError( $refund );
+
+		// Act.
+		$failures = array();
+		foreach ( array( 'status', 'customer_id', 'payment_method', 'total', 'date', 'id', 'modified', 'title', 'slug', 'include' ) as $orderby ) {
+			foreach ( $this->walk_both_lanes( $orderby, 'include' === $orderby ? array( 'include' => $ids ) : array() ) as $walk => $walked ) {
+				// Known gap, not a sort of ours: v1 moves `include` to `wcpos_include`, so on
+				// posts storage WooCommerce falls back to the bare creation date.
+				if ( ! $this->payment_method_sorts_gateway_id() && 0 === strpos( $walk, '/wcpos/v1/orders include' ) ) {
+					continue;
+				}
+				$distinct = \count( array_unique( $walked ) );
+				sort( $walked );
+				if ( $ids !== $walked ) {
+					$failures[] = "{$walk}: {$distinct} different orders of 30, " . \count( $walked ) . ' rows';
+				}
+			}
+		}
+
+		// Assert.
+		$this->assertSame( array(), $failures );
+	}
+
+	/**
+	 * Orders with the same sort value follow ascending id, whichever way the sort runs.
+	 */
+	public function test_order_sort_equal_values_follow_ascending_id(): void {
+		// Arrange: two values per sort, mixed over the ids; creation dates run against the ids.
+		$low  = array();
+		$high = array();
+		for ( $i = 0; $i < 30; $i++ ) {
+			$date = sprintf( '2026-01-%02dT10:00:00', 30 - $i );
+			if ( 0 === $i % 3 ) {
+				$low[] = $this->create_paged_order( 'completed', 1, '9.00', 'alpha', $date );
+			} else {
+				$high[] = $this->create_paged_order( 'on-hold', 2, '10.00', 'bravo', $date );
+			}
+		}
+
+		// Act.
+		$failures = array();
+		foreach ( array( 'status', 'customer_id', 'payment_method', 'total' ) as $orderby ) {
+			foreach ( $this->walk_both_lanes( $orderby ) as $walk => $walked ) {
+				$expected = 'asc' === substr( $walk, -3 ) ? array_merge( $low, $high ) : array_merge( $high, $low );
+				if ( $expected !== $walked ) {
+					$failures[] = "{$walk}: " . implode( ',', $walked );
+				}
+			}
+		}
+
+		// Assert.
+		$this->assertSame( array(), $failures );
+	}
+
+	/**
 	 * BEHAVIOUR DELTA (v2 lane): `payment_method` now sorts v1's per-storage column.
 	 *
 	 * `wcpos/v1` sorts the HPOS `payment_method` COLUMN (the gateway id, e.g. `alpha`) and
@@ -396,6 +465,63 @@ trait Collection_Rules_Parity_Tests {
 		$this->assertEquals( $direct, $proxy, 'Read Lane divergence for ' . wp_json_encode( $query ) );
 
 		return $direct;
+	}
+
+	/**
+	 * Walk every page of one sort, on both lanes and in both directions.
+	 *
+	 * @param string $orderby Sort name.
+	 * @param array  $query   Extra query params.
+	 *
+	 * @return array<string, int[]> "route orderby order" => the ids, in the order received.
+	 */
+	private function walk_both_lanes( string $orderby, array $query = array() ): array {
+		$walks = array();
+		foreach ( array( '/wcpos/v1/orders', '/wcpos/v2/orders' ) as $route ) {
+			foreach ( array( 'asc', 'desc' ) as $order ) {
+				$ids  = array();
+				$page = 1;
+				do {
+					$rows = $this->isolated_lane_order_ids(
+						$route,
+						$query + array(
+							'orderby'  => $orderby,
+							'order'    => $order,
+							'per_page' => 7,
+							'page'     => $page,
+						)
+					);
+					$ids  = array_merge( $ids, $rows );
+					$full = 7 === \count( $rows );
+				} while ( $full && ++$page <= 10 );
+				$walks[ "{$route} {$orderby} {$order}" ] = $ids;
+			}
+		}
+
+		return $walks;
+	}
+
+	/**
+	 * Create one order for the paging tests.
+	 *
+	 * @param string $status      Order status.
+	 * @param int    $customer_id Customer id.
+	 * @param string $total       Order total.
+	 * @param string $method      Payment method id, also used as its title.
+	 * @param string $date        Creation date.
+	 *
+	 * @return int
+	 */
+	private function create_paged_order( string $status, int $customer_id, string $total, string $method, string $date ): int {
+		$order = new WC_Order();
+		$order->set_status( $status );
+		$order->set_customer_id( $customer_id );
+		$order->set_total( $total );
+		$order->set_payment_method( $method );
+		$order->set_payment_method_title( $method );
+		$order->set_date_created( $date );
+
+		return $order->save();
 	}
 
 	/**
