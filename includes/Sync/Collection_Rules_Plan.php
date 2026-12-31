@@ -49,6 +49,8 @@ use const WCPOS\WooCommercePOS\VERSION;
  * empty. The guard additionally checks that the clause WooCommerce wrote is for the sort
  * we claimed — on the proxy lane the claimed name is stripped before the forward, so a
  * non-empty clause there belongs to wc/v3's default sort, not ours.
+ * Either way the order id follows as second key (always ascending, as in `Stable_Sort`):
+ * without it MySQL may return equal values in a different order for each page.
  * `Test_Collection_Rules_Guard_HPOS` pins which sort falls on which side, so a future
  * WooCommerce mapping change fails loudly instead of silently flipping ownership.
  */
@@ -151,6 +153,13 @@ final class Collection_Rules_Plan {
 	 * @var string|null
 	 */
 	private $sort;
+
+	/**
+	 * WP_Query's name for an unclaimed `title`, `slug` or `include` orders sort: `include` is the id alone, unless an id list sets the order.
+	 *
+	 * @var string|null
+	 */
+	private $unkeyed_sort;
 
 	/**
 	 * The raw `order` param, read but never claimed — wc/v3 needs it forwarded.
@@ -412,7 +421,7 @@ final class Collection_Rules_Plan {
 	private function install(): array {
 		$bindings = array();
 
-		if ( $this->is_empty() ) {
+		if ( $this->is_empty() && null === $this->unkeyed_sort ) {
 			return $bindings;
 		}
 
@@ -459,7 +468,8 @@ final class Collection_Rules_Plan {
 
 		// Include the posts-only any_of meta groups; HPOS handles those in SQL.
 		// The legacy sort args are a no-op under HPOS, so one binding covers both.
-		if ( array() !== $this->claimed_meta_filters() || $this->has_legacy_meta_sort() ) {
+		// The id key of an unclaimed `title`, `slug` or `include` sort applies on both storages.
+		if ( array() !== $this->claimed_meta_filters() || $this->has_legacy_meta_sort() || null !== $this->unkeyed_sort ) {
 			$args_callback = function ( $args ) {
 				$args = $this->filter( self::HOOK_QUERY_ARGS, $args );
 
@@ -610,6 +620,8 @@ final class Collection_Rules_Plan {
 
 		$value = $request->get_param( $key );
 		if ( ! \is_string( $value ) || ! isset( $this->rules['sorts'][ $value ] ) ) {
+			$unkeyed            = 'orders' === $this->collection && \in_array( $value, array( 'title', 'slug', 'include' ), true );
+			$this->unkeyed_sort = $unkeyed ? str_replace( array( 'slug', 'include' ), array( 'name', 'ID' ), $value ) : null;
 			return;
 		}
 
@@ -849,6 +861,11 @@ final class Collection_Rules_Plan {
 	 * @return array
 	 */
 	private function apply_legacy_sort_args( array $args ): array {
+		// The array form ignores `$args['order']`, so carry it over with WP_Query's own DESC fallback.
+		$order = \is_string( $args['order'] ?? null ) && 'ASC' === strtoupper( $args['order'] ) ? 'ASC' : 'DESC';
+		if ( null !== $this->unkeyed_sort && ( 'ID' !== $this->unkeyed_sort || empty( $args['post__in'] ) ) ) {
+			$args['orderby'] = array_merge( array( $this->unkeyed_sort => $order ), array( 'ID' => 'ASC' ) );
+		}
 		if ( Collection_Rules::STORAGE_POSTS !== $this->storage || null === $this->sort ) {
 			return $args;
 		}
@@ -859,7 +876,7 @@ final class Collection_Rules_Plan {
 		}
 
 		$args['meta_key'] = $rule['meta_key']; // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta sorts are the only encoding legacy order storage has.
-		$args['orderby']  = $rule['orderby'];
+		$args['orderby']  = array_merge( array( $rule['orderby'] => $order ), array( 'ID' => 'ASC' ) );
 
 		return $args;
 	}
@@ -918,7 +935,7 @@ final class Collection_Rules_Plan {
 
 		$order = $this->resolve_order( $query );
 
-		return "{$wpdb->posts}.{$column} {$order}";
+		return "{$wpdb->posts}.{$column} {$order}, {$wpdb->posts}.ID ASC";
 	}
 
 	/**
@@ -1090,11 +1107,11 @@ final class Collection_Rules_Plan {
 		 * WooCommerce maps SOME of these names itself (`total` is in
 		 * `OrdersTableQuery::sanitize_order_orderby()`'s table today), and when it does it
 		 * has already written a correct clause with a properly sanitized direction — so we
-		 * defer, exactly as v1's guard did.
+		 * keep its text, exactly as v1's guard did, and only append the id as second key.
 		 *
 		 * The `orderby` conjunct is what makes that guard correct on BOTH lanes. v1 leaves
 		 * the claimed name on the request, so a non-empty clause is always WooCommerce
-		 * mapping OUR sort (the conjunct is redundant there, and v1's SQL is unchanged).
+		 * mapping OUR sort (the conjunct is redundant there).
 		 * The proxy must STRIP the claimed name — wc/v3's enum would 400 on it — so the
 		 * inner query carries wc/v3's default `date` instead, and its non-empty clause has
 		 * nothing to do with the sort the client asked for. Testing the bare emptiness
@@ -1102,11 +1119,14 @@ final class Collection_Rules_Plan {
 		 *
 		 * `Test_Collection_Rules_Guard_HPOS` pins which sorts fall on which side.
 		 */
-		$woocommerce_mapped_our_sort = ( $args['orderby'] ?? null ) === $this->sort;
-		if ( $woocommerce_mapped_our_sort && isset( $clauses['orderby'] ) && '' !== $clauses['orderby'] ) {
+		if ( ! \is_object( $query ) || ! method_exists( $query, 'get_table_name' ) ) {
 			return $clauses;
 		}
-		if ( ! \is_object( $query ) || ! method_exists( $query, 'get_table_name' ) ) {
+		$orders                      = $query->get_table_name( 'orders' );
+		$woocommerce_mapped_our_sort = ( $args['orderby'] ?? null ) === $this->sort;
+		if ( $woocommerce_mapped_our_sort && isset( $clauses['orderby'] ) && '' !== $clauses['orderby'] ) {
+			$clauses['orderby'] .= ", {$orders}.id ASC";
+
 			return $clauses;
 		}
 
@@ -1122,7 +1142,7 @@ final class Collection_Rules_Plan {
 		$order              = $args['order'] ?? 'ASC';
 		$order              = \is_scalar( $order ) ? (string) $order : 'ASC';
 		$order              = \in_array( strtoupper( $order ), array( 'ASC', 'DESC' ), true ) ? $order : 'ASC';
-		$clauses['orderby'] = $query->get_table_name( 'orders' ) . '.' . $column . ' ' . $order;
+		$clauses['orderby'] = "{$orders}.{$column} {$order}, {$orders}.id ASC";
 
 		return $clauses;
 	}
