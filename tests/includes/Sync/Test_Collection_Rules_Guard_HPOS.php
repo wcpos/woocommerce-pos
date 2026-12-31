@@ -59,7 +59,7 @@ class Test_Collection_Rules_Guard_HPOS extends WCPOS_REST_HPOS_Unit_Test_Case {
 			'status'         => '',
 			'customer_id'    => '',
 			'payment_method' => '',
-			// WooCommerce maps this one itself; the rule must defer to it.
+			// WooCommerce maps this one itself; the rule keeps its clause and only adds the id.
 			'total'          => 'total_amount ASC',
 		);
 
@@ -102,7 +102,7 @@ class Test_Collection_Rules_Guard_HPOS extends WCPOS_REST_HPOS_Unit_Test_Case {
 			if ( '' === $expected_clause ) {
 				$this->assertSame( '', $observed, "WooCommerce now maps the '{$orderby}' sort itself" );
 			} else {
-				$this->assertSame( $observed, $after, 'rule_defers_to_the_woocommerce_owned_total_sort: the rule overwrote a WooCommerce-owned ORDER BY' );
+				$this->assertSame( "{$observed}, {$GLOBALS['wpdb']->prefix}wc_orders.id ASC", $after, 'rule_defers_to_the_woocommerce_owned_total_sort: the rule overwrote a WooCommerce-owned ORDER BY' );
 				$this->assertStringEndsWith(
 					$expected_clause,
 					$observed,
