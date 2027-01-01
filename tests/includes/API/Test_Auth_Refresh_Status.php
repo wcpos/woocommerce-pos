@@ -8,6 +8,7 @@
 namespace WCPOS\WooCommercePOS\Tests\API;
 
 use WCPOS\WooCommercePOS\Services\Auth;
+use WCPOS\WooCommercePOS\Services\Session_Registry;
 
 /**
  * The refresh route the 1.10+ clients call answers with the status that matches the failure.
@@ -97,7 +98,7 @@ class Test_Auth_Refresh_Status extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function test_refresh_valid_token_returns_200(): void {
 		// Arrange.
-		$user   = $this->factory->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$user   = $this->factory->user->create_and_get( array( 'role' => 'cashier' ) );
 		$tokens = Auth::instance()->generate_token_pair( $user );
 		wp_set_current_user( 0 );
 		$request = $this->wp_rest_post_request( '/wcpos/v2/auth/refresh' );
@@ -109,6 +110,90 @@ class Test_Auth_Refresh_Status extends WCPOS_REST_Unit_Test_Case {
 		// Assert.
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertArrayHasKey( 'access_token', $response->get_data() );
+	}
+
+	/**
+	 * Losing POS access blocks renewal without changing the session.
+	 *
+	 * @dataProvider lost_pos_right_provider
+	 *
+	 * @param string $lane   API version.
+	 * @param string $change How the user loses POS access.
+	 */
+	public function test_refresh_without_pos_right_returns_403_and_keeps_session( string $lane, string $change ): void {
+		// Arrange.
+		$user        = $this->factory->user->create_and_get( array( 'role' => 'cashier' ) );
+		$auth        = Auth::instance();
+		$tokens      = $auth->generate_token_pair( $user );
+		$jti         = $auth->validate_token( $tokens['refresh_token'], 'refresh' )->jti;
+		$last_active = time() - 100;
+		$entries     = $auth->sessions()->entries( $user->ID );
+
+		$entries[ $jti ]['last_active'] = $last_active;
+		update_user_meta( $user->ID, Session_Registry::META_KEY, $entries );
+
+		if ( 'role' === $change ) {
+			$user->set_role( 'subscriber' );
+		} else {
+			$user->add_cap( 'access_woocommerce_pos', false );
+		}
+		wp_set_current_user( 0 );
+
+		// Act.
+		$response = $this->dispatch_refresh( $lane, $tokens['refresh_token'] );
+
+		// Assert.
+		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( 'invalid_grant', $response->get_data()['error'] );
+		$this->assertSame( 'User does not have access to the POS', $response->get_data()['error_description'] );
+		$this->assertArrayNotHasKey( 'access_token', $response->get_data() );
+		$entries = $auth->sessions()->entries( $user->ID );
+		$this->assertArrayHasKey( $jti, $entries );
+		$this->assertSame( $last_active, $entries[ $jti ]['last_active'] );
+	}
+
+	/**
+	 * Both refresh routes check role changes and explicit capability denials.
+	 *
+	 * @return array
+	 */
+	public static function lost_pos_right_provider(): array {
+		return array(
+			'v1 role'   => array( 'v1', 'role' ),
+			'v1 denied' => array( 'v1', 'denied' ),
+			'v2 role'   => array( 'v2', 'role' ),
+			'v2 denied' => array( 'v2', 'denied' ),
+		);
+	}
+
+	/**
+	 * Restoring POS access lets the same refresh token renew the session.
+	 */
+	public function test_refresh_after_pos_right_is_restored_returns_200(): void {
+		// Arrange.
+		$user        = $this->factory->user->create_and_get( array( 'role' => 'cashier' ) );
+		$auth        = Auth::instance();
+		$tokens      = $auth->generate_token_pair( $user );
+		$jti         = $auth->validate_token( $tokens['refresh_token'], 'refresh' )->jti;
+		$last_active = time() - 100;
+		$entries     = $auth->sessions()->entries( $user->ID );
+
+		$entries[ $jti ]['last_active'] = $last_active;
+		update_user_meta( $user->ID, Session_Registry::META_KEY, $entries );
+		$user->set_role( 'subscriber' );
+		wp_set_current_user( 0 );
+
+		// Act.
+		$denied = $this->dispatch_refresh( 'v2', $tokens['refresh_token'] );
+		$user->set_role( 'cashier' );
+		$restored = $this->dispatch_refresh( 'v2', $tokens['refresh_token'] );
+
+		// Assert.
+		$this->assertSame( 403, $denied->get_status() );
+		$this->assertSame( 200, $restored->get_status() );
+		$this->assertArrayHasKey( 'access_token', $restored->get_data() );
+		$entries = $auth->sessions()->entries( $user->ID );
+		$this->assertGreaterThan( $last_active, $entries[ $jti ]['last_active'] );
 	}
 
 	/**
@@ -132,5 +217,18 @@ class Test_Auth_Refresh_Status extends WCPOS_REST_Unit_Test_Case {
 		// Assert.
 		$this->assertSame( 403, $response->get_status() );
 		$this->assertSame( 'invalid_grant', $response->get_data()['error'] );
+	}
+
+	/**
+	 * Dispatch a refresh request on the given API version.
+	 *
+	 * @param string $lane          API version.
+	 * @param string $refresh_token Refresh token to submit.
+	 */
+	private function dispatch_refresh( string $lane, string $refresh_token ): \WP_REST_Response {
+		$request = $this->wp_rest_post_request( "/wcpos/{$lane}/auth/refresh" );
+		$request->set_body_params( array( 'refresh_token' => $refresh_token ) );
+
+		return $this->server->dispatch( $request );
 	}
 }

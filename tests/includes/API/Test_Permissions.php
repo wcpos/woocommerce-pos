@@ -534,7 +534,7 @@ class Test_Permissions extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function test_auth_refresh_endpoint_is_public(): void {
 		// Arrange.
-		$user   = $this->factory->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$user   = $this->factory->user->create_and_get( array( 'role' => 'cashier' ) );
 		$tokens = \WCPOS\WooCommercePOS\Services\Auth::instance()->generate_token_pair( $user );
 		wp_set_current_user( 0 );
 
