@@ -899,6 +899,15 @@ class Auth {
 			);
 		}
 
+		// The session is kept, so the same token works again if the right is given back.
+		if ( ! user_can( $user, 'access_woocommerce_pos' ) ) {
+			return new WP_Error(
+				'woocommerce_pos_auth_no_pos_access',
+				'User does not have access to the POS',
+				array( 'status' => 403 )
+			);
+		}
+
 		// Update last_active timestamp for this session.
 		$this->update_session_activity( $decoded->data->user->id, $decoded->jti ?? '' );
 
