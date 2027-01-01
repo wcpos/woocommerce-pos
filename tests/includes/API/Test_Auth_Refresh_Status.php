@@ -117,10 +117,10 @@ class Test_Auth_Refresh_Status extends WCPOS_REST_Unit_Test_Case {
 	 *
 	 * @dataProvider lost_pos_right_provider
 	 *
-	 * @param string $lane   API version.
+	 * @param string $route  Refresh route.
 	 * @param string $change How the user loses POS access.
 	 */
-	public function test_refresh_without_pos_right_returns_403_and_keeps_session( string $lane, string $change ): void {
+	public function test_refresh_without_pos_right_returns_403_and_keeps_session( string $route, string $change ): void {
 		// Arrange.
 		$user        = $this->factory->user->create_and_get( array( 'role' => 'cashier' ) );
 		$auth        = Auth::instance();
@@ -140,7 +140,7 @@ class Test_Auth_Refresh_Status extends WCPOS_REST_Unit_Test_Case {
 		wp_set_current_user( 0 );
 
 		// Act.
-		$response = $this->dispatch_refresh( $lane, $tokens['refresh_token'] );
+		$response = $this->dispatch_refresh( $route, $tokens['refresh_token'] );
 
 		// Assert.
 		$this->assertSame( 403, $response->get_status() );
@@ -159,10 +159,10 @@ class Test_Auth_Refresh_Status extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public static function lost_pos_right_provider(): array {
 		return array(
-			'v1 role'   => array( 'v1', 'role' ),
-			'v1 denied' => array( 'v1', 'denied' ),
-			'v2 role'   => array( 'v2', 'role' ),
-			'v2 denied' => array( 'v2', 'denied' ),
+			'v1 role'   => array( '/wcpos/v1/auth/refresh', 'role' ),
+			'v1 denied' => array( '/wcpos/v1/auth/refresh', 'denied' ),
+			'v2 role'   => array( '/wcpos/v2/auth/refresh', 'role' ),
+			'v2 denied' => array( '/wcpos/v2/auth/refresh', 'denied' ),
 		);
 	}
 
@@ -184,9 +184,9 @@ class Test_Auth_Refresh_Status extends WCPOS_REST_Unit_Test_Case {
 		wp_set_current_user( 0 );
 
 		// Act.
-		$denied = $this->dispatch_refresh( 'v2', $tokens['refresh_token'] );
+		$denied = $this->dispatch_refresh( '/wcpos/v2/auth/refresh', $tokens['refresh_token'] );
 		$user->set_role( 'cashier' );
-		$restored = $this->dispatch_refresh( 'v2', $tokens['refresh_token'] );
+		$restored = $this->dispatch_refresh( '/wcpos/v2/auth/refresh', $tokens['refresh_token'] );
 
 		// Assert.
 		$this->assertSame( 403, $denied->get_status() );
@@ -222,11 +222,11 @@ class Test_Auth_Refresh_Status extends WCPOS_REST_Unit_Test_Case {
 	/**
 	 * Dispatch a refresh request on the given API version.
 	 *
-	 * @param string $lane          API version.
+	 * @param string $route         Refresh route.
 	 * @param string $refresh_token Refresh token to submit.
 	 */
-	private function dispatch_refresh( string $lane, string $refresh_token ): \WP_REST_Response {
-		$request = $this->wp_rest_post_request( "/wcpos/{$lane}/auth/refresh" );
+	private function dispatch_refresh( string $route, string $refresh_token ): \WP_REST_Response {
+		$request = $this->wp_rest_post_request( $route );
 		$request->set_body_params( array( 'refresh_token' => $refresh_token ) );
 
 		return $this->server->dispatch( $request );
