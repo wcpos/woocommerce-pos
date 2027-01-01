@@ -366,6 +366,23 @@ jobs:
       - name: Prefix PHP dependencies
         run: composer prefix-dependencies
 
+      # In this job because the merge gate requires only "Smoke Test (Latest Stable)",
+      # and that job depends on every shard.
+      - name: Check the vendored files parse on PHP 7.4
+        if: matrix.shard == 1
+        run: |
+          docker run --rm -v "$PWD/vendor_prefixed:/src:ro" php:7.4-cli sh -c '
+            find /src -type f -name "*.php" > /tmp/files || exit 1
+            checked=0
+            failed=0
+            while IFS= read -r file; do
+              checked=$((checked + 1))
+              php -l "$file" > /tmp/result 2>&1 || { failed=$((failed + 1)); cat /tmp/result; }
+            done < /tmp/files
+            echo "Checked $checked PHP files, $failed failed."
+            [ "$checked" -gt 0 ] && [ "$failed" -eq 0 ]
+          '
+
       - name: Install Composer dependencies
         run: composer install --prefer-dist --no-progress
 

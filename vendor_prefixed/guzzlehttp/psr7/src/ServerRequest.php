@@ -41,7 +41,7 @@ class ServerRequest extends Request implements ServerRequestInterface
      * @param string                               $version      Protocol version
      * @param array                                $serverParams Typically the $_SERVER superglobal
      */
-    public function __construct(string $method, $uri, array $headers = [], $body = null, string $version = '1.1', #[\SensitiveParameter] array $serverParams = [])
+    public function __construct(string $method, $uri, array $headers = [], $body = null, string $version = '1.1', array $serverParams = [])
     {
         $this->serverParams = $serverParams;
         parent::__construct($method, $uri, $headers, $body, $version);
@@ -112,7 +112,7 @@ class ServerRequest extends Request implements ServerRequestInterface
     {
         return $this->cookieParams;
     }
-    public function withCookieParams(#[\SensitiveParameter] array $cookies) : ServerRequestInterface
+    public function withCookieParams(array $cookies) : ServerRequestInterface
     {
         $new = clone $this;
         $new->cookieParams = $cookies;

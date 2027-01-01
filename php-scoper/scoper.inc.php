@@ -52,8 +52,8 @@ return array(
 		//   false), and it reads Composer\InstalledVersions, which does not
 		//   exist in a scoped build.
 		// - symfony/polyfill-php82: guzzle psr7 3.x needs it only for the
-		//   #[\SensitiveParameter] attribute, which PHP 7.4 parses as a comment
-		//   and newer PHP never reflects, so the class is never autoloaded.
+		//   #[\SensitiveParameter] attribute, which the patcher below removes,
+		//   so nothing refers to the class.
 	),
 
 	'patchers' => array(
@@ -131,6 +131,14 @@ return array(
 					'$1?$2$3',
 					$content
 				);
+			}
+
+			// guzzlehttp/psr7 3.x marks parameters with #[\SensitiveParameter]. php-scoper prints the
+			// attribute on the parameter's own line, where PHP 7.4 (the plugin minimum) reads `#` as a
+			// comment, loses the rest of the line and cannot parse the file. Removing it gives up one
+			// thing: PHP 8.2+ no longer hides those argument values in stack traces.
+			if ( false !== strpos( $filePath, 'guzzlehttp/psr7/src/' ) ) {
+				$content = str_replace( '#[\SensitiveParameter] ', '', $content );
 			}
 
 			return $content;

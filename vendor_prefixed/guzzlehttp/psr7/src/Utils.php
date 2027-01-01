@@ -455,7 +455,7 @@ final class Utils
      * into logs and diagnostics. A URI without userinfo is returned
      * unchanged.
      */
-    public static function redactUserInfo(#[\SensitiveParameter] UriInterface $uri) : UriInterface
+    public static function redactUserInfo(UriInterface $uri) : UriInterface
     {
         return $uri->getUserInfo() === '' ? $uri : $uri->withUserInfo('***');
     }
@@ -511,7 +511,7 @@ final class Utils
      * The returned string is diagnostic-escaped and the formatter never
      * throws.
      */
-    public static function redactUriForMessage(#[\SensitiveParameter] UriInterface $uri) : string
+    public static function redactUriForMessage(UriInterface $uri) : string
     {
         try {
             $raw = (string) $uri;
@@ -535,7 +535,7 @@ final class Utils
      * where their boundaries can be determined safely. The returned string is
      * diagnostic-escaped and the formatter never throws.
      */
-    public static function redactUriStringForMessage(#[\SensitiveParameter] string $uri) : string
+    public static function redactUriStringForMessage(string $uri) : string
     {
         try {
             $uri = self::redactUserInfoInString($uri, $uri);
