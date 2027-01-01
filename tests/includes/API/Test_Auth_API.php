@@ -124,7 +124,7 @@ class Test_Auth_API extends WP_UnitTestCase {
 	 */
 	public function test_refresh_token_with_valid_token(): void {
 		// Generate a valid refresh token
-		$refresh_token = $this->auth_service->generate_refresh_token( $this->regular_user );
+		$refresh_token = $this->auth_service->generate_refresh_token( $this->shop_manager_user );
 
 		$request = $this->create_request( array( 'refresh_token' => $refresh_token ) );
 		$response = $this->api->refresh_token( $request );
