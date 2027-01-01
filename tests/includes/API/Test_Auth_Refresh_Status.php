@@ -76,7 +76,7 @@ class Test_Auth_Refresh_Status extends WCPOS_REST_Unit_Test_Case {
 	 */
 	public function test_refresh_revoked_session_returns_403(): void {
 		// Arrange.
-		$user    = $this->factory->user->create_and_get( array( 'role' => 'subscriber' ) );
+		$user    = $this->factory->user->create_and_get( array( 'role' => 'cashier' ) );
 		$auth    = Auth::instance();
 		$tokens  = $auth->generate_token_pair( $user );
 		$decoded = $auth->validate_token( $tokens['refresh_token'], 'refresh' );

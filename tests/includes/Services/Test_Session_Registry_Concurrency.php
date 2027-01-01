@@ -406,7 +406,9 @@ class Test_Session_Registry_Concurrency extends WP_UnitTestCase {
 		$this->assertNotWPError( $this->auth->validate_token( $outer['access_token'], 'access' ) );
 		$this->assertNotWPError( $this->auth->validate_token( $inner['access_token'], 'access' ) );
 		$this->assertTrue( $this->auth->revoke_refresh_token( $this->user->ID, $this->refresh_jti( $first['refresh_token'] ) ) );
-		$this->assertWPError( $this->auth->refresh_access_token( $first['refresh_token'] ) );
+		$refused = $this->auth->refresh_access_token( $first['refresh_token'] );
+		$this->assertWPError( $refused );
+		$this->assertSame( 'woocommerce_pos_auth_refresh_token_revoked', $refused->get_error_code() );
 	}
 
 	/**
